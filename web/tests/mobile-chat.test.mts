@@ -257,8 +257,8 @@ test("display math and both code fence styles survive bubble grouping verbatim",
     const text = `Before.\n\n${open}\nx^2 +\n\ny^2\n${close}\n\nAfter.`;
     assert.deepEqual(splitBubbles(text), [text], `${open} math keeps its internal blank lines`);
     const markup = render(h(BotBubble, { text }));
-    assert.equal((markup.match(/rich-math-display/g) ?? []).length, 1, `${open} reaches the real math parser intact`);
-    assert.match(markup, /<math/);
+    // A static render runs no effects, so KaTeX isn't loaded and the formula shows the source it was given.
+    assert.deepEqual(markup.match(/(?<=rich-math-literal">)[^<]*/g), ["x^2 +\n\ny^2"], `${open} reaches the real math parser intact`);
     assert.ok(markup.includes("Before.") && markup.includes("After."));
     assert.deepEqual(splitBubbles(`Before.\n\n${open}\nx^2\n\ny^2`), [`Before.\n\n${open}\nx^2\n\ny^2`], "streaming math stays together before its closing delimiter arrives");
   }

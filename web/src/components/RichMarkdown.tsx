@@ -2,7 +2,7 @@ import { Children, isValidElement, useEffect, useId, useMemo, useRef, useState, 
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math-extended";
-import katex from "katex";
+import type Katex from "katex";
 import { remarkBotLinks } from "../lib/remarkBotLinks";
 import { remarkProse } from "../lib/remarkProse";
 import { parseThreadLink } from "../lib/botMessages";
@@ -22,11 +22,21 @@ function literalCode(node: ExtraProps["node"]) {
   return node?.children.map((child) => child.type === "text" ? child.value : "").join("") ?? "";
 }
 
+// KaTeX is a sixth of the app's startup code, and most chats have no formulas.
+let loadedKatex: typeof Katex | undefined;
+
 function MathMarkup({ source, display }: { source: string; display: boolean }) {
-  const html = useMemo(() => source.length <= 20000 ? katex.renderToString(source, {
+  const [katex, setKatex] = useState(() => loadedKatex);
+  useEffect(() => {
+    if (katex) return;
+    let current = true;
+    void import("katex").then((module) => { loadedKatex = module.default; if (current) setKatex(() => loadedKatex); }).catch(() => { /* The formula stays readable as text. */ });
+    return () => { current = false; };
+  }, [katex]);
+  const html = useMemo(() => katex && source.length <= 20000 ? katex.renderToString(source, {
     displayMode: display, output: "htmlAndMathml", trust: false, throwOnError: false,
     strict: "ignore", maxExpand: 1000, maxSize: 20,
-  }) : null, [source, display]);
+  }) : null, [katex, source, display]);
   if (html === null) return <code className="rich-math-literal">{source}</code>;
   return <span className={display ? "rich-math rich-math-display" : "rich-math"} dangerouslySetInnerHTML={{ __html: html }} />;
 }
