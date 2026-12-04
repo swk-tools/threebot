@@ -16,7 +16,7 @@
 .image-viewer-button:hover { background: #ffffff29; }
 .image-viewer-button:focus-visible, .image-viewer-retry:focus-visible { outline: 2px solid #f5f5f7; outline-offset: 2px; }
 .image-viewer-stage {
-  position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden;
+  position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden;
   padding: 0 16px; touch-action: none; user-select: none; -webkit-user-select: none;
 }
 .image-viewer-image {
