@@ -16,6 +16,10 @@ const loadMaterial = {
   glass: () => import("open-bot-avatar/materials/glass").then(({ glass }) => glass),
 };
 
+// Drawing an avatar is slow on a phone, so list-size ones take turns once the list is on screen.
+let turns = Promise.resolve();
+const nextTurn = () => turns = turns.then(() => new Promise<void>((resolve) => setTimeout(resolve)));
+
 export function ObjectAvatar({ definition, color, size, state, material, still = false }: { definition: AvatarDefinition; color?: string; size: number; state: AvatarState; material?: AvatarMaterialName; still?: boolean }) {
   const host = useRef<HTMLSpanElement>(null);
   const avatar = useRef<{ refresh: () => void; destroy: () => void } | null>(null);
@@ -32,6 +36,14 @@ export function ObjectAvatar({ definition, color, size, state, material, still =
   }, [requested]);
   const finish = loaded?.name === requested ? loaded.renderer : "flat";
   const live = !still && size >= LIVE_FROM;
+  const [hadTurn, setHadTurn] = useState(false);
+  const ready = live || hadTurn;
+  useEffect(() => {
+    if (ready) return;
+    let current = true;
+    void nextTurn().then(() => { if (current) setHadTurn(true); });
+    return () => { current = false; };
+  }, [ready]);
   // A live canvas reads CSS colors itself every frame, so it follows the theme. A still one is painted
   // once and needs hex, resolved against the current theme.
   // Eyes are painted in the page colour, or in one derived from the fill when that would vanish into it.
@@ -42,6 +54,7 @@ export function ObjectAvatar({ definition, color, size, state, material, still =
   latest.current = { state, options };
 
   useLayoutEffect(() => {
+    if (!ready) return;
     const element = host.current!;
     let disposed = false;
     if (legacy) {
@@ -64,7 +77,7 @@ export function ObjectAvatar({ definition, color, size, state, material, still =
       avatar.current?.destroy();
       avatar.current = null;
     };
-  }, [legacy]);
+  }, [legacy, ready]);
   const theme = useApp((s) => s.settings?.theme);
   const palette = useApp((s) => s.settings?.palette);
   useLayoutEffect(() => {
@@ -80,5 +93,8 @@ export function ObjectAvatar({ definition, color, size, state, material, still =
 
   // The renderer draws no outline, so a fill that blends into the page gets one as a tight shadow.
   const outline = ink?.edge ? { filter: `drop-shadow(0 0 0.6px ${ink.edge}) drop-shadow(0 0 0.6px ${ink.edge})` } : undefined;
-  return <span ref={host} className="block size-full" style={outline} />;
+  return <span className="relative block size-full" style={outline}>
+    <span ref={host} className="peer block size-full" />
+    {!live && <svg viewBox="0 0 100 100" className="absolute inset-0 hidden size-full peer-empty:block" aria-hidden="true"><path d={definition.body.path} style={{ fill }} /></svg>}
+  </span>;
 }
