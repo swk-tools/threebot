@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type HTMLAttributes, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import clsx from "clsx";
 import { Archive, ArrowLeftRight, Bot as BotIcon, BriefcaseBusiness, FolderKanban, CircleCheck, ArrowUp, ArrowDown, RotateCcw, Check, ChevronDown, ChevronRight, ChevronUp, CloudDownload, Copy, Ellipsis, EyeOff, Eye, Folder, FolderInput, FolderPlus, Gauge, Grid2x2Plus, LayoutGrid, ListChecks, LogOut, MailOpen, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, PinOff, Plus, Search, Send, Settings as SettingsIcon, Smartphone, Star, Trash2, Users, WandSparkles, Map as MapIcon } from "lucide-react";
 import { useWorkRows } from "./useWorkOverview";
 import { ProfileSwitcher } from "./ProfileSwitcher";
 import { ActivityAvatar } from "./ActivityAvatar";
+import { Avatar } from "./Avatar";
 import { Menu, Modal, Pill, RoundButton, type MenuItem } from "./ui";
 import { useUsagePeak } from "./UsagePanel";
 import { UpdatePopover, useUpdateNotice } from "./RemoteAccess";
@@ -30,6 +32,8 @@ const lastActivity = (bot: Bot, s = useApp.getState()) => {
   const thread = mainThread(bot, s);
   return (bot.mainThreadId ? s.previews[bot.mainThreadId]?.at : null) ?? thread?.updatedAt ?? bot.createdAt ?? "";
 };
+
+const BOT_DRAG = "application/x-threebot-bot";
 
 export function Sidebar({ wide = false }: { wide?: boolean }) {
   const bots = useApp((s) => s.bots);
@@ -60,6 +64,9 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
   useEffect(() => { const timer = setInterval(() => tick((v) => v + 1), 30_000); return () => clearInterval(timer); }, []);
   const [showHidden, setShowHidden] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [dragged, setDragged] = useState<Bot | null>(null);
+  const [dropZone, setDropZone] = useState<string | null>(null);
+  const dragCard = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [attention, setAttention] = useState<"above" | "below" | null>(null);
 
@@ -209,6 +216,26 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
 
+  const dragProps = (bot: Bot): HTMLAttributes<HTMLElement> => wide || bot.primary || bot.creator ? {} : {
+    draggable: true,
+    onDragStart: (event) => {
+      flushSync(() => setDragged(bot));
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData(BOT_DRAG, bot.slug);
+      if (dragCard.current) event.dataTransfer.setDragImage(dragCard.current, 48, 48);
+    },
+    onDragEnd: () => { setDragged(null); setDropZone(null); },
+  };
+  const dropProps = (zone: string, patch: Partial<Bot>): HTMLAttributes<HTMLElement> => dragged ? {
+    onDragOver: (event: DragEvent) => { if (event.dataTransfer.types.includes(BOT_DRAG)) { event.preventDefault(); setDropZone(zone); } },
+    onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropZone(null); },
+    onDrop: (event: DragEvent) => {
+      event.preventDefault();
+      setDragged(null); setDropZone(null);
+      updateBot(dragged.slug, patch).catch((error: unknown) => toast(error instanceof Error ? error.message : "Couldn't update the Bot"));
+    },
+  } : {};
+
   if (!wide && compact) return <aside className="compact-sidebar flex h-full w-[88px] shrink-0 flex-col bg-sidebar" aria-label="Bots" aria-description="Toggle compact sidebar" aria-keyshortcuts="Meta+B">
     <div className="flex h-[60px] shrink-0 items-end justify-center">
       <RoundButton ref={sidebarToggleRef} className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" onClick={() => setSidebarCompact(false)} title="Expand sidebar (⌘B)" aria-label="Expand sidebar" aria-keyshortcuts="Meta+B"><PanelLeftOpen size={16} /></RoundButton>
@@ -252,12 +279,12 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
           <WorkRow large={wide} current={page === "work"} />
         </div>
         {pinned.length > 0 && (
-          <div className="pinned-bots flex flex-wrap gap-1 px-1 pt-1 pb-3">
+          <div {...dropProps("pinned", { pinned: true })} className={clsx("pinned-bots flex flex-wrap gap-1 rounded-[10px] px-1 pt-1 pb-3", dropZone === "pinned" && "bg-hover")}>
             {pinned.map((b) => {
               const st = botStatus(b);
               const role = botRole(b);
               return (
-                <div key={b.slug} className="relative" data-status={st}>
+                <div key={b.slug} {...dragProps(b)} className={clsx("relative", dragged?.slug === b.slug && "opacity-40")} data-status={st}>
                 <RosterButton
                   onClick={() => select(b.slug)}
                   onMenu={(e) => openMenu(e, b)}
@@ -277,8 +304,8 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
           </div>
         )}
 
-        {groups.map((g) => (
-          <div key={g.name || "_"} className="mb-2">
+        {[...groups, ...(dragged?.section && !groups.some((g) => !g.name || g.name === "Unassigned") ? [{ name: "Unassigned", bots: [] }] : [])].map((g) => (
+          <div key={g.name || "_"} {...dropProps(`section:${g.name}`, { section: g.name && g.name !== "Unassigned" ? g.name : null, pinned: false })} className={clsx("mb-2 rounded-[10px]", dropZone === `section:${g.name}` && "bg-hover")}>
             {g.name && (
               <RosterButton
                 onMenu={(event) => { if (g.name !== "Unassigned") openSectionMenu(event, g.name); }}
@@ -292,8 +319,8 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
                 <ChevronDown size={12} className={clsx("section-chevron opacity-0 transition group-hover:opacity-100", collapsed[g.name] && "-rotate-90")} />
               </RosterButton>
             )}
-            {!collapsed[g.name] && !g.bots.length && <p className="section-empty px-2.5 py-2 text-[13px] text-muted">No chats</p>}
-            {!collapsed[g.name] && g.bots.map((b) => <BotRow key={b.slug} large={wide} bot={b} selected={selected === b.slug} onMenu={openMenu} />)}
+            {!collapsed[g.name] && !g.bots.length && <p className="section-empty px-2.5 py-2 text-[13px] text-muted">{dragged ? "Drag Bots here" : "No chats"}</p>}
+            {!collapsed[g.name] && g.bots.map((b) => <div key={b.slug} {...dragProps(b)} className={clsx(dragged?.slug === b.slug && "opacity-40")}><BotRow large={wide} bot={b} selected={selected === b.slug} onMenu={openMenu} /></div>)}
           </div>
         ))}
 
@@ -324,6 +351,10 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
         <UpdateButton large className="me-auto" />
         <button className="mobile-new-bot" onClick={openCreate} aria-label="Create"><Plus size={20} aria-hidden="true" /> New</button>
       </div> : <AccountRow />}
+      {dragged && <div ref={dragCard} aria-hidden="true" className="fixed top-0 -left-[200px] flex w-24 flex-col items-center gap-2 rounded-2xl border border-line bg-elevated px-2 py-3">
+        <Avatar shape={dragged.shape} color={dragged.color} material={dragged.material} picture={dragged.avatarImage} size={56} still />
+        <span className="w-full truncate text-center text-[12px]">{dragged.name}</span>
+      </div>}
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
       {deletingSection && <Modal onClose={() => { if (!sectionBusy) setDeletingSection(null); }} className="section-delete w-[340px]">
         <div className="p-5 text-[18px]">Delete “{deletingSection}”</div>

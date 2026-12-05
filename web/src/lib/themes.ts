@@ -5,6 +5,7 @@ export type Palette = Settings["palette"];
 /** Colour themes. The first five come from T3 Code's palettes (MIT), the rest are ours. */
 export const PALETTES: { id: Palette; label: string; dark: [bg: string, accent: string]; light?: [bg: string, accent: string] }[] = [
   { id: "amoled", label: "AMOLED", dark: ["#000000", "#f5f5f7"] },
+  { id: "graphite", label: "Graphite", dark: ["#121212", "#4d9bff"] },
   { id: "midnight", label: "Midnight", dark: ["#121020", "#8c8ef2"], light: ["#f9f8fd", "#5b55e0"] },
   { id: "t3", label: "T3", dark: ["#0a0a0a", "#60a5fa"], light: ["#fcfcfc", "#3b82f6"] },
   { id: "t3-chat", label: "T3 Chat", dark: ["oklch(0.228 0.02 307)", "oklch(0.75 0.16 4)"], light: ["oklch(0.982 0.01 326)", "oklch(0.59 0.22 1)"] },

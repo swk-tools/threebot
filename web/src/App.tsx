@@ -28,7 +28,7 @@ import { MOBILE_LAYOUT_QUERY } from "./lib/layout";
 import { navigationFor, navigationUrl, readNavigation, restoreNavigation } from "./lib/navigation";
 import { runBackGuard } from "./lib/backGuard";
 import "./home-avatar.css";
-import { DEFAULT_PALETTE, isDarkMode } from "./lib/themes";
+import { DEFAULT_PALETTE, isDarkMode, PALETTES } from "./lib/themes";
 
 function useTheme() {
   const theme = useApp((s) => s.settings?.theme ?? "dark");
@@ -38,8 +38,8 @@ function useTheme() {
     const apply = () => {
       const dark = isDarkMode(theme, mq.matches);
       document.documentElement.classList.toggle("dark", dark);
-      // AMOLED has no light face; a light mode with it falls back to our own light palette.
-      document.documentElement.dataset.palette = !dark && palette === "amoled" ? "midnight" : palette;
+      // A theme with no light face falls back to our own light palette in light mode.
+      document.documentElement.dataset.palette = dark || PALETTES.find((p) => p.id === palette)?.light ? palette : "midnight";
       document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg-app").trim() || "#000000");
     };
     apply();
