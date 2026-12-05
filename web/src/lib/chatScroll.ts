@@ -36,12 +36,17 @@ function contentOffset(target: HTMLElement, scroller: HTMLElement): ContentOffse
 
 export function useChatScroll({ threadKey, loaded, entries }: { threadKey: string; loaded: boolean; entries: readonly Entry[] }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const view = useMemo(() => viewFor(threadKey), [threadKey]);
+  const view = useMemo(() => {
+    const view = viewFor(threadKey);
+    // Someone back at the latest message no longer needs the history they scrolled through.
+    if (view.followLatest) view.visibleCount = HISTORY_BATCH;
+    return view;
+  }, [threadKey]);
   const active = useRef<{ key: string; view: View; loaded: boolean; restoring: boolean; height: number; viewportHeight: number; anchoring: string } | null>(null);
   const written = useRef(new WeakMap<HTMLElement, Offset>());
   const [showJump, setShowJump] = useState(!view.followLatest);
   const [, refreshHistory] = useState(0);
-  const prepend = useRef<{ key: string; top: number; height: number } | null>(null);
+  const shown = useRef<{ key: string; count: number; last?: string } | null>(null);
   // Keep the oldest displayed entry when new content arrives. Initial snapshots
   // start at the latest batch; unrelated shell updates never expand history.
   if (loaded) {
@@ -105,12 +110,16 @@ export function useChatScroll({ threadKey, loaded, entries }: { threadKey: strin
   // Streaming text and status updates may change height without changing the
   // number of entries. Readers away from the bottom keep their position.
   useLayoutEffect(() => {
-    const pending = prepend.current;
-    const element = scroller.current;
-    if (pending && pending.key === threadKey && element) {
-      prepend.current = null;
-      view.top = pending.top + element.scrollHeight - pending.height;
+    const before = shown.current, current = active.current, element = scroller.current;
+    const last = visibleEntries.at(-1)?.id;
+    shown.current = { key: threadKey, count: visibleEntries.length, last };
+    // More entries above the same last one: earlier messages arrived, so move down by their height.
+    if (element && current && !view.followLatest && before?.key === threadKey && before.last === last && visibleEntries.length > before.count) {
+      // Browsers that also hold the position themselves would move twice.
+      element.style.overflowAnchor = "none";
+      view.top = element.scrollTop + element.scrollHeight - current.height;
       write(element, view.top);
+      element.style.overflowAnchor = current.anchoring;
     }
     restore();
   }, [entries, hiddenCount]);
@@ -121,7 +130,6 @@ export function useChatScroll({ threadKey, loaded, entries }: { threadKey: strin
     onUserScrollIntent();
     view.followLatest = false;
     setShowJump(true);
-    prepend.current = { key: threadKey, top: element.scrollTop, height: element.scrollHeight };
     view.visibleCount += HISTORY_BATCH;
     refreshHistory((revision) => revision + 1);
   };

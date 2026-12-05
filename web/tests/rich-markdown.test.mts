@@ -32,7 +32,7 @@ const bundle = await buildOnce({
       export { createRoot } from "react-dom/client";
       export { RichMarkdown } from ${JSON.stringify(src + "components/RichMarkdown.tsx")};
       export { renderMermaid } from ${JSON.stringify(src + "components/MermaidDiagram.tsx")};` : undefined }],
-  ssr: { noExternal: true, external: ["mermaid", "dompurify"] },
+  ssr: { noExternal: true, external: ["mermaid", "dompurify", "katex"] },
   build: { ssr: "virtual:rich-markdown-tests", write: false },
 });
 for (const output of bundle.output) if (output.type === "chunk") await writeFile(join(directory, output.fileName), output.code);
@@ -48,7 +48,11 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); document.documentElement.classList.remove("dark"); });
 after(async () => { for (const channel of channels) { channel.port1.close(); channel.port2.close(); } window.close(); await rm(directory, { recursive: true, force: true }); });
-const render = async (text, props = {}) => act(async () => root.render(h(RichMarkdown, props, text)));
+const render = async (text, props = {}) => {
+  await act(async () => root.render(h(RichMarkdown, props, text)));
+  // The first formula loads KaTeX and shows its source until then.
+  if (document.querySelector(".rich-math-literal")) await waitFor(() => !document.querySelector(".rich-math-literal"));
+};
 const click = async (button) => { assert.ok(button); await act(async () => button.click()); };
 const waitFor = async (predicate) => {
   const deadline = Date.now() + 7000;

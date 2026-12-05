@@ -1388,6 +1388,15 @@ async function proxyT3(req: IncomingMessage, res: ServerResponse, t3Path: string
   upstream.headers.forEach((v, k) => {
     if (!["content-encoding", "content-length", "transfer-encoding", "connection", "set-cookie"].includes(k)) out[k] = v;
   });
+  // A page of chat history is about 800 kB of JSON, and nothing between here and a phone compresses it.
+  if (req.method === "GET" && t3Path.startsWith("/api/orchestration/") && upstream.status === 200 && /^application\/json(;|$)/.test(out["content-type"] ?? "")) {
+    const raw = Buffer.from(await upstream.arrayBuffer());
+    const encoding = isCompressible(".json", raw.length) ? pickEncoding(req.headers["accept-encoding"]) : "identity";
+    const encoded = encoding === "br" || encoding === "gzip";
+    const body = encoded ? await encodeBody(raw, encoding) : raw;
+    res.writeHead(200, { ...out, vary: [out.vary, "Accept-Encoding"].filter(Boolean).join(", "), ...(encoded ? { "content-encoding": encoding } : {}), "content-length": body.length });
+    return res.end(body);
+  }
   res.writeHead(upstream.status, out);
   if (upstream.body) for await (const chunk of upstream.body) res.write(chunk);
   res.end();
@@ -1864,6 +1873,8 @@ function proxyPreviewStream(req: IncomingMessage, socket: Duplex, head: Buffer, 
 
 // ---------- T3 WebSocket proxy ----------
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD });
+/** Chats are text and shrink about 7×. Without context takeover, short messages go out as they are. */
+const chatWss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD, perMessageDeflate: { serverNoContextTakeover: true, clientNoContextTakeover: true } });
 const liveWss = new WebSocketServer({ noServer: true, maxPayload: MAX_LIVE_FRAME_BYTES, perMessageDeflate: false });
 /** Dictation streamed to OpenAI: the browser talks to us, we talk to OpenAI with the saved key. */
 async function liveDictationUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, url: URL) {
@@ -1908,7 +1919,7 @@ server.on("upgrade", async (req, socket, head) => {
     socket.end(`HTTP/1.1 ${(error as HttpError).status ?? 502} Environment unavailable\r\nConnection: close\r\n\r\n`); return;
   }
   if (isPreview) return proxyPreviewStream(req, socket, head, url, environment);
-  wss.handleUpgrade(req, socket, head, (client) => {
+  chatWss.handleUpgrade(req, socket, head, (client) => {
     const target = new URL(environment.baseUrl.replace(/^http/, "ws") + "/ws");
     target.searchParams.set("orchestrationProtocol", "2");
     target.searchParams.set("clientSurface", "web");

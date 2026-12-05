@@ -427,7 +427,8 @@ export async function loadOlderMessages(threadId: string): Promise<boolean> {
   try {
     const target = threadTarget(threadId);
     const page = await environmentHttp<{ items?: { item: TurnItem }[]; nextCursor?: string | null; hasMoreHistory?: boolean }>(target.environmentId, `/api/orchestration/threads/${encodeURIComponent(target.threadId)}/history?cursor=${encodeURIComponent(data.historyCursor)}`);
-    if (snapshotGenerations.get(threadId) !== generation) return false;
+    // The chat was reloaded meanwhile, so this page no longer fits. The next call gets the right one.
+    if (snapshotGenerations.get(threadId) !== generation) return true;
     const older = Object.fromEntries((page.items ?? []).flatMap((row) => {
       const item = row?.item;
       return item && typeof item.id === "string" ? [[item.id, item]] : [];

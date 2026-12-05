@@ -105,6 +105,57 @@ test('opening a large child bounds rendered history and earlier messages remain 
   assert.match(host.textContent, /Message 749/);
 });
 
+test('scrolling up loads earlier messages until one load fails, and the button tries again', async (t) => {
+  const seen = new Set<() => void>();
+  const install = (value: unknown) => Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, value });
+  const original = globalThis.IntersectionObserver;
+  t.after(() => install(original));
+  install(class {
+    notify: () => void;
+    constructor(callback: IntersectionObserverCallback) { this.notify = () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+    observe() { seen.add(this.notify); } unobserve() {} disconnect() { seen.delete(this.notify); }
+  });
+  const reachTop = () => act(async () => { for (const notify of [...seen]) notify(); });
+  const rows = (from, to) => Array.from({ length: to - from }, (_, index) => ({ ...message(`row-${from + index}`, from + index), text: `Message ${from + index}` }));
+  await act(async () => useApp.setState({ threadData: { ...data, [childId]: { loaded: true, items: Object.fromEntries(rows(100, 130).map((row) => [row.id, row])), runs: {}, requests: {}, hasMoreHistory: true, historyCursor: 'page-1' } } }));
+  const requests = [];
+  let failing = true;
+  globalThis.fetch = async (url) => {
+    if (!String(url).includes('/history')) throw new Error('Unexpected HTTP');
+    requests.push(url);
+    if (failing) throw new Error('Unreachable');
+    return new Response(JSON.stringify({ items: rows(90, 100).map((item) => ({ item })), hasMoreHistory: false }));
+  };
+  const count = () => host.querySelectorAll('[data-chat-entry]').length;
+  await render(alpha, childId);
+  await reachTop();
+  assert.equal(count(), 20, 'a chat at its latest message loads nothing by itself');
+  await scroll(scroller(), 40);
+  await reachTop();
+  assert.ok(count() > 20, 'mounted from what is already here');
+  assert.equal(requests.length, 0);
+  await reachTop(); await reachTop(); await reachTop();
+  assert.equal(requests.length, 1, 'a failed load is not repeated by scrolling');
+  failing = false;
+  await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent.includes('Load earlier')).click());
+  await reachTop();
+  assert.equal(requests.length, 2);
+  assert.match(host.textContent, /Message 90/);
+});
+
+test('earlier messages that arrive after switching chats leave the new chat at its latest message', async () => {
+  const rows = (from, to) => Object.fromEntries(Array.from({ length: to - from }, (_, index) => [`row-${from + index}`, message(`row-${from + index}`, from + index)]));
+  const long = { ...projection(alpha.mainThreadId), items: rows(0, 30) };
+  await act(async () => useApp.setState({ threadData: { ...data, [alpha.mainThreadId]: long, [childId]: { ...long, items: rows(100, 110), hasMoreHistory: true, historyCursor: 'page-1' } } }));
+  let answer;
+  globalThis.fetch = (url) => new Promise<Response>((resolve) => { if (String(url).includes('/history')) answer = resolve; });
+  await render(alpha, childId);
+  await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent.includes('Load earlier')).click());
+  await render(alpha);
+  await act(async () => { answer(new Response(JSON.stringify({ items: Object.values(rows(90, 100)).map((item) => ({ item })), hasMoreHistory: false }))); await new Promise((resolve) => setTimeout(resolve)); });
+  assert.equal(host.querySelectorAll('[data-chat-entry]').length, 20);
+});
+
 test('a long chat shows the day of its latest messages before earlier ones are loaded', async () => {
   const items = Object.fromEntries(Array.from({ length: 30 }, (_, index) => {
     const value = { ...message(`day-${index}`, index), text: `Message ${index}` };

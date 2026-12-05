@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import { WebSocket, WebSocketServer } from "ws";
 
 const freePort = async () => {
   const socket = net.createServer();
@@ -20,7 +21,7 @@ const freePort = async () => {
 };
 
 // The real gateway over a throwaway build: what matters here is the bytes and headers on the wire.
-async function startGateway() {
+async function startGateway(t3Url = "http://127.0.0.1:1") {
   const root = await mkdtemp(path.join(tmpdir(), "static-"));
   await mkdir(path.join(root, "bots"), { recursive: true });
   await mkdir(path.join(root, "dist/assets"), { recursive: true });
@@ -38,7 +39,7 @@ async function startGateway() {
   const child = spawn(process.execPath, [fileURLToPath(new URL("./gateway.mts", import.meta.url))], {
     env: {
       PATH: process.env.PATH, HOME: root, CODEX_HOME: path.join(root, "codex"), HOST: "127.0.0.1", PORT: String(port),
-      BOTS_ROOT: path.join(root, "bots"), STATIC_DIR: path.join(root, "dist"), T3_URL: "http://127.0.0.1:1", T3_TOKEN: "fixture-only",
+      BOTS_ROOT: path.join(root, "bots"), STATIC_DIR: path.join(root, "dist"), T3_URL: t3Url, T3_TOKEN: "fixture-only",
       BOT_MCP_TOKEN: "fixture-only", BOT_PASSWORD: "", VAULT_FILE: path.join(root, "vault.enc"), VAULT_KEY_FILE: path.join(root, "vault-key"),
       CF_ACCESS_TEAM_DOMAIN: "fixture.invalid", CF_ACCESS_AUD: "fixture", CF_ACCESS_EMAILS: "me@example.com",
       TAILNET_PORT: String(tailnet), TAILNET_USERS: "me@example.com",
@@ -51,7 +52,7 @@ async function startGateway() {
     child.once("exit", (code) => reject(new Error(`gateway exited ${code}`)));
   });
   return {
-    port, bundle, tiny, png, mp4,
+    port, tailnet, bundle, tiny, png, mp4,
     stop: async () => { child.removeAllListeners("exit"); child.kill(); await once(child, "exit").catch(() => {}); await rm(root, { recursive: true, force: true }); },
   };
 }
@@ -153,5 +154,45 @@ describe("static responses are compressed for clients that ask", () => {
     assert.equal(first.headers["content-encoding"], "br");
     assert.match(brotliDecompressSync(first.body).toString("utf8"), /<title>app<\/title>/);
     assert.deepEqual(second.body, first.body);
+  });
+});
+
+describe("chat data from T3 is compressed on its way to the browser", () => {
+  const history = JSON.stringify(Array.from({ length: 2000 }, (_, i) => ({ id: `item-${i}`, text: "Generic message" })));
+  const t3 = http.createServer((req, res) => {
+    const events = req.url!.endsWith("/events");
+    res.writeHead(200, { "content-type": events ? "text/event-stream" : "application/json", vary: "Origin" }).end(history);
+  });
+  const me = { "tailscale-user-login": "me@example.com" };
+  let gateway: Awaited<ReturnType<typeof startGateway>>;
+  before(async () => {
+    new WebSocketServer({ server: t3 }).on("connection", (client) => client.on("message", () => client.send(history)));
+    t3.listen(0, "127.0.0.1");
+    await once(t3, "listening");
+    gateway = await startGateway(`http://127.0.0.1:${(t3.address() as net.AddressInfo).port}`);
+  });
+  after(async () => { await gateway.stop(); t3.closeAllConnections(); t3.close(); });
+
+  test("a page of history is compressed, and event streams and files pass through", async () => {
+    const page = await request(gateway.tailnet, "/t3/api/orchestration/threads/sample/history", { ...me, "accept-encoding": "gzip, br" });
+    assert.equal(page.headers["content-encoding"], "br");
+    assert.equal(page.headers.vary, "Origin, Accept-Encoding");
+    assert.equal(brotliDecompressSync(page.body).toString(), history);
+    const events = await request(gateway.tailnet, "/t3/api/orchestration/threads/sample/events", { ...me, "accept-encoding": "br" });
+    assert.equal(events.headers["content-encoding"], undefined);
+    assert.equal(events.body.toString(), history);
+    const file = await request(gateway.tailnet, "/t3/api/assets/report.json", { ...me, "accept-encoding": "br" }, "HEAD");
+    assert.equal(file.headers["content-length"], undefined, "a file card would show this length as the file's size");
+  });
+
+  test("a chat opens over a compressed WebSocket", async () => {
+    const client = new WebSocket(`ws://127.0.0.1:${gateway.tailnet}/t3/ws`, { headers: me });
+    await once(client, "open");
+    const socket = (client as unknown as { _socket: net.Socket })._socket, start = socket.bytesRead;
+    client.send("open");
+    const [data] = await once(client, "message");
+    assert.equal(String(data), history);
+    assert.ok(socket.bytesRead - start < history.length / 7);
+    client.close();
   });
 });

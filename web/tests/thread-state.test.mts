@@ -141,7 +141,8 @@ test('rooms read whole histories, and a history page from an older snapshot is d
   const pending = loadOlderMessages('root');
   receive({ kind: 'snapshot', snapshotSequence: 30, historyCursor: 'c3', hasMoreHistory: true, projection: { thread: root, visibleTurnItems: [], runs: [], subagents: [] } });
   answer(Response.json({ items: [{ item: { id: 'stale', type: 'assistant_message', text: 's' } }], nextCursor: null, hasMoreHistory: false }));
-  assert.equal(await pending, false);
+  assert.equal(await pending, true, 'the next call can load the right page');
+  assert.equal(useApp.getState().threadData.root.items.stale, undefined);
   assert.equal(useApp.getState().threadData.root.historyCursor, 'c3', 'the newer snapshot keeps its cursor');
   globalThis.fetch = async () => Response.json([]);
   stopRoot();
