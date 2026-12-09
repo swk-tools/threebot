@@ -46,8 +46,10 @@ export function setColumnWidth({ column, width, persist = true }: { column: Colu
   if (persist) localStorage.setItem(`bot.${column}.width`, String(next));
 }
 
-/** Settings → Beta → Projects board. Off until the settings say otherwise. */
+/** Settings → Labs → Projects board. Off until the settings say otherwise. */
 export const useProjectsOn = () => useApp((s) => s.settings?.beta?.projects === true);
+/** Executor's connected apps are a Labs feature (Settings → Labs), off unless switched on. */
+export const useExecutorOn = () => useApp((s) => s.settings?.beta?.executor === true);
 
 /** Open the Projects page, optionally on one item. */
 export function openProjects(itemId: string | null = null) {

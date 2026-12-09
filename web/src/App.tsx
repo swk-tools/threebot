@@ -9,7 +9,7 @@ import { useAutoUpdateNotice } from "./components/RemoteAccess";
 import { WorkRows, useWorkOverview } from "./components/useWorkOverview";
 import { ColumnDivider } from "./components/ColumnDivider";
 import { Modal, Pill, Spinner } from "./components/ui";
-import { boot, botMainThreadKey, botStatus, mainThread, machineOf, openDialog, openWork, select, setDetailsOpen, setMainBot, setSidebarCompact, updateBot, useApp, useProjectsOn, type MainBotIntent } from "./store";
+import { boot, botMainThreadKey, botStatus, mainThread, machineOf, openDialog, openWork, select, setDetailsOpen, setMainBot, setSidebarCompact, updateBot, useApp, useExecutorOn, useProjectsOn, type MainBotIntent } from "./store";
 import { appBadgeCount, syncAppBadge } from "./lib/notification";
 import { threadDot } from "./lib/notificationDots";
 import { api } from "./lib/api";
@@ -157,7 +157,7 @@ function Shell() {
   const selectedThreadId = useApp((s) => s.selectedThreadId);
   const settings = useApp((s) => s.settings);
   const projectsOn = useProjectsOn();
-  // Settings → Beta → Projects board off: the page (and links to it) lead home instead.
+  // Settings → Labs → Projects board off: the page (and links to it) lead home instead.
   const page = useApp((s) => (s.page === "projects" && !projectsOn ? null : s.page));
   const selectedRoom = useApp((s) => s.selectedRoom);
   const bot = selected ? bots[selected] ?? historicalBots[selected] : undefined;
@@ -289,6 +289,8 @@ function useNarrow() {
 }
 
 function Dialogs() {
+  // Connect apps is Executor's, a Labs feature: off, its dialog (and a link that opens it) shows nothing.
+  const executorOn = useExecutorOn();
   const dialog = useApp((s) => s.dialog);
   const toastMsg = useApp((s) => s.toast);
   const toastLink = useApp((s) => s.toastLink);
@@ -304,8 +306,8 @@ function Dialogs() {
         {dialog === "search" && <SearchDialog />}
         {dialog === "mobile" && <MobileDialog />}
         {typeof dialog === "object" && dialog?.kind === "share" && <ShareDialog shareId={dialog.id} />}
-        {dialog === "connect-apps" && <ConnectApps />}
-        {typeof dialog === "object" && dialog?.kind === "connect-apps" && <ConnectApps initialUrl={dialog.url} />}
+        {executorOn && dialog === "connect-apps" && <ConnectApps />}
+        {executorOn && typeof dialog === "object" && dialog?.kind === "connect-apps" && <ConnectApps initialUrl={dialog.url} />}
         {typeof dialog === "object" && dialog?.kind === "rename-bot" && <RenameBotDialog slug={dialog.slug} />}
         {typeof dialog === "object" && dialog?.kind === "room" && <RoomDialog roomId={dialog.id} />}
         {typeof dialog === "object" && dialog?.kind === "delete-bot" && (bots[dialog.slug]?.primary && Object.keys(bots).length > 1

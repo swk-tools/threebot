@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { Brain, BriefcaseBusiness, ChevronLeft, Clock, CornerUpLeft, FileText, FolderKanban, Grid2x2Plus, Info, Library, Link2, Map as MapIcon, MessageCircle, MessageSquareText, Moon, PanelLeft, PanelRight, Play, Plus, Search, Settings, ShieldCheck, Sparkles, Sun, Users, Vault, X } from "lucide-react";
 import { Avatar, GroupAvatar } from "./Avatar";
 import { Modal } from "./ui";
-import { botMainThreadKey, botReferenceKey, navigateSearchHit, openBotMap, openDialog, openProjects, openWork, saveSettings, selectThread, setBotModel, setDetailsOpen, setSidebarCompact, showRoom, startSideChat, toast, useApp, useProjectsOn, type SearchFilter } from "../store";
+import { botMainThreadKey, botReferenceKey, navigateSearchHit, openBotMap, openDialog, openProjects, openWork, saveSettings, selectThread, setBotModel, setDetailsOpen, setSidebarCompact, showRoom, startSideChat, toast, useApp, useExecutorOn, useProjectsOn, type SearchFilter } from "../store";
 import { copyText, t3, threadKey } from "../lib/t3";
 import { executorApi, type ExecutorApp } from "../lib/executor";
 import { cycleFilter, parseQuery, scoreMatch, shortcutLabel, type Searchable } from "../lib/commandPalette";
@@ -74,6 +74,9 @@ export function SearchDialog() {
   const autoReview = useApp((s) => s.settings?.autoReview !== false);
   const sideChats = useApp((s) => s.runtimeFeatures.sideChats);
   const projectsOn = useProjectsOn();
+  // Apps come from Executor, a Labs feature: without it there is no Apps filter or Connect Apps action.
+  const executorOn = useExecutorOn();
+  const filters = executorOn ? FILTERS : FILTERS.filter((name) => name !== "Apps");
   // Work, the Bot Map, Projects and Rooms keep the last Bot selected; its actions belong to its chat only.
   const chatShown = useApp((s) => s.page === null || (s.page === "projects" && s.settings?.beta?.projects !== true));
   const [session] = useState(() => useApp.getState().searchSession);
@@ -126,12 +129,12 @@ export function SearchDialog() {
         }));
         if (current) setFiles(found);
       })());
-      if (view === "All" || view === "Apps") jobs.push(executorApi.status().then((r) => { if (current) setApps(r.connections); if (r.error) failures.push(`Apps: ${r.error}`); }).catch((error: Error) => { failures.push(`Apps: ${error.message}`); }));
+      if (executorOn && (view === "All" || view === "Apps")) jobs.push(executorApi.status().then((r) => { if (current) setApps(r.connections); if (r.error) failures.push(`Apps: ${r.error}`); }).catch((error: Error) => { failures.push(`Apps: ${error.message}`); }));
       await Promise.all(jobs);
       if (current) { setErrors(failures); setLoading(false); }
     }, 200);
     return () => { current = false; clearTimeout(timer); };
-  }, [remoteNeedle, view, workspaceKey]);
+  }, [remoteNeedle, view, workspaceKey, executorOn]);
 
   // What waits on a person here: Work's "Needs you" rows for this device's threads (a pending request, or a
   // recent failure not yet opened), with Work's owner and order.
@@ -176,7 +179,7 @@ export function SearchDialog() {
     add("new-room", { title: "New Room", detail: "Bots in one conversation", icon: Users, keywords: "create add group", run: () => openDialog({ kind: "room" }) });
     add("settings", { title: "Open Settings", detail: "Settings", icon: Settings, shortcut: "mod+,", keywords: "preferences options", quick: true, run: () => openDialog("settings") });
     add("vault", { title: "Open Vault", detail: "Settings · Logins and contact info", icon: Vault, keywords: "passwords logins secrets", run: () => useApp.setState({ dialog: "settings", settingsPane: "vault" }) });
-    add("connect-apps", { title: "Connect Apps", detail: "Apps your Bots can use", icon: Grid2x2Plus, keywords: "integrations executor", run: () => openDialog("connect-apps") });
+    if (executorOn) add("connect-apps", { title: "Connect Apps", detail: "Apps your Bots can use", icon: Grid2x2Plus, keywords: "integrations executor", run: () => openDialog("connect-apps") });
     add("map", { title: "Open Bot Map", detail: "Who talks to whom", icon: MapIcon, keywords: "graph", run: openBotMap });
     if (projectsOn) add("projects", { title: "Open Projects", detail: "Projects board", icon: FolderKanban, keywords: "board kanban", run: () => openProjects() });
     if (!(typeof matchMedia === "function" && matchMedia(MOBILE_LAYOUT_QUERY).matches)) add("sidebar", { title: "Toggle sidebar", detail: sidebarCompact ? "Show the full sidebar" : "Narrow the sidebar", icon: PanelLeft, shortcut: "mod+b", keywords: "hide show expand", quick: true, run: () => { close(); setSidebarCompact(!sidebarCompact); } });
@@ -190,7 +193,7 @@ export function SearchDialog() {
       add(`run:${task.id}`, { title: `Run routine: ${task.title}`, detail: `${owner.name} · Runs now; its schedule stays`, icon: Play, keywords: `run now routine test ${owner.name}`, confirm: true, run: () => { close(); testRoutine(task).then(() => toast(`Started “${task.title}”`), (error: Error) => toast(error.message || "Couldn't run the routine")); } }, "routine");
     }
     return list;
-  }, [bot, threadId, selectedThreadId, threads, providers, currentModel, detailsOpen, sidebarCompact, autoReview, sideChats, projectsOn, needs, tasks, bots, routineAlerts]);
+  }, [bot, threadId, selectedThreadId, threads, providers, currentModel, detailsOpen, sidebarCompact, autoReview, sideChats, projectsOn, executorOn, needs, tasks, bots, routineAlerts]);
 
   const sections = useMemo((): Section[] => {
     const ranked = (label: string, item: Result, searchable: Searchable): Entry | null => {
@@ -289,7 +292,7 @@ export function SearchDialog() {
     // A held Enter repeats; it must not confirm a routine run the first press only armed.
     else if (e.key === "Enter") { if (flat[active]) { e.preventDefault(); if (!e.repeat) go(flat[active]); } }
     // Tab steps through the filters instead of leaving the field; Shift+Tab steps back.
-    else if (e.key === "Tab") { e.preventDefault(); e.stopPropagation(); if (!models) changeFilter(cycleFilter(FILTERS, view, e.shiftKey ? -1 : 1)); }
+    else if (e.key === "Tab") { e.preventDefault(); e.stopPropagation(); if (!models) changeFilter(cycleFilter(filters, view, e.shiftKey ? -1 : 1)); }
     // Esc first backs out of a pending confirmation or the model list; only then does it close.
     else if (e.key === "Escape" && (armed || models)) { e.preventDefault(); e.stopPropagation(); if (armed) setArmed(null); else leaveModels(); }
     else if (e.key === "Backspace" && models && !q) { e.preventDefault(); leaveModels(); }
@@ -326,7 +329,7 @@ export function SearchDialog() {
       <div style={{ order: 1 }} className="search-filters flex gap-1.5 overflow-x-auto px-3 py-2" role="group" aria-label={models ? "Models" : "Filter results"}>
         {models
           ? <button type="button" onClick={leaveModels} className="flex shrink-0 items-center gap-1.5 rounded-full bg-hover px-3 py-1 text-[13px] text-muted"><ChevronLeft size={14} aria-hidden="true" />Back</button>
-          : FILTERS.map((name) => <button key={name} type="button" aria-pressed={view === name} onClick={() => changeFilter(name)} className={clsx("shrink-0 rounded-full px-3 py-1 text-[13px]", view === name ? "bg-pill text-pill-fg" : "bg-hover text-muted")}>{name}</button>)}
+          : filters.map((name) => <button key={name} type="button" aria-pressed={view === name} onClick={() => changeFilter(name)} className={clsx("shrink-0 rounded-full px-3 py-1 text-[13px]", view === name ? "bg-pill text-pill-fg" : "bg-hover text-muted")}>{name}</button>)}
       </div>
       <div ref={resultsRef} id={listId} onScroll={(event) => { if (!models) useApp.setState({ searchSession: { ...useApp.getState().searchSession, scrollTop: event.currentTarget.scrollTop } }); }} style={{ order: 2 }} role="listbox" aria-label={models ? "Models" : "Search results"} className="search-results scroll-thin max-h-[380px] overflow-y-auto p-1.5">
         {loading && <p role="status" className="px-3 py-2 text-[13px] text-muted">Searching…</p>}

@@ -1,13 +1,14 @@
 # Architecture
 
-Threebot is a messaging app on top of T3 Code. T3 Code and Executor are the backend. Our code is the web app plus a thin gateway that stores nothing but small JSON files.
+Threebot is a messaging app on top of T3 Code. T3 Code is the backend, with Executor as an optional Labs extra. Our code is the web app plus a thin gateway that stores nothing but small JSON files.
 
 ```
 browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bearer──>  t3 serve :3773
                                       │                                         │
                                       ├── bots/<slug>/.bot/bot.json            agents (Claude / Codex)
                                       └── .botapp/settings.json                 │
-                                                                                └──MCP──> Executor (connections)
+                                                                                ├──MCP──> T3 MCP servers (connected apps, default)
+                                                                                └──MCP──> Executor (Labs, opt-in)
 ```
 
 ## Pieces
@@ -17,7 +18,8 @@ browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bear
 | `web/` | React 19 + Vite + Tailwind v4 single-page app. Sidebar, chat, details pane, settings, dialogs. Talks only to the gateway. |
 | `server/` (gateway) | Node, no database. Serves `web/dist`, brotli or gzip when the client asks for it. Password login (cookie). Proxies `/t3/ws` to T3's `/ws` (adds the bearer, handles the ticket) and `/t3/api/*` to T3's HTTP API. Reads and writes bot metadata files on disk. Runs as user `t3`. |
 | T3 Code | Agent runtime. Projects, threads, runs, approvals, questions, subagents, scheduled tasks, secrets, headless browser, models. |
-| Executor | Connected apps (OAuth, credentials, tool policies). Agents reach it over MCP. Runs as its own container. |
+| Connected apps | T3 Code's own MCP servers are the default: Settings → MCP servers reads and writes T3's settings, the agents sign in themselves (see [mcp.md](mcp.md)). |
+| Executor (Labs) | Optional, for people who already run it: connected apps with Executor's OAuth, credentials and tool policies, reached over MCP and run as its own container. Off unless Settings → Labs → Executor connected apps is on (see "Executor (Labs)" below). |
 
 ## Mapping
 
@@ -26,7 +28,7 @@ browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bear
 | Bot | T3 project at `$THREEBOT_HOME/bots/<slug>`. Name = project title. |
 | Bot's conversation | One main T3 thread per project (`mainThreadId` in `bot.json`). |
 | Avatar, label, section, pinned, hidden, primary, notifications | `bots/<slug>/.bot/bot.json` |
-| Sections order, theme, accent, timezone, Auto-review, rules, Beta switches | `bots/.botapp/settings.json` |
+| Sections order, theme, accent, timezone, Auto-review, rules, Labs switches | `bots/.botapp/settings.json` |
 | Usage stats choice, install ID, last ping (opt-in, see [PRIVACY.md](../PRIVACY.md)) | `bots/.botapp/telemetry.json`; pings go from the gateway to the collector in `telemetry/`; token counts come from T3's `orchestration.getThreadProjection` (`providerTurns[].turnTokenUsage`) for Bot threads |
 | Bot persona, memory, library | `AGENTS.md` (+ `CLAUDE.md` link), `memory/MEMORY.md`, `library/` in the Bot folder |
 | Helper Bots | New Bot projects created by agents (they follow the same folder convention) |
@@ -50,6 +52,14 @@ browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bear
 - Approvals, questions, secret requests, subagents and errors become cards.
 - Only the events listed in the mapping above become centered system lines.
 - Typing `@` in a composer offers the visible Bots (the open Bot is left out). Picking one inserts `@Name` as plain text; Bot and user bubbles both show it as a chip linking to that Bot.
+
+## Executor (Labs)
+
+T3 Code's MCP servers are the default way to connect apps. Executor is a Labs feature: experimental and opt-in, for people who already run it.
+
+- **The switch** (`server/beta.mts`): Settings → Labs → Executor connected apps saves `beta.executor` in `settings.json` (the key stays `beta` for older settings). It is settled once: an install that already had Executor configured (`EXECUTOR_URL`, or `EXECUTOR_CLOUD_ORG` for Cloud) starts with it on, so existing users keep their apps; every other install starts with it off. Configuring Executor later doesn't switch it on by itself.
+- **Off:** no Bot gets the `executor` MCP server (it is removed from each Bot's `.mcp.json`, `.pi/mcp.json`, `.codex/config.toml` and T3 project override when the switch changes), AGENTS.md says nothing about Executor, `/api/config` has no `executorUrl` (so Executor links in chat stay ordinary links and Details has no app approval switch), `GET /api/executor` answers not configured, every other `/api/executor/*` route answers 404, and the app hides Connect apps (sidebar, Settings, search's Apps filter and action).
+- **On:** everything below works as it did before Labs. If settings.json can't be read, the gateway keeps Executor as configured rather than dropping it for a passing error.
 
 ## Security
 
@@ -93,7 +103,7 @@ A Bot's standing instructions are its owner's words on how it should work. Three
 
 One live board shared by the user and every Bot (the Projects page): projects, to-dos, machines, services (what runs where), repos, notes and links.
 
-- **Beta, off by default** (`server/beta.mts`): Settings → Beta → Projects board saves `beta.projects` in `settings.json`. Off, the sidebar, compact rail and mobile list show no Projects entry, `/?page=projects` and item links lead home, every `/api/projects*` route answers 404 (open live streams are ended), the `projects_*` tools are neither listed nor callable on the `bot` MCP server (the Vault tools are unaffected), and the "Projects board" section is left out of every Bot's AGENTS.md. Switching takes effect at once: the gateway rewrites each Bot's AGENTS.md managed block, which the Bot's agent picks up the next time it loads its instructions; the routes and tools change on the next request either way. Switching off never deletes `projects.json`. When `beta.projects` has never been saved, the gateway decides it once at startup: on if a non-empty `projects.json` exists (installs that already use the board keep it), off otherwise.
+- **Labs, off by default** (`server/beta.mts`): Settings → Labs → Projects board saves `beta.projects` in `settings.json`. Off, the sidebar, compact rail and mobile list show no Projects entry, `/?page=projects` and item links lead home, every `/api/projects*` route answers 404 (open live streams are ended), the `projects_*` tools are neither listed nor callable on the `bot` MCP server (the Vault tools are unaffected), and the "Projects board" section is left out of every Bot's AGENTS.md. Switching takes effect at once: the gateway rewrites each Bot's AGENTS.md managed block, which the Bot's agent picks up the next time it loads its instructions; the routes and tools change on the next request either way. Switching off never deletes `projects.json`. When `beta.projects` has never been saved, the gateway decides it once at startup: on if a non-empty `projects.json` exists (installs that already use the board keep it), off otherwise.
 
 - **Storage** (`server/projects.mts`): one JSON file, `projects.json` in the Bots folder's `.botapp`. Writes are serialized and atomic (temp file, rename). Each item has a short random id (`[a-z0-9]{8}`), a kind, a title, a status from its kind's list, an optional area (`work`, `personal`…), `parentId` (the project it belongs to), `machineId` (for services and repos), Markdown `body`, a closed set of `fields` (`url`, `path`, `host`, `port`, `branch`, `due`, `priority`, `owner`, `tags`), `links` (to T3 threads, Bots, other items, web pages or T3 projects), and who created and last changed it. A batch either saves whole or not at all. The last 300 changes are kept as activity.
 - **App API** (behind the normal login): `GET /api/projects` (the board, its version and recent activity), `POST /api/projects/items` (`{items}`; no id creates, an id changes only what is sent, `null` clears), `POST /api/projects/delete` (`{ids}`; children move up a level), and `GET /api/projects/events`, a Server-Sent Events stream of every change from anyone (`hello` with the current version, then `change` with `{version, items, removed, activity}`). Writes require `content-type: application/json` and an `Origin` matching the app's host (or `X-Forwarded-Host` behind a proxy). The page reloads the board when a version is skipped.

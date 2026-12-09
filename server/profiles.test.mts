@@ -134,7 +134,7 @@ test("profile CLI and managed gateways isolate settings, bots, rooms, Vault, T3 
     const entries = JSON.parse(listed.output);
     assert.deepEqual(entries.map((p: { name: string }) => p.name), ["Personal", "Work"]);
 
-    // Settings → Beta → User profiles starts off: the default profile ignores profiles.json entirely.
+    // Settings → Labs → User profiles starts off: the default profile ignores profiles.json entirely.
     await start({ profiles: false });
     assert.equal((await http(personalUrl + "/api/settings")).body.beta.profiles, false);
     assert.equal((await http(personalUrl + "/api/profiles")).body, null);

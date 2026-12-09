@@ -31,7 +31,7 @@ export function sameOrigin(req: { headers: IncomingHttpHeaders }): boolean {
 
 /**
  * `checkOrigin` lets the gateway use its own origin policy when it has one.
- * `enabled` is the Settings → Beta switch: while it's off every /api/projects route answers 404.
+ * `enabled` is the Settings → Labs switch: while it's off every /api/projects route answers 404.
  */
 export function createProjectRoutes<Req extends ProjectsRequest, Res extends ProjectsResponse>({ projects, send, readBody, requireJson, heartbeatMs = HEARTBEAT_MS, log = () => {}, checkOrigin = sameOrigin, enabled = async () => true }: {
   projects: ProjectStore;

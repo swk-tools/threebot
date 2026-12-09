@@ -11,7 +11,7 @@ import { Menu, Modal, Pill, RoundButton, type MenuItem } from "./ui";
 import { useUsagePeak } from "./useUsagePeak";
 import { UpdatePopover, useUpdateNotice } from "./RemoteAccess";
 import { StarReminder } from "./StarReminder";
-import { archiveThread, archivedInT3, unarchiveBotProject, ensureBotSection, forgetDeviceCopy, isSettled, setThreadDone, botMainThreadKey, botStatus, mainThread, markThreadRead, quietRoutinePass, markThreadUnread, openDialog, openProjects, prefetchBotThread, saveSettings, select, setSidebarCompact, toast, updateBot, useApp, useProjectsOn, type BotStatus, openBotMap, openWork } from "../store";
+import { archiveThread, archivedInT3, unarchiveBotProject, ensureBotSection, forgetDeviceCopy, isSettled, setThreadDone, botMainThreadKey, botStatus, mainThread, markThreadRead, quietRoutinePass, markThreadUnread, openDialog, openProjects, prefetchBotThread, saveSettings, select, setSidebarCompact, toast, updateBot, useApp, useExecutorOn, useProjectsOn, type BotStatus, openBotMap, openWork } from "../store";
 import { followBoard, isOpenTask, useBoard } from "../lib/projects";
 import { copyText } from "../lib/t3";
 import { api, signOutTarget } from "../lib/api";
@@ -90,6 +90,7 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
     return key ? threadDot(thread, { viewed: chatOnScreen(surface, bot, key, { visible: documentVisible, narrow: wide }), quiet: !!thread && quietRoutinePass(thread) }) : null;
   };
   const projectsOn = useProjectsOn();
+  const executorOn = useExecutorOn();
   const [, tick] = useState(0);
   useEffect(() => { const timer = setInterval(() => tick((v) => v + 1), 30_000); return () => clearInterval(timer); }, []);
   const [showHidden, setShowHidden] = useState(false);
@@ -393,7 +394,7 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
 
       <StarReminder large={wide} />
       {wide ? <div className="mobile-home-toolbar flex shrink-0 items-center gap-3 px-4 py-3">
-        <RoundButton className="size-11" onClick={() => openDialog("connect-apps")} aria-label="Connect apps"><Grid2x2Plus size={21} /></RoundButton>
+        {executorOn && <RoundButton className="size-11" onClick={() => openDialog("connect-apps")} aria-label="Connect apps"><Grid2x2Plus size={21} /></RoundButton>}
         <UpdateButton large className="me-auto" />
         <button className="mobile-new-bot" onClick={openCreate} aria-label="Create"><Plus size={20} aria-hidden="true" /> New</button>
       </div> : <AccountRow />}
@@ -510,6 +511,7 @@ export function messageDate(iso?: string, now = new Date()) {
 
 function AccountRow({ compact = false }: { compact?: boolean }) {
   const settings = useApp((s) => s.settings);
+  const executorOn = useExecutorOn();
   const connection = useApp((s) => s.connection);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const name = settings?.userName || "You";
@@ -529,7 +531,7 @@ function AccountRow({ compact = false }: { compact?: boolean }) {
         </span>
         {!compact && <span className="truncate text-[13.5px]">{name}</span>}
       </button>
-      {!compact && <RoundButton onClick={() => openDialog("connect-apps")} title="Connect apps" aria-label="Connect apps">
+      {!compact && executorOn && <RoundButton onClick={() => openDialog("connect-apps")} title="Connect apps" aria-label="Connect apps">
         <LayoutGrid size={15} />
       </RoundButton>}
       {!compact && <UpdateButton />}

@@ -31,7 +31,7 @@ export function ProfileSwitcher() {
   const [pane, setPane] = useState<ProfilePane | null>(null);
   const [launch] = useState(() => new URL(window.location.href));
   const [startup, setStartup] = useState(() => readStartup());
-  // Settings → Beta → User profiles: the default profile answers null while it's off, so ask again when it changes.
+  // Settings → Labs → User profiles: the default profile answers null while it's off, so ask again when it changes.
   const enabled = useApp(s => s.settings?.beta?.profiles === true);
 
   useEffect(() => {

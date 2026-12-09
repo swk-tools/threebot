@@ -68,7 +68,7 @@ beforeEach(() => {
   };
   globalThis.fetch = async (url, init = {}) => { calls.push({ url, ...init }); return handler(url, init); };
   window.open = (url, target, features) => { const popup = { location: { href: url }, opener: {}, closed: false, close() { this.closed = true; }, focus() {} }; popups.push({ popup, url, target, features }); return popup as unknown as ReturnType<typeof window.open>; };
-  useApp.setState({ bots: {}, historicalBots: {}, threads: {}, executorUrl: 'https://app.executor.sh', dialog: null, settingsPane: 'overview', settings: { userName: 'Person', theme: 'light', accent: 'bot', timezone: '', autoReview: true, rules: { alwaysAsk: [], allowWithoutAsking: [] }, sections: [] }, providers: [], toast: null });
+  useApp.setState({ bots: {}, historicalBots: {}, threads: {}, executorUrl: 'https://app.executor.sh', dialog: null, settingsPane: 'overview', settings: { userName: 'Person', theme: 'light', accent: 'bot', timezone: '', autoReview: true, rules: { alwaysAsk: [], allowWithoutAsking: [] }, sections: [], beta: { projects: false, executor: true } }, providers: [], toast: null });
   host = document.createElement('main'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });

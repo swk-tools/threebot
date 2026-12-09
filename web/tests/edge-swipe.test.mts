@@ -163,8 +163,13 @@ test("a swipe's own release never taps what is under it, and the next touch's ta
   const message = document.getElementById('message')!;
   let clicks = 0;
   message.addEventListener('click', () => clicks++);
-  await drag(message, [8, 30, 60]);
-  await act(async () => { message.click(); });
+  // A browser sends the click that ends a drag right after its pointerup. Sending it in the same step keeps the
+  // test inside the 300ms guard even on a loaded machine (a settle first could outlast it, and did on CI).
+  pointer++;
+  await act(async () => { fire('pointerdown', message, 8, 200); fire('pointermove', message, 30, 200); fire('pointermove', message, 60, 200); });
+  await act(() => new Promise(requestAnimationFrame));
+  await act(async () => { fire('pointerup', message, 60, 200); message.click(); });
+  await settle();
   assert.equal(clicks, 0, "the click that ends the drag");
   pointer++;
   await act(async () => { fire('pointerdown', message, 200, 200); fire('pointerup', message, 200, 200); message.click(); });

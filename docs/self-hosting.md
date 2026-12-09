@@ -68,7 +68,9 @@ Installing the app and receiving notifications on a phone need HTTPS.
 
 ## Connected apps
 
-Set the `EXECUTOR_*` values in `.env` to use [Executor](https://executor.sh), self-hosted or cloud. Bots then reach your apps through it, and it holds the credentials. Without it, Bots use the browser and tokens from the Vault.
+Connect apps with MCP servers in **Settings → MCP servers**: add any server, or pick a suggested connector (Tuyo, GitHub, Notion) and sign in with your own account. T3 Code keeps the server and the agents hold the sign-in ([mcp.md](mcp.md)). Bots can also use the browser and tokens from the Vault.
+
+[Executor](https://executor.sh) is a Labs feature for people who already run it. Set the `EXECUTOR_*` values in `.env` (self-hosted or cloud), then switch on **Settings → Labs → Executor connected apps**. Bots then also reach your apps through Executor, which holds those credentials. An install that had Executor configured before it moved to Labs keeps it on.
 
 ## Back up
 
@@ -107,7 +109,7 @@ If you serve the app from another address, list it in `ALLOWED_ORIGINS`. The gat
 
 ## User profiles
 
-User profiles are a beta feature. Turn them on in **Settings → Beta → User profiles** on the
+User profiles are a beta feature. Turn them on in **Settings → Labs → User profiles** on the
 computer running Threebot. Until then nothing changes: there is no profile switcher, no other
 gateway runs, and Threebot doesn't read or write `profiles.json`. Turning it off again stops the
 other profiles and keeps their data.
@@ -172,7 +174,7 @@ threebot service restart
 
 For a source checkout or a gateway running in a terminal, run the `profile add` command via
 `node server/cli.mjs` and restart that gateway instead. Use the same `THREEBOT_HOME`, `PORT`, and
-`T3_URL` for profile setup and the gateway. The profile starts once **User profiles** is on in Settings → Beta. `threebot profile list` shows each profile's address.
+`T3_URL` for profile setup and the gateway. The profile starts once **User profiles** is on in Settings → Labs. `threebot profile list` shows each profile's address.
 Once the new profile is running, switch back using the same menu. Set up model providers for its
 environment in T3 Code. A profile separates app data for one computer user. For separate users
 with independent filesystem permissions, use separate operating-system accounts.

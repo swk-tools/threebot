@@ -60,7 +60,7 @@ after(async () => { for (const channel of channels) { channel.port1.close(); cha
 let root, host, requests, settings, handleRequest;
 beforeEach(() => {
   requests = []; forgetPetdexManifest();
-  settings = { userName: "Person", theme: "system", accent: "bot", timezone: "", autoReview: true, rules: { alwaysAsk: ["Ask before buying"], allowWithoutAsking: [] }, sections: [], defaultModel: null };
+  settings = { userName: "Person", theme: "system", accent: "bot", timezone: "", autoReview: true, rules: { alwaysAsk: ["Ask before buying"], allowWithoutAsking: [] }, sections: [], defaultModel: null, beta: { projects: false, executor: true } };
   handleRequest = async (url, init) => {
     if (url === "https://petdex.dev/api/manifest") return Response.json({ pets: [{ slug: "boba", displayName: "Boba", submittedBy: "Petdex", spritesheetUrl: "https://assets.petdex.dev/pets/boba/sprite.webp", spriteVersionNumber: 1 }, { slug: "nukey", displayName: "Nukey", submittedBy: "Petdex", spritesheetUrl: "https://assets.petdex.dev/pets/nukey/sprite.webp", spriteVersionNumber: 1 }] });
     if (url === "https://assets.petdex.dev/pets/boba/sprite.webp") return new Response("unavailable", { status: 503 });
@@ -93,6 +93,28 @@ for (const [label, pane] of [["General", "general"], ["Computer", "computer"], [
   await render(); await click(button(label, document.querySelector("nav")));
   assert.equal(useApp.getState().settingsPane, pane); assert.ok(document.body.textContent.includes(label));
   await click(labeled("Back")); assert.equal(useApp.getState().settingsPane, "overview"); assert.ok([...document.querySelectorAll("button")].some((button) => button.textContent.startsWith("Appearance")));
+});
+
+test("Executor's Connect apps is a Labs feature: hidden while off, back once Settings → Labs turns it on", async (t) => {
+  // The Labs pane reads the page's host (other profiles answer elsewhere).
+  Object.defineProperty(globalThis, "location", { configurable: true, value: window.location });
+  t.after(() => { delete (globalThis as { location?: unknown }).location; });
+  settings = { ...settings, beta: { projects: false } };
+  useApp.setState({ settings, executorUrl: null });
+  const route = handleRequest;
+  handleRequest = async (url, init) => url === "/api/config" ? Response.json({ botsRoot: "/example/bots", executorUrl: settings.beta.executor ? "https://executor.example" : null }) : route(url, init);
+  await render();
+  assert.equal(button("Connect appsSearch plugins"), undefined, "no Connect apps link on the overview");
+  assert.ok(!document.querySelector("nav")!.textContent!.includes("Connect apps"), "nor in the categories");
+  await click(button("Labs", document.querySelector("nav")));
+  const toggle = labeled("Executor connected apps");
+  assert.equal(toggle?.getAttribute("aria-checked"), "false");
+  await click(toggle);
+  await act(async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
+  assert.equal(settings.beta.executor, true, "the switch is saved on the server");
+  assert.equal(useApp.getState().settings.beta.executor, true);
+  assert.ok(document.querySelector("nav")!.textContent!.includes("Connect apps"));
+  assert.equal(useApp.getState().executorUrl, "https://executor.example", "the gateway's Executor address is read again, so chat Connect cards work without a reload");
 });
 
 test("Connect apps is nested and Back preserves the Settings overview", async () => {

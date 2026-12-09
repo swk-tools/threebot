@@ -76,6 +76,8 @@ export const mcpApi = {
   gateway: (environmentId?: string) => req<McpGateway>(`/api/mcp/gateway${envQuery(environmentId)}`),
   /** Each server's icon by name: T3's, else one Threebot's gateway found from the server's address. */
   icons: (environmentId?: string) => req<{ icons: Record<string, string> }>(`/api/mcp/icons${envQuery(environmentId)}`),
+  /** Logos for the suggested connectors by name, found from each one's URL. */
+  suggestedIcons: () => req<{ icons: Record<string, string> }>("/api/mcp/suggested/icons"),
   gatewaySignInStart: (server: string, environmentId?: string) => req<{ authorizationUrl: string | null; signedInAt: string | null }>(`/api/mcp/gateway/start${envQuery(environmentId)}`, { method: "POST", body: JSON.stringify({ name: server }) }),
   gatewaySignInComplete: (server: string, callbackUrl: string, environmentId?: string) => req<{ signedInAt: string | null }>(`/api/mcp/gateway/complete${envQuery(environmentId)}`, { method: "POST", body: JSON.stringify({ name: server, callbackUrl }) }),
   gatewaySignOut: (server: string, environmentId?: string) => req<{ signedOut: boolean }>(`/api/mcp/gateway/sign-out${envQuery(environmentId)}`, { method: "POST", body: JSON.stringify({ name: server }) }),

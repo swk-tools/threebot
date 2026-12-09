@@ -219,3 +219,36 @@ test('each Bot gets its own Executor approval mode in every managed harness conf
   assert.ok(beta.toml.includes(urls.model), "beta's Codex config carries its own mode");
   assert.ok(!beta.toml.includes(urls.automatic), "beta's Codex config does not carry the other mode");
 });
+
+test('Executor is a Labs feature: switched off, Bots lose it and its routes are gone; on again, both come back', async (t) => {
+  const upstream = await fakeExecutor(t);
+  const app = await gateway(t, { EXECUTOR_URL: upstream.origin, EXECUTOR_PUBLIC_URL: upstream.origin, EXECUTOR_ORG: 'workspace', EXECUTOR_TOKEN: TOKEN });
+  const executorIn = async (slug: string) => {
+    try { return Boolean(JSON.parse(await readFile(path.join(app.botsRoot, slug, '.mcp.json'), 'utf8')).mcpServers.executor); } catch { return null; }
+  };
+  const until = async (want: boolean) => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) { if (await executorIn('alpha') === want && await executorIn('beta') === want) return; await new Promise((resolve) => setTimeout(resolve, 20)); }
+    assert.fail(`every Bot's .mcp.json should ${want ? 'have' : 'drop'} executor`);
+  };
+  // An install that already had Executor configured keeps it on: the switch is settled once from the environment.
+  assert.equal((await app.request('/api/settings')).body.beta.executor, true);
+  assert.equal((await app.request('/api/config')).body.executorUrl, upstream.origin);
+  await until(true);
+
+  assert.equal((await app.request('/api/settings', 'PUT', { beta: { executor: false } })).status, 200);
+  await until(false);
+  assert.equal((await app.request('/api/config')).body.executorUrl, null);
+  const status = await app.request('/api/executor');
+  assert.equal(status.status, 200);
+  assert.deepEqual({ configured: status.body.configured, url: status.body.url, connections: status.body.connections, lab: status.body.lab }, { configured: false, url: null, connections: [], lab: false });
+  const before = upstream.state.requests.filter((row) => row.path !== '/').length;
+  for (const [route, method, body] of [['/api/executor/catalog', 'GET'], ['/api/executor/install', 'POST', { entry: 'cat_fixture' }], ['/api/executor/apps/app_fixture', 'GET']] as [string, string, unknown?][]) {
+    assert.equal((await app.request(route, method, body)).status, 404, `${method} ${route} is off with the Labs switch`);
+  }
+  assert.equal(before, upstream.state.requests.filter((row) => row.path !== '/').length, 'nothing reaches Executor while it is off');
+
+  assert.equal((await app.request('/api/settings', 'PUT', { beta: { executor: true } })).status, 200);
+  await until(true);
+  assert.equal((await app.request('/api/executor')).body.connections[0].status, 'needs-connection');
+});

@@ -2,6 +2,27 @@
 
 Threebot manages the MCP servers T3 Code gives its agents. It reads and writes T3's own settings and never keeps a copy. This note covers what Threebot relies on, checked against pingdotgg/t3code main (`packages/contracts/src/agentTools.ts`, `settings.ts`, `provider.ts`, `apps/server/src/mcp/toolkits/environment`) in December 2026.
 
+## Connected apps: T3 Code's MCP servers by default
+
+Decided 9 December 2026: T3 Code's own MCP servers are **the** way to connect apps in Threebot. Today, connections are handled by T3's MCP servers: a server added in Settings → MCP servers is saved in T3 Code's settings, every Bot's agent gets it when its next session starts, and the agent signs in with the user's own account. Threebot keeps no copy and no tokens.
+
+[Executor](https://executor.sh) is a Labs feature, off by default: experimental and opt-in, for people who already run it (Settings → Labs → Executor connected apps; [architecture.md](architecture.md#executor-labs) has what the switch changes). An install that already had Executor configured keeps it on. Nothing on this page goes through Executor, and the suggested connectors below are never routed through it, hidden or marked because Executor covers the same app: both can be on at once, as two separate MCP servers.
+
+## Suggested connectors
+
+Settings → MCP servers lists a few official remote MCP servers under **Suggested connectors**. The list is static data in [`shared/suggested-mcp-servers.mts`](../shared/suggested-mcp-servers.mts), easy to edit:
+
+| Connector | URL | Sign-in |
+|---|---|---|
+| Tuyo | `https://mcp.tuyo.com/mcp` | OAuth through `api.tuyo.com`, scope `account:read` (its `/.well-known/oauth-protected-resource` names it "Tuyo MCP"). |
+| GitHub | `https://api.githubcopilot.com/mcp/` | OAuth through `github.com/login/oauth`. GitHub has no client registration, so sign-in needs a GitHub OAuth app's client ID in the form's OAuth client, or a token header; the form says so. |
+| Notion | `https://mcp.notion.com/mcp` | OAuth through `mcp.notion.com`, which registers the client itself. |
+
+- Nothing is installed or enabled by default. **Add** opens the usual add-server form with only the name and URL filled in: no keys, no headers. The user saves it with **Verify & save**; a server that answers 401 shows **Needs sign-in** with **Save anyway**, and the agent's own sign-in flow (below) follows.
+- A suggestion whose URL is already saved, under any name, shows as added instead of offering Add again. A taken name gets a number (`tuyo-2`), so Add never replaces a saved server.
+- Logos come from `GET /api/mcp/suggested/icons`, which looks each URL up the same way as a saved server's (see Server icons).
+- Only public, customer-facing endpoints go in the list, each checked by hand first: a POST without a token must answer 401 with a `WWW-Authenticate` that points at the service's `oauth-protected-resource`. Linear's (`mcp.linear.app`) isn't listed yet: it couldn't be checked when the list was made.
+
 ## Where servers live
 
 - **Global (this machine):** `settings.mcpServers`, keyed by name (`^[a-z][a-z0-9_-]{0,47}$`; `t3-code` and `t3-code-direct` are reserved). Each entry is `{ enabled, transport }`.
@@ -78,6 +99,7 @@ For an HTTPS server T3 shows no icon for, the gateway looks one up from the prod
 | Route | Does |
 |---|---|
 | `GET /api/mcp` | `{ supported, servers, projects, icons, gateway? }` for this machine. `icons` are the ones T3's gateway list carried. |
+| `GET /api/mcp/suggested/icons` | `{ icons }`: the suggested connectors' logos by name, found from each one's URL. |
 | `GET /api/mcp/icons` | `{ icons }`: each server's icon by name, T3's (`mcpGateway.serverIcons`) else one the gateway found from the server's address. |
 | `PUT` / `DELETE /api/mcp/servers/:name` | Add, replace, switch or remove a global server. |
 | `PUT` / `DELETE /api/mcp/projects/:projectId/servers/:name` | Give a Bot its own server, or `{ enabled }` to switch a global one; DELETE goes back to inheriting. |

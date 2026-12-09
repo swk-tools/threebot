@@ -321,7 +321,7 @@ async function profilesCommand(args: string[], flags: Flags) {
     t3SecretsDir: typeof flags["t3-secrets-dir"] === "string" ? flags["t3-secrets-dir"] : undefined,
   });
   const reloaded = notifyGatewayProfileReload();
-  say(`Added ${profile.name}.${reloaded ? " Reloaded running gateway." : " Turn on Settings → Beta → User profiles, or restart Threebot if it's already on, to open it from the profile switcher."}`);
+  say(`Added ${profile.name}.${reloaded ? " Reloaded running gateway." : " Turn on Settings → Labs → User profiles, or restart Threebot if it's already on, to open it from the profile switcher."}`);
 }
 
 async function status(flags: Flags) {

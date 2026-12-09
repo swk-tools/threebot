@@ -684,7 +684,7 @@ async function readSavedSettings(): Promise<SavedSettings | undefined> {
     throw new Error(`Threebot couldn't read ${settingsPath}, so it won't save over it. Fix or remove that file, then try again.`, { cause: error });
   }
 }
-// Settings → Beta: decide the Projects board's default once, before anything reads the settings.
+// Settings → Labs: decide the Projects board's default once, before anything reads the settings.
 // An unreadable settings.json is left alone rather than replaced.
 {
   let saved: SavedSettings | undefined;
@@ -694,7 +694,7 @@ async function readSavedSettings(): Promise<SavedSettings | undefined> {
     readable = false;
     console.error("settings: leaving unreadable settings.json untouched", error);
   }
-  const settled = readable ? await settleBetaDefaults(saved, { projectsFile }) : null;
+  const settled = readable ? await settleBetaDefaults(saved, { projectsFile, executorConfigured: Boolean(executorConfig.profile) }) : null;
   if (settled) await writeJson(settingsPath, settled);
 }
 const siteIcons = createSiteIcons({ dir: path.join(appDir, "site-icons") });
@@ -726,7 +726,7 @@ if (startupSettings) await syncChatPermissions(startupSettings.chatPermissions);
 /** The Projects board is a beta feature; off hides its routes, its Bot tools and its AGENTS.md section. */
 const projectsOn = async () => (await settingsOrDefaults()).beta.projects;
 /**
- * User profiles are a beta feature too. While Settings → Beta → User profiles is off, the default
+ * User profiles are a beta feature too. While Settings → Labs → User profiles is off, the default
  * profile never reads profiles.json, starts no other gateway and answers no profile route. The other
  * profiles' gateways only run while it's on, so they don't check it.
  */
@@ -854,7 +854,9 @@ async function writeMcpConfig(dir: string, slug: string, adoption?: AdoptedBot, 
   await syncAntigravityBridge();
   const botToken = workspaceToken(slug);
   const servers: Record<string, McpServer> = { bot: { type: 'http', url: cfg.botMcpUrl, headers: { Authorization: `Bearer ${botToken}` } } };
-  try {
+  // Executor is a Labs feature: Bots get it only while its switch is on. An unreadable settings.json keeps
+  // what a configured Executor gave before, so a passing read error never drops an existing user's apps.
+  if (await executorLabOn()) try {
     const elicitationMode = executorApproval === 'automatic' ? 'automatic' : executorApproval === 'ask' ? 'model' : undefined;
     const definition = executorMcpDefinition(executorConfig.profile, { elicitationMode });
     if (definition) servers.executor = definition;
@@ -1375,7 +1377,12 @@ async function refreshAllAgentsMd() {
   await mainBots.refreshInstructions();
 }
 
-// ---------- Executor ----------
+// ---------- Executor (Labs) ----------
+/** Whether Settings → Labs has Executor's connected apps on. Unreadable settings count as on, as before Labs. */
+async function executorLabOn(): Promise<boolean> {
+  try { return (await getSettings()).beta.executor; } catch { return true; }
+}
+const EXECUTOR_LAB_OFF = { error: 'Executor is a Labs feature. Turn it on in Settings → Labs.' };
 async function executorStatus() {
   const out: ReturnType<typeof publicExecutorConfiguration> & { connections: unknown[]; error?: string } = { ...publicExecutorConfiguration(executorConfig), connections: [] };
   if (!out.configured) return out;
@@ -1749,7 +1756,7 @@ const server = http.createServer(async (req, res) => {
     if (await tailscaleServiceRoutes.handle(req, res, url)) return;
     if (await mcpRoutes().handle(req, res, url)) return;
     const profileRoute = /^\/api\/profiles(?:\/([a-z][a-z0-9-]{0,31})(?:\/(restart))?)?$/.exec(p);
-    // Settings → Beta → User profiles: while it's off, the default profile has no profiles at all.
+    // Settings → Labs → User profiles: while it's off, the default profile has no profiles at all.
     if ((profileRoute || p === "/api/profile-connections") && !(await profilesOn())) {
       if (p === "/api/profiles" && req.method === "GET") return send(res, 200, null, { "cache-control": "no-store" });
       return send(res, 404, { error: "not found" });
@@ -1826,7 +1833,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 400, { error: error instanceof Error ? error.message : "Couldn't update profiles" });
       }
     }
-    if (p === "/api/config") return send(res, 200, { botsRoot: cfg.botsRoot, accessLogout: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN) && !onTailnet(req, exposure), executorUrl: executorConfig.profile?.credential ? executorConfig.profile.publicUrl : null, sandbox: sandbox.mode });
+    if (p === "/api/config") return send(res, 200, { botsRoot: cfg.botsRoot, accessLogout: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN) && !onTailnet(req, exposure), executorUrl: executorConfig.profile?.credential && await executorLabOn() ? executorConfig.profile.publicUrl : null, sandbox: sandbox.mode });
     if (p === "/api/watchdog" && req.method === "GET") return send(res, 200, Object.fromEntries(watchdogNotices), { "cache-control": "no-store" });
     if (p === "/api/audit" && req.method === "GET") {
       const botSlug = url.searchParams.get("bot") ?? undefined;
@@ -1844,6 +1851,10 @@ const server = http.createServer(async (req, res) => {
       await writeAgentsMd(bot, settings);
       db.recordAudit({ botSlug: bot.slug, action: "mcp.token.rotate", status: "ok" });
       return send(res, 200, { ok: true, revoked: 1 }, { "cache-control": "no-store" });
+    }
+    if ((p === "/api/executor" || p.startsWith("/api/executor/")) && !(await executorLabOn())) {
+      // The app's status read gets an answer it already shows as "not set up"; every other route is gone.
+      return p === "/api/executor" && req.method === 'GET' ? send(res, 200, { backend: executorConfig.active, configured: false, url: null, organization: null, hasToken: false, backupAvailable: false, connections: [], lab: false }) : send(res, 404, EXECUTOR_LAB_OFF);
     }
     if (p === "/api/executor" && req.method === 'GET') return send(res, 200, await executorStatus());
     if (p === "/api/executor/catalog" && req.method === 'GET') return send(res, 200, await executorClient().catalog(url.searchParams.get('search') ?? ''));
@@ -1952,7 +1963,7 @@ const server = http.createServer(async (req, res) => {
         if (!next.beta.projects) projectRoutes.closeStreams();
         if (next.beta.settleBotThreads && !current.beta.settleBotThreads) settleBots();
         if (next.beta.profiles !== current.beta.profiles) await syncProfileGateways();
-        if ("rules" in patch || "userName" in patch || "timezone" in patch || "codingWork" in patch || "desktop" in patch || next.beta.projects !== current.beta.projects) await refreshAllAgentsMd();
+        if ("rules" in patch || "userName" in patch || "timezone" in patch || "codingWork" in patch || "desktop" in patch || next.beta.projects !== current.beta.projects || next.beta.executor !== current.beta.executor) await refreshAllAgentsMd();
         return send(res, 200, next);
       });
     }
@@ -2299,7 +2310,7 @@ const keepActive = () => void keepBotThreadsActive().catch((error) => console.er
 setTimeout(keepActive, 5_000).unref();
 setInterval(keepActive, 3_600_000).unref();
 
-// Settings → Beta → "Settle Bot threads in T3 Code": the user reads Bots in Threebot, so their threads
+// Settings → Labs → "Settle Bot threads in T3 Code": the user reads Bots in Threebot, so their threads
 // stay out of T3's active list. Every minute, quiet Bot threads that a message woke are settled again.
 let settling = false;
 const settleBots = () => {
