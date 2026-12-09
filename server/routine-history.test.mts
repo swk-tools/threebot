@@ -157,3 +157,75 @@ test('persisted executions answer the latest thread per task without starting T3
   assert.deepEqual(calls, [], 'a persisted lookup must not open T3 streams');
   assert.equal((await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/routine-history/latest?tasks=`)).status, 400);
 });
+
+test('removed threads and authoritative snapshots evict stale thread caches, queued work, and in-flight stamps', async (t) => {
+  const { file } = await fixture(t);
+  const listeners = new Map<string, (event: unknown) => void>();
+  const reads: string[] = [];
+  const pendingReads = new Map<string, () => void>();
+  const client = {
+    stream(tag: string, _payload: unknown, onItem: (event: unknown) => void) {
+      listeners.set(tag, onItem);
+      queueMicrotask(() => onItem(
+        tag === 'scheduledTasks.subscribe'
+          ? { tasks: [task] }
+          : { kind: 'snapshot', snapshot: { threads: [] } },
+      ));
+      return { cancel() {}, done: new Promise(() => {}) };
+    },
+    call(_tag: string, payload: Record<string, unknown>) {
+      const threadId = String(payload.threadId);
+      reads.push(threadId);
+      if (threadId === 'inflight' || threadId === 'blocker') {
+        return new Promise((resolve) => { pendingReads.set(threadId, () => resolve(projection())); });
+      }
+      return Promise.resolve(projection());
+    },
+  };
+  const routes = createRoutineHistoryRoutes({ rpc: async () => client, file });
+  const server = http.createServer(async (req, res) => { if (!(await routes.handle(req, res, new URL(req.url!, 'http://localhost')))) { res.writeHead(404); res.end(); } });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { routes.close(); server.closeAllConnections(); server.close(); });
+
+  assert.equal((await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/routine-history?task=task-1`)).status, 200);
+  const emitShell = listeners.get('orchestration.subscribeShell')!;
+  const emitTasks = listeners.get('scheduledTasks.subscribe')!;
+
+  // Threads in another project sit in `threads` until a task matches their project.
+  emitShell({ kind: 'thread.updated', thread: { id: 'removed-event', projectId: 'project-b', updatedAt: 'u1' } });
+  emitShell({ kind: 'thread.updated', thread: { id: 'removed-snapshot', projectId: 'project-b', updatedAt: 'u1' } });
+  emitShell({ kind: 'thread.removed', threadId: 'removed-event' });
+  // Authoritative snapshot replaces the roster, evicting removed-snapshot while keeping surviving.
+  emitShell({ kind: 'snapshot', snapshot: { threads: [{ id: 'surviving', projectId: 'project-b', updatedAt: 'u1' }] } });
+  // A project-only enrichment snapshot (empty threads + resolvedRepositoryIdentityRoots) must not wipe surviving.
+  emitShell({ kind: 'snapshot', resolvedRepositoryIdentityRoots: {}, snapshot: { threads: [] } });
+
+  // Fill both worker slots (inflight, blocker) and queue a third thread (queued), then remove queued and inflight.
+  emitShell({ kind: 'thread.updated', thread: { id: 'inflight', projectId: 'project', updatedAt: 'u1' } });
+  emitShell({ kind: 'thread.updated', thread: { id: 'blocker', projectId: 'project', updatedAt: 'u1' } });
+  emitShell({ kind: 'thread.updated', thread: { id: 'queued', projectId: 'project', updatedAt: 'u1' } });
+  emitShell({ kind: 'thread.removed', threadId: 'queued' });
+  emitShell({ kind: 'thread.removed', threadId: 'inflight' });
+
+  pendingReads.get('inflight')!();
+  pendingReads.get('blocker')!();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.ok(!reads.includes('queued'), 'removing a queued thread must cancel its pending projection read');
+
+  // Re-adding `inflight` with the same updatedAt must trigger a read (proving the completed in-flight read did not restore a stale stamp).
+  const beforeReadd = reads.filter((id) => id === 'inflight').length;
+  emitShell({ kind: 'thread.updated', thread: { id: 'inflight', projectId: 'project', updatedAt: 'u1' } });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  pendingReads.get('inflight')?.();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(reads.filter((id) => id === 'inflight').length, beforeReadd + 1, 'in-flight read after removal must not restore stamp');
+
+  // Adding a task for project-b enqueues every retained thread in project-b.
+  emitTasks({ tasks: [task, { ...task, id: 'task-b', projectId: 'project-b' }] });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.ok(reads.includes('surviving'), 'enrichment snapshot must preserve surviving thread');
+  assert.ok(!reads.includes('removed-event'), 'thread.removed must evict thread from cache');
+  assert.ok(!reads.includes('removed-snapshot'), 'authoritative snapshot must evict absent threads');
+});

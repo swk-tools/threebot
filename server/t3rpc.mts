@@ -115,22 +115,29 @@ export class T3Client {
   }
 
   /** Unary RPC. */
-  call(tag: string, payload: object = {}): Promise<RpcValue> {
+  call(tag: string, payload: object = {}, timeoutMs?: number): Promise<RpcValue> {
     // A closed socket drops what is sent without an error, so the answer would never come.
     if (this.ws?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("socket not open"));
     const id = String(this.nextId++);
+    const limit = timeoutMs ?? this.timeoutMs;
     return new Promise<RpcValue>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settle = <T,>(fn: (value: T) => void) => (value: T) => { clearTimeout(timer); fn(value); };
       this.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
-      if (this.timeoutMs) {
+      if (limit && limit > 0) {
         timer = setTimeout(() => {
           // A late answer finds no pending entry and is dropped.
           this.pending.delete(id);
-          reject(new T3TimeoutError(`T3 did not answer ${tag} in ${this.timeoutMs} ms`));
-        }, this.timeoutMs);
+          reject(new T3TimeoutError(`T3 did not answer ${tag} in ${limit} ms`));
+        }, limit);
       }
-      this.#send({ _tag: "Request", id, tag, payload, headers: [] });
+      try {
+        this.#send({ _tag: "Request", id, tag, payload, headers: [] });
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -155,9 +162,39 @@ export class T3Client {
     };
   }
 
-  dispatch(command: object): Promise<RpcValue> {
-    return this.call("orchestration.dispatchCommand", { commandId: randomUUID(), ...command });
+  dispatch(command: object, timeoutMs?: number): Promise<RpcValue> {
+    return this.call("orchestration.dispatchCommand", { commandId: randomUUID(), ...command }, timeoutMs);
   }
+}
+
+/** Maintain one shared open T3Client across concurrent callers, reconnecting after close. */
+export function createSharedT3Client(create: () => T3Client): () => Promise<T3Client> {
+  let client: T3Client | null = null;
+  let connecting: Promise<T3Client> | null = null;
+  return async () => {
+    if (client && client.ws?.readyState === WebSocket.OPEN) return client;
+    if (!connecting) {
+      const attempt = (async () => {
+        const next = create();
+        try {
+          await next.connect();
+          if (next.ws?.readyState !== WebSocket.OPEN) throw new Error("socket not open");
+        } catch (error) {
+          next.close();
+          throw error;
+        }
+        next.ws.addEventListener("close", () => {
+          if (client === next) client = null;
+        }, { once: true });
+        client = next;
+        return next;
+      })().finally(() => {
+        if (connecting === attempt) connecting = null;
+      });
+      connecting = attempt;
+    }
+    return connecting;
+  };
 }
 
 // The cause is T3's encoded Effect Cause, so its shape is checked field by field below.

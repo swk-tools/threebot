@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Duplex } from "node:stream";
+import { Readable, type Duplex } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { environmentPath, type EnvironmentTarget } from "./environment-routes.mts";
 import { encodeBody, isCompressible, pickEncoding } from "./static-compression.mts";
@@ -8,36 +10,66 @@ import type { HttpError } from "./routes/router.mts";
 
 // ---------- T3 HTTP proxy ----------
 export async function proxyT3(req: IncomingMessage, res: ServerResponse, t3Path: string, target: EnvironmentTarget) {
+  if (res.destroyed || res.closed || res.writableEnded) return;
   const headers = { ...req.headers };
   delete headers.host;
   delete headers.cookie;
   delete headers.connection;
   headers.authorization = `Bearer ${target.token}`;
   delete headers["cf-access-jwt-assertion"];
-  // Node's fetch streams a request body from any async iterable (with duplex: "half"), which the DOM's RequestInit doesn't describe.
-  const upstream = await fetch(target.baseUrl + t3Path, {
-    method: req.method,
-    headers: headers as Record<string, string>,
-    body: (req.method === "GET" || req.method === "HEAD" ? undefined : req) as unknown as BodyInit | undefined,
-    duplex: "half",
-    redirect: "manual",
-  } as RequestInit);
-  const out: Record<string, string> = {};
-  upstream.headers.forEach((v, k) => {
-    if (!["content-encoding", "content-length", "transfer-encoding", "connection", "set-cookie"].includes(k)) out[k] = v;
-  });
-  // A page of chat history is about 800 kB of JSON, and nothing between here and a phone compresses it.
-  if (req.method === "GET" && t3Path.startsWith("/api/orchestration/") && upstream.status === 200 && /^application\/json(;|$)/.test(out["content-type"] ?? "")) {
-    const raw = Buffer.from(await upstream.arrayBuffer());
-    const encoding = isCompressible(".json", raw.length) ? pickEncoding(req.headers["accept-encoding"]) : "identity";
-    const encoded = encoding === "br" || encoding === "gzip";
-    const body = encoded ? await encodeBody(raw, encoding) : raw;
-    res.writeHead(200, { ...out, vary: [out.vary, "Accept-Encoding"].filter(Boolean).join(", "), ...(encoded ? { "content-encoding": encoding } : {}), "content-length": body.length });
-    return res.end(body);
+  const controller = new AbortController();
+  let clientAborted = false;
+  let upstreamFailed = false;
+  const abortUpstream = () => {
+    if (!res.writableEnded && !upstreamFailed) {
+      clientAborted = true;
+      controller.abort();
+    }
+  };
+  res.once("close", abortUpstream);
+  try {
+    // Node's fetch streams a request body from any async iterable (with duplex: "half"), which the DOM's RequestInit doesn't describe.
+    const upstream = await fetch(target.baseUrl + t3Path, {
+      method: req.method,
+      headers: headers as Record<string, string>,
+      body: (req.method === "GET" || req.method === "HEAD" ? undefined : req) as unknown as BodyInit | undefined,
+      duplex: "half",
+      redirect: "manual",
+      signal: controller.signal,
+    } as RequestInit);
+    const out: Record<string, string> = {};
+    upstream.headers.forEach((v, k) => {
+      if (!["content-encoding", "content-length", "transfer-encoding", "connection", "set-cookie"].includes(k)) out[k] = v;
+    });
+    // A page of chat history is about 800 kB of JSON, and nothing between here and a phone compresses it.
+    if (req.method === "GET" && t3Path.startsWith("/api/orchestration/") && upstream.status === 200 && /^application\/json(;|$)/.test(out["content-type"] ?? "")) {
+      const raw = Buffer.from(await upstream.arrayBuffer());
+      const encoding = isCompressible(".json", raw.length) ? pickEncoding(req.headers["accept-encoding"]) : "identity";
+      const encoded = encoding === "br" || encoding === "gzip";
+      const body = encoded ? await encodeBody(raw, encoding) : raw;
+      if (res.destroyed || res.writableEnded) return;
+      res.writeHead(200, { ...out, vary: [out.vary, "Accept-Encoding"].filter(Boolean).join(", "), ...(encoded ? { "content-encoding": encoding } : {}), "content-length": body.length });
+      res.end(body);
+      return;
+    }
+    if (res.destroyed || res.writableEnded) {
+      await upstream.body?.cancel().catch(() => {});
+      return;
+    }
+    res.writeHead(upstream.status, out);
+    if (upstream.body) {
+      const source = Readable.fromWeb(upstream.body as unknown as NodeReadableStream<Uint8Array>);
+      source.once("error", () => { if (!clientAborted) upstreamFailed = true; });
+      await pipeline(source, res);
+    } else {
+      res.end();
+    }
+  } catch (error) {
+    if (clientAborted) return;
+    throw error;
+  } finally {
+    res.off("close", abortUpstream);
   }
-  res.writeHead(upstream.status, out);
-  if (upstream.body) for await (const chunk of upstream.body) res.write(chunk);
-  res.end();
 }
 
 // ---------- T3 browser stream (the Bots' computer screen) ----------

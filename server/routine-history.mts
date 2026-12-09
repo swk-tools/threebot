@@ -30,12 +30,18 @@ type RoutineHistoryState = { version: 1; observingSince: string; rows: RoutineHi
 /** A thread from T3's shell subscription. */
 type ShellThread = { id: string; projectId?: string | null; updatedAt?: string | null };
 type TaskEvent = { tasks?: RoutineTask[] };
-/** `thread` is set on `thread.updated`, `snapshot` on `snapshot`. */
-type ShellEvent = { kind?: string; snapshot?: { threads?: ShellThread[] | null } | null; thread: ShellThread };
+/** `thread` is set on `thread.updated`, `threadId` on `thread.removed`, `snapshot` on `snapshot`. */
+type ShellEvent = {
+  kind?: string;
+  resolvedRepositoryIdentityRoots?: unknown;
+  snapshot?: { threads?: ShellThread[] | null } | null;
+  thread?: ShellThread;
+  threadId?: string;
+};
 type RpcStream = { done: Promise<unknown>; cancel(): void };
 /** The T3 RPC connection this needs (T3Client fits). Stream events are T3's JSON. */
 export type RoutineRpcClient = {
-  call(tag: string, payload: Record<string, unknown>): Promise<unknown>;
+  call(tag: string, payload: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
   stream(tag: string, payload: Record<string, unknown>, onItem: (event: any) => void): RpcStream;
 };
 
@@ -167,9 +173,11 @@ export function createRoutineHistoryRoutes({ rpc, file, timeoutMs = 15000, db }:
   };
   const pump = () => {
     while (connection && workers < 2 && work.size) { // Reads wait for the next connection, which re-queues every thread.
+      const active = connection;
       const [key, thread] = work.entries().next().value!; work.delete(key); workers++;
-      void bounded(connection.call('orchestration.getThreadProjection', { threadId: key })).then(async (projection) => {
-        await history.consumeProjection(projection as RoutineProjection, new Set(tasks.map((task) => task.id))); stamps.set(key, thread.updatedAt);
+      void bounded(active.call('orchestration.getThreadProjection', { threadId: key }, timeoutMs)).then(async (projection) => {
+        await history.consumeProjection(projection as RoutineProjection, new Set(tasks.map((task) => task.id)));
+        if (connection === active && threads.get(key) === thread) stamps.set(key, thread.updatedAt);
       }).catch(() => { healthy = false; }).finally(() => { workers--; pump(); });
     }
   };
@@ -187,10 +195,11 @@ export function createRoutineHistoryRoutes({ rpc, file, timeoutMs = 15000, db }:
         .sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""))
         .slice(0, 8);
       for (const thread of candidates) {
-        if (stamps.get(thread.id) === thread.updatedAt) continue;
-        await bounded(connection.call('orchestration.getThreadProjection', { threadId: thread.id })).then(async (projection) => {
+        if (!connection || stamps.get(thread.id) === thread.updatedAt) continue;
+        const active = connection;
+        await bounded(active.call('orchestration.getThreadProjection', { threadId: thread.id }, timeoutMs)).then(async (projection) => {
           await history.consumeProjection(projection as RoutineProjection, new Set(tasks.map((entry) => entry.id)));
-          stamps.set(thread.id, thread.updatedAt);
+          if (connection === active && threads.get(thread.id) === thread) stamps.set(thread.id, thread.updatedAt);
         }).catch(() => { healthy = false; });
         if ((await history.get(task.id)).rows.some((row) => row.source === 'execution')) break;
       }
@@ -204,7 +213,7 @@ export function createRoutineHistoryRoutes({ rpc, file, timeoutMs = 15000, db }:
     if (starting) return starting;
     connection = client;
     starting = (async () => {
-      cancel(taskStream); cancel(shellStream); stamps.clear(); threads.clear();
+      cancel(taskStream); cancel(shellStream); stamps.clear(); threads.clear(); work.clear();
       let resolveTasks!: () => void; const first = new Promise<void>((resolve) => { resolveTasks = resolve; });
       taskStream = client.stream('scheduledTasks.subscribe', {}, (event: TaskEvent) => {
         if (!Array.isArray(event.tasks)) return;
@@ -219,8 +228,28 @@ export function createRoutineHistoryRoutes({ rpc, file, timeoutMs = 15000, db }:
       catch (error) { cancel(taskStream); taskStream = null; throw error; }
       finally { clearTimeout(timer); }
       shellStream = client.stream('orchestration.subscribeShell', { omitIdleSubagents: true }, (event: ShellEvent) => {
-        const updated = event.kind === 'snapshot' ? event.snapshot?.threads ?? [] : event.kind === 'thread.updated' ? [event.thread] : [];
-        for (const thread of updated) { threads.set(thread.id, thread); enqueue(thread); }
+        // A project-only enrichment snapshot (no threads) is not the roster: it must not reset it.
+        if (event.kind === 'snapshot' && event.resolvedRepositoryIdentityRoots !== undefined && !event.snapshot?.threads?.length) return;
+        if (event.kind === 'thread.removed' && typeof event.threadId === 'string') {
+          threads.delete(event.threadId);
+          stamps.delete(event.threadId);
+          work.delete(event.threadId);
+          return;
+        }
+        if (event.kind === 'snapshot') {
+          if (!Array.isArray(event.snapshot?.threads)) return;
+          const list = event.snapshot.threads.filter((thread): thread is ShellThread => Boolean(thread && typeof thread.id === 'string'));
+          const nextIds = new Set(list.map((thread) => thread.id));
+          for (const key of threads.keys()) if (!nextIds.has(key)) threads.delete(key);
+          for (const key of stamps.keys()) if (!nextIds.has(key)) stamps.delete(key);
+          for (const key of work.keys()) if (!nextIds.has(key)) work.delete(key);
+          for (const thread of list) { threads.set(thread.id, thread); enqueue(thread); }
+          return;
+        }
+        if (event.kind === 'thread.updated' && event.thread && typeof event.thread.id === 'string') {
+          threads.set(event.thread.id, event.thread);
+          enqueue(event.thread);
+        }
       });
       const stopped = () => {
         if (connection !== client) return;

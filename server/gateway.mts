@@ -56,7 +56,7 @@ import type { CodingWork } from "./bot-template.mts";
 import { accessTokenFrom, createAccessVerifier } from "./access.mts";
 import { createVault } from "./vault.mts";
 import { createBotTools, handleMcpHttp, type ExtraTools, type McpAuth } from "./vault-mcp.mts";
-import { T3Client } from "./t3rpc.mts";
+import { createSharedT3Client, T3Client } from "./t3rpc.mts";
 import { executorConfiguration, executorMcpDefinition, publicExecutorConfiguration, type ExecutorProfile } from "./executor-config.mts";
 import { createExecutorClient } from "./executor-client.mts";
 import { createThreadMeta, createThreadPreviews } from "./thread-meta.mts";
@@ -786,7 +786,7 @@ const botMap = createBotMap({
     if (afterSequence !== undefined) {
       let supported = botMapReplay.get(client);
       if (!supported) {
-        supported = withTimeout(client.call("server.getConfig"), 10_000, "T3 config timed out")
+        supported = withTimeout(client.call("server.getConfig", {}, 10_000), 10_000, "T3 config timed out")
           .then((config) => config?.threadResumeCompletionMarker === true)
           .catch((error) => { botMapReplay.delete(client); throw error; });
         botMapReplay.set(client, supported);
@@ -1391,17 +1391,16 @@ function executorClient(backend: string = executorConfig.active) {
 
 // ---------- Vault ----------
 // A T3 RPC connection for looking up the Bots' browser tabs, opened on first use.
-let rpcClient: T3Client | null = null;
+const connectLocalT3 = createSharedT3Client(() => new T3Client({
+  baseUrl: cfg.t3Url,
+  token,
+  clientLabel: "bot-gateway-vault",
+  beforeRequest: checkProfileT3,
+  timeoutMs: 15_000,
+}));
 async function t3rpc() {
   requireLocalT3();
-  if (rpcClient) return rpcClient;
-  const c = new T3Client({ baseUrl: cfg.t3Url, token, clientLabel: "bot-gateway-vault", beforeRequest: checkProfileT3 });
-  await c.connect();
-  c.ws.addEventListener("close", () => {
-    if (rpcClient === c) rpcClient = null;
-  });
-  rpcClient = c;
-  return c;
+  return connectLocalT3();
 }
 async function environmentForThread(threadId: string): Promise<string | null> {
   return environmentForRoomPayload({ threadId });

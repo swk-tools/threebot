@@ -1,5 +1,6 @@
 // Typed boundary over T3Client: isolates T3 Code protocol details and capability detection.
 import type { T3Client } from "./t3rpc.mts";
+import { withTimeout } from "./timeout.mts";
 
 export type T3Capabilities = {
   freshContext: boolean;
@@ -122,19 +123,13 @@ export function createT3Adapter({
   }
 
   async function call<T = unknown>(tag: string, payload: object = {}, timeoutMs = 15_000): Promise<T> {
-    const client = await Promise.race([
-      connect(),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("T3 timed out")), 10_000).unref?.()),
-    ]);
-    return await Promise.race([
-      client.call(tag, payload) as Promise<T>,
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("T3 timed out")), timeoutMs).unref?.()),
-    ]);
+    const client = await withTimeout(connect(), 10_000, "T3 timed out");
+    return await withTimeout(client.call(tag, payload, timeoutMs) as Promise<T>, timeoutMs, "T3 timed out");
   }
 
-  async function dispatch(command: object): Promise<unknown> {
-    const client = await connect();
-    return client.dispatch(command);
+  async function dispatch(command: object, timeoutMs = 15_000): Promise<unknown> {
+    const client = await withTimeout(connect(), 10_000, "T3 timed out");
+    return await withTimeout(client.dispatch(command, timeoutMs), timeoutMs, "T3 timed out");
   }
 
   async function getThreadProjection(threadId: string): Promise<T3ThreadProjection | null> {
