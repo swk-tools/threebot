@@ -8,7 +8,7 @@ Threebot turns T3 Code threads into personal Bots that live on your own machines
 - **Self-hosted first.** Your Bots, files, memory and Vault stay on your machines. Anything that reaches a third-party service is opt-in and listed in [PRIVACY.md](PRIVACY.md).
 - **Small changes, with a test.** See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Recently shipped in `v0.2.0`
+## Recently shipped in `v0.1.41`
 
 - **Standalone headless T3 Code setup & 5-step First-Run Wizard:** auto-installs T3 Code if missing, signs into AI providers directly in-browser via T3's `provider.install.*` / `provider.auth.*` RPCs (`+ Add provider` in Model Picker), and falls back cleanly on headless VPS/containers.
 - **Unified Curated Catalog & Bot Templates v2:** public [`swk-tools/threebot-catalog`](https://github.com/swk-tools/threebot-catalog) with offline fallback, Official Verified HTTP OAuth & reviewed Community stdio MCP store, T3 Labs MCP Gateway toggle, 14 shareable `threebot-template-v2` starter Bots, and OpenClaw / Kinbot / agent-session importers.

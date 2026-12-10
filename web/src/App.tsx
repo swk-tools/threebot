@@ -219,7 +219,7 @@ function Shell() {
   const providersLoaded = useApp((s) => s.providersLoaded);
   const needsT3Setup = useApp((s) => s.needsT3Setup);
   const setupFlowActive = useApp((s) => s.setupFlowActive);
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(() => new URLSearchParams(location.search).get("welcome") === "1");
   const [wizardDismissed, setWizardDismissed] = useState(false);
   const [importing, setImporting] = useState(false);
   const projectsOn = useProjectsOn();
@@ -295,6 +295,11 @@ function Shell() {
             onFinish={(made) => {
               setWizardOpen(false);
               setWizardDismissed(true);
+              if (new URLSearchParams(location.search).has("welcome")) {
+                const next = new URL(location.href);
+                next.searchParams.delete("welcome");
+                history.replaceState(null, "", next.pathname + next.search + next.hash);
+              }
               if (made) select(made.slug);
             }}
             onOpenChat={(made, prompt) => {
@@ -540,7 +545,7 @@ function Welcome({ onOpenWizard }: { onOpenWizard: () => void }) {
     <div className="grid flex-1 place-items-center bg-chat">
       <div className="flex flex-col items-center text-center">
         <div className="flex -space-x-2">
-          <Avatar shape="sphere" color="white" size={56} state="happy" />
+          <Avatar shape="t3" color="violet" size={56} state="happy" />
           <Avatar shape="sparkle" color="teal" size={56} />
           <Avatar shape="clover" color="orange" size={56} />
         </div>
@@ -596,7 +601,7 @@ function Login() {
         }}
         className="flex w-[300px] flex-col items-center"
       >
-        <Avatar shape="sphere" color="white" size={64} state="happy" />
+        <Avatar shape="t3" color="violet" size={64} state="happy" />
         <h1 className="mt-5 text-[22px] font-medium">Threebot</h1>
         <p className="mt-1 text-[13.5px] text-muted">Your personal agents.</p>
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" className="mt-6 h-10 w-full rounded-full border border-line bg-transparent px-4 text-[14px] outline-none focus:border-line-strong" />

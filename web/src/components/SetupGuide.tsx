@@ -316,7 +316,7 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
       <div className="w-full max-w-[580px]">
         <div className="flex flex-col items-center text-center">
           <div className="flex -space-x-2">
-            <Avatar shape="sphere" color="white" size={48} state="happy" />
+            <Avatar shape="t3" color="violet" size={48} state="happy" />
             <Avatar shape="sparkle" color="teal" size={48} />
             <Avatar shape="clover" color="orange" size={48} />
           </div>

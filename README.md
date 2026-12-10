@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/swk-tools/threebot/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.0-A97EFE?style=flat-square" alt="Release v0.2.0" /></a>
+  <a href="https://github.com/swk-tools/threebot/releases/latest"><img src="https://img.shields.io/badge/release-v0.1.41-A97EFE?style=flat-square" alt="Release v0.1.41" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-00C972?style=flat-square" alt="MIT License" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D22.18-5FA04E?style=flat-square" alt="Node.js 22.18+" /></a>
   <a href="https://github.com/swk-tools/threebot-catalog"><img src="https://img.shields.io/badge/catalog-MCP%20%26%20Templates-3b82f6?style=flat-square" alt="Threebot Catalog" /></a>
@@ -82,7 +82,7 @@ If T3 Code isn't on port 3773, set `T3_URL` in `.env`. A checkout updates with `
 
 ## Threebot vs Grok Bot & OpenClaw
 
-| | Threebot (`v0.2.0`) | Grok Bot | OpenClaw |
+| | Threebot (`v0.1.41`) | Grok Bot | OpenClaw |
 |---|---|---|---|
 | **Hosting & privacy** | Self-hosted on Mac, Linux, or Windows; plain Bot folders, Markdown memory, AES-256-GCM Vault & SQLite in `~/.threebot` | Cloud-hosted by xAI | Self-hosted on your machine or server |
 | **Models & pricing** | Bring any T3 Code provider (Claude, Codex, Gemini/Antigravity, Cursor, Grok Build, OpenCode, Muse Code, Pi, fx, Hermes/ACP, Ollama); **$0 markup** | Tied to xAI's hosted offering and billing | Bring your own API keys, supported sign-ins, or local models |
@@ -93,7 +93,7 @@ If T3 Code isn't on port 3773, set `T3_URL` in `.env`. A checkout updates with `
 | **Security & memory** | Strict CSP HTML/widget sandboxes, streaming secret masking, owner-locked memory (`<!-- yours -->`) & external-taint review queue | Vendor-managed | Local workspace files |
 | **License** | MIT open source | Closed source | MIT open source |
 
-## What's in it (`v0.2.0`)
+## What's in it (`v0.1.41`)
 
 **On top of T3 Code**
 
@@ -108,7 +108,7 @@ If T3 Code isn't on port 3773, set `T3_URL` in `.env`. A checkout updates with `
 
 Everything stays a normal T3 thread, so you can open any of it in T3 Code at any time.
 
-**Highlights in Threebot v0.2.0**
+**Highlights in Threebot v0.1.41**
 
 - **5-step First-Run Wizard & native provider sign-in.** Auto-skips T3 install when T3 already answers, connects Claude, Codex, Gemini, and other providers right in-browser via T3's `provider.install.*` and `provider.auth.*` RPCs (with copy-paste CLI fallback on older T3 versions), configures plain-language autonomy levels, creates a tinted first Bot, and launches with 3 clickable starter prompts. Plus **`+ Add provider`** right in the Model Picker.
 - **Unified Curated Catalog & Bot Templates v2.** Powered by [`swk-tools/threebot-catalog`](https://github.com/swk-tools/threebot-catalog) (with an offline bundled fallback): install Official Verified HTTP OAuth MCP servers in one click, review Community stdio commands through a mandatory security modal, toggle T3's built-in **MCP Gateway**, browse 14 `threebot-template-v2` starter Bots, or **Share as Template** from any Bot. See [docs/catalog-templates.md](docs/catalog-templates.md).
@@ -133,7 +133,7 @@ npm run check   # web tests, build, server tests, fixture, telemetry, docs sync 
 
 ## Status
 
-Active MIT open-source project (`v0.2.0`, works standalone via auto-installed T3 Code or with any existing T3 Code 0.1.6+). T3's API evolves fast, and Threebot feature-detects newer RPCs gracefully so older T3 versions keep working cleanly. See [ROADMAP.md](ROADMAP.md) for what's next and [CONTRIBUTING.md](CONTRIBUTING.md) to get involved — issues and pull requests are welcome.
+Active MIT open-source project (`v0.1.41`, works standalone via auto-installed T3 Code or with any existing T3 Code 0.1.6+). T3's API evolves fast, and Threebot feature-detects newer RPCs gracefully so older T3 versions keep working cleanly. See [ROADMAP.md](ROADMAP.md) for what's next and [CONTRIBUTING.md](CONTRIBUTING.md) to get involved — issues and pull requests are welcome.
 
 ## Credits
 

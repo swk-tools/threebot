@@ -97,7 +97,7 @@ const PROMPTS: Record<string, [string, string, string]> = {
 };
 
 export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
-  { id: "blank", name: "Assistant", label: "A helpful generalist", shape: "sphere", color: "teal", instructions: "Help with whatever the user asks. Be clear and brief.", prompts: PROMPTS.blank },
+  { id: "blank", name: "Threebot", label: "A helpful generalist", shape: "t3", color: "violet", instructions: "Help with whatever the user asks. Be clear and brief.", prompts: PROMPTS.blank },
   ...BOT_TEMPLATES.map((template: BotTemplate): StarterTemplate => ({
     id: template.id, name: template.name, label: template.label, shape: template.shape, color: template.color,
     instructions: [template.does, template.doesNot, template.style].filter(Boolean).join("\n\n"),
