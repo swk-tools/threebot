@@ -1,0 +1,55 @@
+// Scroll history prefetch: load the next older page of a long thread before the reader reaches the top,
+// so scrolling back never stops at a spinner. One page at a time; nothing when there's no more history.
+import { useEffect, useRef, type RefObject } from "react";
+
+/** Whether to fetch now: fewer than `screens` screens of history are left above the view. */
+export function shouldPrefetch({ scrollTop, clientHeight, hasMore, loading, screens = 2 }: {
+  scrollTop: number; clientHeight: number; hasMore: boolean; loading: boolean; screens?: number;
+}): boolean {
+  if (!hasMore || loading || clientHeight <= 0) return false;
+  return scrollTop < clientHeight * screens;
+}
+
+/**
+ * Where to scroll after older items were added above, so the reader's place stays put:
+ * the old offset plus however much the content grew.
+ */
+export const anchoredScrollTop = (before: { scrollTop: number; scrollHeight: number }, afterScrollHeight: number) =>
+  Math.max(0, before.scrollTop + (afterScrollHeight - before.scrollHeight));
+
+/**
+ * Watch a scroll container and call `loadOlder` when the reader nears the top. Keeps the reader's place
+ * when the page lands. `loadOlder` resolves once its items are rendered (or rejects; the next scroll retries).
+ */
+export function useHistoryPrefetch({ container, hasMore, loadOlder, enabled = true, screens = 2 }: {
+  container: RefObject<HTMLElement | null>;
+  hasMore: boolean;
+  loadOlder: () => Promise<void>;
+  enabled?: boolean;
+  screens?: number;
+}) {
+  const loading = useRef(false);
+  const latest = useRef({ hasMore, loadOlder, screens });
+  latest.current = { hasMore, loadOlder, screens };
+
+  useEffect(() => {
+    const element = container.current;
+    if (!enabled || !element) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const { hasMore: more, loadOlder: load, screens: ahead } = latest.current;
+      if (!shouldPrefetch({ scrollTop: element.scrollTop, clientHeight: element.clientHeight, hasMore: more, loading: loading.current, screens: ahead })) return;
+      loading.current = true;
+      const before = { scrollTop: element.scrollTop, scrollHeight: element.scrollHeight };
+      load().then(() => {
+        // The page landed above the view: move down by what it added so the same message stays in place.
+        if (element.scrollHeight !== before.scrollHeight) element.scrollTop = anchoredScrollTop({ scrollTop: element.scrollTop, scrollHeight: before.scrollHeight }, element.scrollHeight);
+      }, () => { /* the next scroll retries */ }).finally(() => { loading.current = false; });
+    };
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(check); };
+    element.addEventListener("scroll", onScroll, { passive: true });
+    check();
+    return () => { element.removeEventListener("scroll", onScroll); if (frame) cancelAnimationFrame(frame); };
+  }, [container, enabled]);
+}
