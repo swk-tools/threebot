@@ -472,7 +472,16 @@ test('Bot ZIP export, preview and import preserve portable files without overwri
   const original = await app.request('/api/instructions?slug=alpha');
   assert.equal((await app.request('/api/instructions', 'PUT', { slug: 'alpha', text: 'Be helpful', expectedRevision: original.body.revision })).status, 200);
   const agents = path.join(source, 'AGENTS.md');
-  await writeFile(agents, `Personal prefix\n${await readFile(agents, 'utf8')}`);
+  // The gateway refreshes AGENTS.md's managed block in the background (at start, after the avatar save) with a
+  // read-merge-write. One that read the file just before this edit writes it back without the prefix, as a person
+  // editing the file at that moment would see too. So add the prefix until it has stayed for half a second.
+  for (let kept = 0, deadline = Date.now() + 15000; kept < 5;) {
+    assert.ok(Date.now() < deadline, 'the personal prefix should stay once background refreshes are done');
+    const text = await readFile(agents, 'utf8');
+    if (text.startsWith('Personal prefix\n')) kept++;
+    else { kept = 0; await writeFile(agents, `Personal prefix\n${text}`); }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   const downloaded = await fetch(`${app.url}/api/bots/alpha/export`);
   assert.equal(downloaded.status, 200);
   const bytes = Buffer.from(await downloaded.arrayBuffer());

@@ -20,7 +20,7 @@ import { McpServersPane } from "./McpServers";
 import { setSquareCorners, squareCorners } from "../lib/corners";
 import { fullscreenSupported, fullscreenWanted, setFullscreen } from "../lib/fullscreen";
 import { fastDrawingModel } from "../lib/avatarDrawing";
-import { defaultModel, forgetDeviceCopy, openDialog, saveFallbackModel, saveSettings, toast, useApp } from "../store";
+import { defaultModel, forgetDeviceCopy, openDialog, saveFallbackModel, saveSettings, toast, useApp, useExecutorOn } from "../store";
 import { api, signOutTarget } from "../lib/api";
 import { disablePushNotifications, enablePushNotifications, pushDeviceStatus, type PushDeviceStatus } from "../lib/push";
 import { t3http } from "../lib/t3";
@@ -41,7 +41,7 @@ const PANES = [
   { id: "vault", label: "Vault", icon: <Vault size={16} /> },
   { id: "access", label: "Remote access", icon: <Globe size={16} /> },
   { id: "updates", label: "Updates", icon: <Download size={16} /> },
-  { id: "beta", label: "Beta", icon: <FlaskConical size={16} /> },
+  { id: "beta", label: "Labs", icon: <FlaskConical size={16} /> },
   { id: "usage-stats", label: "Usage stats", icon: <Activity size={16} /> },
 ];
 
@@ -58,6 +58,8 @@ export function SettingsDialog() {
   useLayoutEffect(() => { if (pane === "overview" && previousPane.current !== "overview" && content.current) content.current.scrollTop = overviewScroll.current; previousPane.current = pane; }, [pane]);
   const [apps, setApps] = useState(false);
   const [skills, setSkills] = useState(false);
+  // Connect apps is Executor's: a Labs feature (Settings → Labs), off unless switched on.
+  const executorOn = useExecutorOn();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const save: SaveSettings = async (patch) => {
@@ -84,14 +86,14 @@ export function SettingsDialog() {
                 <span className="text-muted">{p.icon}</span>{p.label}
               </button>
             ))}
-            <button onClick={() => setApps(true)} className="flex h-9 items-center gap-2.5 rounded-[10px] px-2.5 text-[14px] hover:bg-hover sm:w-full"><Plug size={16} className="text-muted" />Connect apps</button>
+            {executorOn && <button onClick={() => setApps(true)} className="flex h-9 items-center gap-2.5 rounded-[10px] px-2.5 text-[14px] hover:bg-hover sm:w-full"><Plug size={16} className="text-muted" />Connect apps</button>}
           </nav>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {pending && <div role="status" className="shrink-0 px-4 py-2 text-[13px] text-muted">Saving…</div>}
             {error && <div role="alert" className="shrink-0 px-4 py-2 text-[13px] text-danger">Couldn't save: {error}</div>}
             <div ref={content} key={pane} className="settings-content scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6">
               {!settings ? <div role="status" className="grid h-32 place-items-center"><Spinner /></div> : <fieldset disabled={pending} className="min-w-0">
-                {pane === "overview" && <SettingsHome s={settings} onPane={navigatePane} onApps={() => setApps(true)} onSkills={() => setSkills(true)} />}
+                {pane === "overview" && <SettingsHome s={settings} onPane={navigatePane} onApps={executorOn ? () => setApps(true) : undefined} onSkills={() => setSkills(true)} />}
                 {pane === "general" && <General s={settings} />}
                 {pane === "account" && <General s={settings} accountOnly />}
                 {pane === "timezone" && <TimeZoneSettings s={settings} />}
@@ -115,12 +117,12 @@ export function SettingsDialog() {
         </div>
       </Modal>
       {skills && <SkillsDialog onClose={() => setSkills(false)} />}
-      {apps && <ConnectApps onClose={() => setApps(false)} onBack={() => setApps(false)} />}
+      {apps && executorOn && <ConnectApps onClose={() => setApps(false)} onBack={() => setApps(false)} />}
     </SettingsSave.Provider>
   );
 }
 
-function SettingsHome({ s, onApps, onSkills, onPane: pane }: { s: Settings; onApps: () => void; onSkills: () => void; onPane: (pane: string) => void }) {
+function SettingsHome({ s, onApps, onSkills, onPane: pane }: { s: Settings; onApps?: () => void; onSkills: () => void; onPane: (pane: string) => void }) {
   const save = useContext(SettingsSave);
   const timezone = s.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const rules = s.rules.alwaysAsk.length + s.rules.allowWithoutAsking.length;
@@ -140,7 +142,7 @@ function SettingsHome({ s, onApps, onSkills, onPane: pane }: { s: Settings; onAp
       <SettingsHomeLink title="Usage" detail={usagePeak === null ? undefined : `${usagePeak}%`} onClick={() => pane("usage")} />
       <SettingsHomeLink title="Vault" description="Logins and contact info your Bots can use" onClick={() => pane("vault")} />
     </Group>
-    <Group><SettingsHomeLink title="Connect apps" description="Search plugins" onClick={onApps} /></Group>
+    {onApps && <Group><SettingsHomeLink title="Connect apps" description="Search plugins" onClick={onApps} /></Group>}
     <Group title="Bot">
       <SettingsHomeLink title="Permissions" description={`${s.autoReview !== false ? "Auto-review" : "Full access"} · ${rules} rules`} onClick={() => pane("permissions")} />
       <Row title="Set Time Zone Automatically" desc="Use this device’s time zone in Bot settings."><Switch checked={!s.timezone} onChange={(auto) => save({ timezone: auto ? "" : timezone })} label="Set Time Zone Automatically" /></Row>
@@ -160,7 +162,7 @@ function SettingsHome({ s, onApps, onSkills, onPane: pane }: { s: Settings; onAp
     <Group><SettingsHomeLink title="Appearance" detail={`${s.theme === "system" ? "System" : s.theme === "dark" ? "Dark" : "Light"} · ${paletteLabel(s.palette)}`} onClick={() => pane("appearance")} /></Group>
     <Group><SettingsHomeLink title="Notifications" description="Push on this device, devices and a test notification" onClick={() => pane("notifications")} /></Group>
     <Group><SettingsHomeLink title="Remote access" description="Open Threebot on your phone and other computers" onClick={() => pane("access")} /></Group>
-    <Group><SettingsHomeLink title="Skills" onClick={onSkills} /><SettingsHomeLink title="Updates" detail={update ? `${update.version} available` : undefined} onClick={() => pane("updates")} /><SettingsHomeLink title="Beta" description="Try experimental features" onClick={() => pane("beta")} /><SettingsHomeLink title="Usage stats" description="Anonymous, off unless you turn them on" onClick={() => pane("usage-stats")} /></Group>
+    <Group><SettingsHomeLink title="Skills" onClick={onSkills} /><SettingsHomeLink title="Updates" detail={update ? `${update.version} available` : undefined} onClick={() => pane("updates")} /><SettingsHomeLink title="Labs" description="Try experimental features" onClick={() => pane("beta")} /><SettingsHomeLink title="Usage stats" description="Anonymous, off unless you turn them on" onClick={() => pane("usage-stats")} /></Group>
     <Group><SettingsHomeLink title={signingOut ? "Signing out…" : "Sign Out"} disabled={signingOut} onClick={() => void signOut()} /></Group>
   </div>;
 }
@@ -206,7 +208,17 @@ function General({ s, accountOnly = false }: { s: Settings; accountOnly?: boolea
 /** In General on desktop, and on their own as Models from the Settings overview (the only way in on a phone). */
 function ModelRows({ s }: { s: Settings }) {
   const save = useContext(SettingsSave);
+  const providers = useApp((state) => state.providers);
+  const providersLoaded = useApp((state) => state.providersLoaded);
+  const providerSummary = !providersLoaded
+    ? "Connect Claude, Codex, Antigravity, OpenCode, or local models through T3 Code."
+    : providers.length > 0
+      ? `${providers.length} ready: ${providers.map((p) => p.displayName).join(", ")}.`
+      : "No AI provider is signed in yet. Follow the setup guide to connect one.";
   return <>
+    <Row title="AI providers" desc={providerSummary}>
+      <Pill variant="soft" onClick={() => openDialog("setup")}>Set up providers</Pill>
+    </Row>
     <Row title="Default model" desc="Used for new Bots. Each Bot can switch in its details.">
       <ModelPicker value={s.defaultModel ?? defaultModel()} onChange={(m) => save({ defaultModel: m })} />
     </Row>
@@ -519,10 +531,11 @@ function Permissions({ s }: { s: Settings }) {
   );
 }
 
-/** Experimental features, each with its own switch. Saved on the server: they change what Bots get. */
+/** Labs: experimental, opt-in features, each with its own switch. Saved on the server (as `beta`): they change what Bots get. */
 const BETA_FEATURES = [
   { key: "projects", title: "Projects board", desc: "A live board of your projects, to-dos, machines and what runs where, kept up to date by you and your Bots." },
   { key: "settleBotThreads", title: "Settle Bot threads in T3 Code", desc: "Keeps T3 Code's sidebar for your own threads. Bot threads, their subagents and their routines are settled once they go quiet; a new message wakes one as usual. Threebot still shows every Bot." },
+  { key: "executor", title: "Executor connected apps", desc: "For people who already run Executor. Adds Connect apps and gives your Bots your Executor's apps. MCP servers stay the default way to connect apps. Off removes Executor from your Bots' next sessions; nothing in Executor is deleted." },
   { key: "profiles", title: "User profiles", desc: "Separate profiles on this computer, each with its own Bots, rooms, settings and Vault and its own T3 Code environment. Adds a profile switcher to the sidebar. Profiles open only on this device." },
 ] as const;
 /** The other profiles answer at <id>.threebot.localhost; only the default profile turns profiles on or off. */
@@ -536,7 +549,7 @@ function Beta({ s }: { s: Settings }) {
       <p className="mb-4 text-[13px] text-muted">Features that are still taking shape. Switching one off hides it from you and your Bots; nothing is deleted.</p>
       <Group>
         {BETA_FEATURES.filter((f) => f.key !== "profiles" || !onOtherProfile()).map((f) => (
-          <Row key={f.key} title={<span className="inline-flex items-center gap-2">{f.title}<span className="rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted">Beta</span></span>} desc={f.desc}>
+          <Row key={f.key} title={<span className="inline-flex items-center gap-2">{f.title}<span className="rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted">Labs</span></span>} desc={f.desc}>
             <Switch checked={beta[f.key] === true} onChange={(v) => save({ beta: { ...beta, [f.key]: v } })} label={f.title} />
           </Row>
         ))}

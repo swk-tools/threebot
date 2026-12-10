@@ -9,6 +9,7 @@ import { WatchdogNotice } from "./WatchdogNotice";
 import { ApprovalCard, AutomatedCard, DateSep, ErrorLine, EventLine, FileCard, MessageTime, PageCard, QuestionCard, RoutineReportLine, SecretCard, SubagentCard, ToolImage, useBotsByThread } from "./Cards";
 import { McpSignInCard } from "./McpSignInCard";
 import { RequestCard, TimelineLine, UnknownItemLine } from "./T3Cards";
+import { ToolCallGroup } from "./ToolCallGroup";
 import { DevServerPill, runningServers, useDevServers } from "./DevServers";
 import { WorkspaceFileContext, WorkspaceMessageImage, WorkspaceResourceViewer } from "./WorkspaceResource";
 import { workspaceFilePath, workspaceLinkPath } from "../lib/workspaceLinks";
@@ -547,6 +548,8 @@ const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOp
       return <TimelineLine entry={entry} bot={bot} threadId={threadId} />;
     case "unknown":
       return <UnknownItemLine entry={entry} threadId={threadId} />;
+    case "tool-group":
+      return <ToolCallGroup entry={entry} />;
   }
 });
 
@@ -565,12 +568,19 @@ export function BotBubble({ text, at, threadId, itemId, runId, onReply, onCite, 
         <MessageImages>
           <FileStackContext.Provider value={stackPaths}>
           <div data-message-body="markdown" className="stack-left flex flex-col items-start gap-1">
-            {parts.map((p, i) => (
-              <div key={i} className="md bubble fade-up rounded-[18px] bg-bubble-bot px-3.5 py-[7px] text-[14px] leading-[22px] break-words">
-                {/* While streaming, finished blocks keep their parse and only the last one re-parses. */}
-                {(streaming && parts.length === 1 ? markdownBlocks(p) : [p]).map((block, b) => <MessageContent key={b} text={block} />)}
-              </div>
-            ))}
+            {parts.map((p, i) => {
+              // Keep the same block split during and after streaming so tables, diagrams,
+              // and highlighted code blocks stay mounted and preserve interactive state across completion.
+              const blocks = parts.length === 1 ? markdownBlocks(p) : [p];
+              const activeBubble = streaming && i === parts.length - 1;
+              return (
+                <div key={i} className="md bubble fade-up rounded-[18px] bg-bubble-bot px-3.5 py-[7px] text-[14px] leading-[22px] break-words">
+                  {blocks.map((block, b) => (
+                    <MessageContent key={b} text={block} isAnimating={activeBubble && b === blocks.length - 1} />
+                  ))}
+                </div>
+              );
+            })}
             <MessageFileStack text={text} />
           </div>
           </FileStackContext.Provider>
@@ -580,13 +590,34 @@ export function BotBubble({ text, at, threadId, itemId, runId, onReply, onCite, 
   );
 }
 
-const MessageContent = memo(function MessageContent({ text }: { text: string }) {
+const MESSAGE_COMPONENTS = { a: MessageLink, p: MessageParagraph, img: WorkspaceMessageImage };
+
+const MessageContent = memo(function MessageContent({ text, isAnimating = false }: { text: string; isAnimating?: boolean }) {
   const workspace = useContext(WorkspaceFileContext);
   const bots = useApp((s) => s.bots);
   // Bot polling replaces objects even when names have not changed. Markdown
   // parsing depends on those names, not on labels, run status or timestamps.
   const referencesKey = JSON.stringify(Object.values(bots).map((b) => ({ slug: b.slug, name: b.name })));
-  return useMemo(() => <RichMarkdown bots={Object.values(bots).map((b) => ({ slug: b.slug, name: b.name }))} components={{ a: MessageLink, p: MessageParagraph, img: WorkspaceMessageImage }} urlTransform={(url) => parseThreadLink(url) || url.startsWith("bot:") || (workspace && workspaceLinkPath(url, workspace.workspaceRoot, workspace.fromPath)) ? url : defaultUrlTransform(url)}>{text}</RichMarkdown>, [text, referencesKey, workspace]);
+  const urlTransform = useCallback(
+    (url: string) =>
+      parseThreadLink(url) || url.startsWith("bot:") || (workspace && workspaceLinkPath(url, workspace.workspaceRoot, workspace.fromPath))
+        ? url
+        : defaultUrlTransform(url),
+    [workspace],
+  );
+  return useMemo(
+    () => (
+      <RichMarkdown
+        bots={Object.values(bots).map((b) => ({ slug: b.slug, name: b.name }))}
+        components={MESSAGE_COMPONENTS}
+        urlTransform={urlTransform}
+        isAnimating={isAnimating}
+      >
+        {text}
+      </RichMarkdown>
+    ),
+    [text, referencesKey, urlTransform, isAnimating],
+  );
 });
 
 /** Inside a Bot message: the files its stack draws under the text. */

@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { isT3Timeout, T3Client } from "./t3rpc.mts";
 import { syncBotProject } from "./bot-avatar.mts";
+import { pickReadyModel, type T3ProviderSummary } from "./t3-setup.mts";
 import type { Bot, BotPatch } from "./main-bot.mts";
 
 /** A project as T3's /api/projects lists it; only the fields used here. */
@@ -14,6 +15,17 @@ type T3Project = { id: string; workspaceRoot?: string; defaultModelSelection?: u
 type ProvisionerSettings = { defaultModel?: unknown; autoReview?: boolean };
 
 const DEFAULT_MODEL = { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
+
+/** Pick a ready model from T3 when neither the Bot nor Threebot's settings name one yet. */
+async function resolveFallbackModel(c: T3Client): Promise<unknown> {
+  try {
+    const cfg = await c.call("server.getConfig", {}) as { providers?: T3ProviderSummary[] } | null;
+    return pickReadyModel(cfg?.providers) ?? DEFAULT_MODEL;
+  } catch (error) {
+    if (isT3Timeout(error)) throw error;
+    return DEFAULT_MODEL;
+  }
+}
 
 export type SeedDeps = {
   writeInstructions?: (bot: Bot, text: string) => Promise<unknown>;
@@ -225,6 +237,11 @@ export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings,
       const byId = new Map<string, T3Project>(projects.map((p: T3Project) => [p.id, p]));
       const settings = await getSettings();
       const localId = localEnvironmentId ? await localEnvironmentId().catch(() => null) : null;
+      let fallbackModel: unknown = undefined;
+      const fallbackModelFor = async () => {
+        if (fallbackModel === undefined) fallbackModel = await resolveFallbackModel(c);
+        return fallbackModel;
+      };
       for (const bot of bots) {
         // A Bot whose active machine is another host (synced from a peer or moved via ThreadHandoff)
         // is owned by that host's T3: never recreate or overwrite its project/thread here.
@@ -235,13 +252,15 @@ export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings,
           // Seed the standing role before either path can launch a session.
           if (typeof bot.instructions === "string" && bot.instructions.trim() && await seedInstructions(bot, { writeInstructions, saveBot }) === "retry") continue;
           if (!bot.projectId || !byId.has(bot.projectId)) {
-            await provision(c, bot, settings, byId);
+            await provision(c, bot, settings, byId, fallbackModelFor);
           } else {
             const p = byId.get(bot.projectId)!;
             // A project the Bot was made from keeps its own title and icon.
             if (!bot.adopted) await syncBotProject(c, bot, p);
-            if (!bot.mainThreadId) await launchMain(c, bot, settings, p.defaultModelSelection, saveBot);
-            else if (owesBrief(bot)) await deliverBrief(c, bot, saveBot);
+            if (!bot.mainThreadId) {
+              const chosenModel = p.defaultModelSelection ?? settings.defaultModel ?? await fallbackModelFor();
+              await launchMain(c, bot, settings, chosenModel, saveBot);
+            } else if (owesBrief(bot)) await deliverBrief(c, bot, saveBot);
           }
         } catch (error) {
           // A T3 that stopped answering would make every later Bot wait out its own timeout: end the tick and reconnect.
@@ -256,9 +275,9 @@ export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings,
     }
   }
 
-  async function provision(c: T3Client, bot: Bot, settings: ProvisionerSettings, byId: Map<string, T3Project>) {
+  async function provision(c: T3Client, bot: Bot, settings: ProvisionerSettings, byId: Map<string, T3Project>, fallbackModelFor: () => Promise<unknown>) {
     const existing = [...byId.values()].find((p) => p.workspaceRoot === bot.workspaceRoot);
-    const model = bot.model ?? settings.defaultModel ?? DEFAULT_MODEL;
+    const model = bot.model ?? settings.defaultModel ?? await fallbackModelFor();
     let projectId = existing?.id;
     if (!projectId) {
       projectId = randomUUID();

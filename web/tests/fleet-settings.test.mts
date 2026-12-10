@@ -66,7 +66,8 @@ let sent: Sent[] = [];
 let gateway: (request: Sent) => unknown = () => ({});
 globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   const request: Sent = { method: init.method ?? "GET", url: String(input), ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) };
-  sent.push(request);
+  // The suggested connectors' logos are the same on every machine, read once per page: not this test's subject.
+  if (request.url !== "/api/mcp/suggested/icons") sent.push(request);
   try { return new Response(JSON.stringify((await gateway(request)) ?? {}), { status: 200 }); }
   catch (error) { return new Response(JSON.stringify({ error: (error as Error).message }), { status: 409 }); }
 }) as typeof fetch;

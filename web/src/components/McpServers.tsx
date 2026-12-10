@@ -9,6 +9,8 @@ import { Modal, Pill, Spinner, Switch } from "./ui";
 import { loadMachines, toast, useApp } from "../store";
 import type { Bot, Machine, TurnItem } from "../lib/types";
 import { asInput, botsOnMachine, gatewaySignIn, markSignedIn, mcpApi, notifyMcpChange, onMcpChange, serverSummary, signInNotices, withoutSecrets, type McpEffective, type McpList, type McpServer, type McpServerInput, type McpSignInNotice, type McpValueInput } from "../lib/mcp";
+import { SUGGESTED_MCP_SERVERS, freeName, savedAs, type SuggestedMcpServer } from "../../../shared/suggested-mcp-servers.mts";
+import { safeMcpIcon } from "../../../shared/mcp-icon.mts";
 import { ANTIGRAVITY_SIGN_IN_NOTE, PI_BOT_EMPTY, PI_BOT_NOTE, PI_PANE_HINT, PI_PANE_NOTE, botHarness, botsOnPi, canSignInThroughT3, readsOwnMcpFile } from "../lib/mcpCompatibility";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
@@ -69,7 +71,7 @@ export function McpServersPane() {
   // Sign-in notices come from this machine's conversations.
   const { notices: ownNotices } = useSignInNotices(Object.values(bots).map((bot) => bot.mainThreadId));
   const notices = remote ? [] : ownNotices;
-  const [editing, setEditing] = useState<{ name: string | null; copy?: { name: string; server: McpServer } } | null>(null);
+  const [editing, setEditing] = useState<{ name: string | null; copy?: { name: string; server: McpServer }; note?: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [signingIn, setSigningIn] = useState<string | null>(null);
@@ -147,8 +149,9 @@ export function McpServersPane() {
       )}
     </div>
     <p className="mt-4 px-1 text-[12.5px] leading-5 text-muted">{remote ? `Bots on ${remote.label} get changes when their next session starts.` : piBots.length ? PI_PANE_HINT : "Bots get changes when their next session starts. Open a server to choose which Bots get it."}</p>
+    <SuggestedConnectors servers={list.servers} machine={remote?.label} onAdd={(entry) => setEditing({ name: null, copy: { name: freeName(entry.name, names), server: { enabled: true, url: entry.url } }, note: entry.note })} />
     {!remote && <CopyFromMachine taken={names} onCopy={(copy) => setEditing({ name: null, copy })} />}
-    {editing && <ServerEditor name={editing.name} icon={editing.name ? icons[editing.name] : undefined} initialName={editing.copy?.name} server={editing.name ? list.servers[editing.name] : editing.copy?.server} taken={names}
+    {editing && <ServerEditor note={editing.note} name={editing.name} icon={editing.name ? icons[editing.name] : undefined} initialName={editing.copy?.name} server={editing.name ? list.servers[editing.name] : editing.copy?.server} taken={names}
       environmentId={environmentId} machine={remote?.label} targets={targets}
       list={editing.name ? list : undefined} reload={reload} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
     {signingIn && <GatewaySignInDialog key={`${environmentId ?? ""}:${signingIn}`} server={signingIn} icon={icons[signingIn]} environmentId={environmentId} onClose={() => setSigningIn(null)} />}
@@ -176,6 +179,53 @@ function exceptions(list: McpList, name: string, targets: BotTarget[]) {
   const differ = targets.filter(({ projectId }) => (list.projects[projectId]?.[name]?.enabled ?? on) !== on);
   if (!differ.length) return undefined;
   return `${on ? "Off" : "On"} for ${differ.length === 1 ? differ[0].bot.name : `${differ.length} Bots`}`;
+}
+
+// ---------- Suggested connectors ----------
+/**
+ * Official remote MCP servers offered as a one-click Add (shared/suggested-mcp-servers.mts). Add only fills in
+ * the add-server form with a name and URL; nothing is saved until Verify & save, and sign-in is the user's own.
+ * One already saved under any name shows as added instead.
+ */
+function SuggestedConnectors({ servers, machine, onAdd }: { servers: Record<string, McpServer>; machine?: string; onAdd: (entry: SuggestedMcpServer) => void }) {
+  const icons = useSuggestedIcons();
+  return <div className="mt-6"><Group title="Suggested connectors">
+    {SUGGESTED_MCP_SERVERS.map((entry) => {
+      const saved = savedAs(entry, servers);
+      return <div key={entry.name} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 last:border-0">
+        <McpServerIcon icon={icons[entry.name]} />
+        <span className="min-w-0 flex-1 basis-40">
+          <span className="block text-[13.5px]">{entry.title}</span>
+          <span className="block text-[12.5px] leading-5 text-muted">{entry.description}</span>
+          <span className="block truncate font-mono text-[12px] text-muted">{entry.url}</span>
+        </span>
+        {saved
+          ? <span className="ml-auto shrink-0 text-[12.5px] text-muted">{saved === entry.name ? "Added" : `Added as ${saved}`}</span>
+          : <Pill variant="soft" className="ml-auto" onClick={() => onAdd(entry)} aria-label={`Add ${entry.title}${machine ? ` on ${machine}` : ""}`}><Plus size={13} /> Add</Pill>}
+      </div>;
+    })}
+  </Group>
+  <p className="mt-2 px-1 text-[12.5px] leading-5 text-muted">Nothing here is added until you save it. Each one asks you to sign in with your own account.</p></div>;
+}
+
+/** The suggested connectors' logos, checked again here. Read once per page: they don't depend on the machine. */
+let suggestedIcons: Promise<Record<string, string>> | null = null;
+function loadSuggestedIcons(): Promise<Record<string, string>> {
+  return suggestedIcons ??= mcpApi.suggestedIcons().then(
+    ({ icons }) => Object.fromEntries(Object.entries(icons ?? {}).flatMap(([name, icon]) => { const safe = safeMcpIcon(icon); return safe ? [[name, safe]] : []; })),
+    // A failed read is asked again the next time the list shows.
+    () => { suggestedIcons = null; return {}; });
+}
+
+/** The suggested connectors' logos by name; `{}` until the gateway answers. */
+function useSuggestedIcons(): Record<string, string> {
+  const [icons, setIcons] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    void loadSuggestedIcons().then((found) => { if (live) setIcons(found); });
+    return () => { live = false; };
+  }, []);
+  return icons;
 }
 
 // ---------- Copy a server from a linked machine ----------
@@ -330,8 +380,8 @@ function variablesOf(values: McpServer["env"] = {}): Variable[] {
 }
 
 /** `environmentId` and `machine` name a paired machine whose T3 takes the server; `targets` are the Bots it can be switched for. */
-function ServerEditor({ name: existing, icon, initialName, server, taken, list, reload, projectId, botName, environmentId, machine, targets, onClose, onSaved }: {
-  name: string | null; icon?: string; initialName?: string; server?: McpServer; taken: string[]; list?: McpList; reload?: () => Promise<void>; projectId?: string; botName?: string;
+function ServerEditor({ name: existing, icon, initialName, server, taken, list, reload, projectId, botName, environmentId, machine, targets, note, onClose, onSaved }: {
+  name: string | null; icon?: string; initialName?: string; note?: string; server?: McpServer; taken: string[]; list?: McpList; reload?: () => Promise<void>; projectId?: string; botName?: string;
   environmentId?: string; machine?: string; targets?: BotTarget[]; onClose: () => void; onSaved: () => void;
 }) {
   const [name, setName] = useState(existing ?? initialName ?? "");
@@ -430,6 +480,7 @@ function ServerEditor({ name: existing, icon, initialName, server, taken, list, 
         {([["http", "URL"], ["stdio", "Command"]] as const).map(([value, text]) => <button key={value} type="button" role="radio" aria-checked={kind === value}
           onClick={() => { if (value !== kind) { setKind(value); setVariables([]); } }} className={`h-8 flex-1 rounded-full ${kind === value ? "bg-elevated shadow-sm" : "text-muted"}`}>{text}</button>)}
       </div>
+      {note && <p className="rounded-2xl bg-card px-3.5 py-3 text-[12.5px] leading-5 text-muted">{note}</p>}
       {kind === "http" ? <Field label="URL"><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/mcp" inputMode="url" autoCapitalize="off" spellCheck={false} className="settings-input w-full" /></Field>
         : <>
           <Field label="Command"><input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npx" autoCapitalize="off" spellCheck={false} className="settings-input w-full" /></Field>

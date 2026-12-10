@@ -6,12 +6,19 @@
 param(
   [string]$OutDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "dist\windows"),
   [string]$NodeExe = "",
+  [string]$Version = "",
   [switch]$SkipZip
 )
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
-$version = (Get-Content (Join-Path $repo "package.json") -Raw | ConvertFrom-Json).version
+if (-not $Version) {
+  $Version = (Get-Content (Join-Path $repo "package.json") -Raw | ConvertFrom-Json).version
+}
+$version = $Version.TrimStart("v")
+if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+  throw "Invalid version: $version"
+}
 $name = "Threebot-$version-win64"
 $bundle = Join-Path $OutDir $name
 
@@ -50,6 +57,9 @@ foreach ($file in @("package.json", "README.md", "LICENSE", "NOTICE", "PRIVACY.m
   $source = Join-Path $repo $file
   if (Test-Path $source) { Copy-Item $source (Join-Path $bundle "app\$file") -Force }
 }
+# Stamp the requested version into the staged package manifests without modifying the repository.
+& $NodeExe -e "const fs=require('fs');const v=process.argv[1];for(const f of process.argv.slice(2)){if(!fs.existsSync(f))continue;const p=JSON.parse(fs.readFileSync(f,'utf8'));p.version=v;fs.writeFileSync(f,JSON.stringify(p,null,2)+'\n');}" $version (Join-Path $bundle "app\package.json") (Join-Path $bundle "app\server\package.json")
+if ($LASTEXITCODE -ne 0) { throw "Failed to stamp bundle package.json version ($LASTEXITCODE)" }
 Set-Content -Path (Join-Path $bundle "app\VERSION") -Value $version -NoNewline
 
 # The runtime and the launcher.

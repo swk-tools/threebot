@@ -1,0 +1,405 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import clsx from "clsx";
+import { AlertTriangle, Check, FileCheck2, FileWarning, RotateCcw } from "lucide-react";
+import type { Run, RunStatus, TurnItem } from "../lib/types";
+import { formatSize } from "../lib/fileCards";
+import { Pill, Spinner } from "./ui";
+
+// ---------- Empty-Turn Detection & Recovery ----------
+
+export type EmptyTurnAssistantOutput = {
+  text?: string | null;
+  attachments?: ReadonlyArray<unknown> | null;
+  streaming?: boolean;
+};
+
+export type EmptyTurnCheckInput = {
+  runId: string;
+  status: RunStatus | string;
+  assistantOutputs?: ReadonlyArray<EmptyTurnAssistantOutput>;
+  /** True when the turn emitted a visible card/artifact (page, approval, question, secret, error, etc.). */
+  hasVisibleArtifacts?: boolean;
+  /** Optional prompt text from the user message that triggered this run. */
+  promptText?: string | null;
+};
+
+export type EmptyTurnInfo = {
+  runId: string;
+  promptText: string | null;
+};
+
+const VISIBLE_TURN_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "approval_request",
+  "user_input_request",
+  "secret_request",
+  "error",
+  "system_notice",
+  "compaction",
+  "page",
+  "html_render",
+  "proposed_plan",
+]);
+
+/**
+ * Returns true when a turn completed with no visible assistant text, attachments, or cards.
+ * Active, streaming, failed, or cancelled turns return false so they are not misclassified.
+ */
+export function isEmptyCompletedTurn(input: EmptyTurnCheckInput | null | undefined): boolean {
+  if (!input || !input.runId || input.status !== "completed") return false;
+  if (input.hasVisibleArtifacts) return false;
+  const outputs = input.assistantOutputs ?? [];
+  for (const output of outputs) {
+    if (output.streaming === true) return false;
+    if (typeof output.text === "string" && output.text.trim().length > 0) return false;
+    if (Array.isArray(output.attachments) && output.attachments.length > 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Scans T3 runs and turn items and returns the latest completed turn if it finished
+ * with dropped/empty assistant output, or null otherwise.
+ */
+export function detectEmptyTurnFromTranscript(
+  runs: readonly Run[],
+  items: readonly TurnItem[],
+): EmptyTurnInfo | null {
+  const ordered = [...runs]
+    .filter((run) => run.status !== "queued")
+    .sort((a, b) => b.ordinal - a.ordinal);
+  const latest = ordered[0];
+  if (!latest || latest.status !== "completed") return null;
+
+  const runItems = items.filter((item) => item.runId === latest.id);
+  const assistantOutputs: EmptyTurnAssistantOutput[] = [];
+  let hasVisibleArtifacts = false;
+  let promptText: string | null = null;
+
+  for (const item of runItems) {
+    if (item.type === "user_message") {
+      if (typeof item.text === "string" && item.text.trim()) promptText = item.text.trim();
+      continue;
+    }
+    if (item.type === "assistant_message") {
+      assistantOutputs.push({
+        text: typeof item.text === "string" ? item.text : null,
+        attachments: Array.isArray(item.attachments) ? item.attachments : null,
+        streaming: item.streaming === true,
+      });
+      continue;
+    }
+    if (VISIBLE_TURN_ITEM_TYPES.has(item.type) || item.type.endsWith("_request")) {
+      hasVisibleArtifacts = true;
+    }
+  }
+
+  if (!isEmptyCompletedTurn({ runId: latest.id, status: latest.status, assistantOutputs, hasVisibleArtifacts })) {
+    return null;
+  }
+
+  return { runId: latest.id, promptText };
+}
+
+export type EmptyTurnRetryPayload = {
+  runId: string;
+  idempotencyKey: string;
+};
+
+export type EmptyTurnCardProps = {
+  /** Completed run ID; ensures retry requests are idempotent per run. */
+  runId: string;
+  /** Optional turn data: when provided and the turn is not empty, renders null. */
+  turn?: EmptyTurnCheckInput;
+  /** Custom primary explanation (defaults to "The response came back empty."). */
+  message?: string;
+  /** Secondary helper copy. */
+  detail?: string;
+  /** Idempotent retry callback. */
+  onRetry: (payload: EmptyTurnRetryPayload) => void | Promise<void>;
+  disabled?: boolean;
+  className?: string;
+};
+
+type RetryState = "idle" | "retrying" | "retried" | "error";
+
+/**
+ * Recovery card shown when a turn completes with empty or dropped assistant output.
+ * Clicking "Try again" triggers an idempotent retry locked to `runId`.
+ */
+export function EmptyTurnCard({
+  runId,
+  turn,
+  message = "The response came back empty.",
+  detail = "No reply was received for this turn. Try again to resend it.",
+  onRetry,
+  disabled = false,
+  className,
+}: EmptyTurnCardProps) {
+  const [state, setState] = useState<RetryState>("idle");
+  const inFlightRef = useRef(false);
+  const completedRunRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    inFlightRef.current = false;
+    completedRunRef.current = null;
+    setState("idle");
+  }, [runId]);
+
+  if (turn && !isEmptyCompletedTurn(turn)) return null;
+
+  const idempotencyKey = `retry:${runId}`;
+  const buttonDisabled = disabled || state === "retrying" || state === "retried";
+
+  const triggerRetry = async () => {
+    if (disabled || inFlightRef.current || completedRunRef.current === runId) return;
+    inFlightRef.current = true;
+    setState("retrying");
+    try {
+      await onRetry({ runId, idempotencyKey });
+      completedRunRef.current = runId;
+      setState("retried");
+    } catch {
+      setState("error");
+    } finally {
+      inFlightRef.current = false;
+    }
+  };
+
+  return (
+    <div
+      role="status"
+      data-empty-turn-card=""
+      data-run-id={runId}
+      data-retry-state={state}
+      className={clsx(
+        "empty-turn-card fade-up my-1.5 flex w-full max-w-[560px] flex-wrap items-center gap-3 rounded-[18px] border border-line bg-card px-3.5 py-3 text-[13px]",
+        className,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className="grid size-8 shrink-0 place-items-center rounded-full bg-active text-muted"
+      >
+        <AlertTriangle size={15} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-medium text-fg">{message}</div>
+        <div className="mt-0.5 text-[12.5px] text-muted">
+          {state === "retried" ? "Retry sent. Waiting for a response…" : detail}
+        </div>
+        {state === "error" && (
+          <div role="alert" className="mt-1 text-[12px] text-danger">
+            Couldn't retry this turn. Try again.
+          </div>
+        )}
+      </div>
+      <Pill
+        variant={state === "retried" ? "soft" : "primary"}
+        data-empty-turn-retry=""
+        disabled={buttonDisabled}
+        onClick={() => void triggerRetry()}
+        className="shrink-0"
+      >
+        {state === "retrying" ? (
+          <>
+            <Spinner size={13} />
+            <span>Retrying…</span>
+          </>
+        ) : state === "retried" ? (
+          <>
+            <Check size={13} aria-hidden="true" />
+            <span>Retried</span>
+          </>
+        ) : (
+          <>
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>Try again</span>
+          </>
+        )}
+      </Pill>
+    </div>
+  );
+}
+
+// ---------- "What I did" File Verification Bar ----------
+
+export type VerifiedOutputFile = {
+  path: string;
+  exists: boolean;
+  size: number;
+  action?: "created" | "updated";
+};
+
+export type OutputVerificationBarProps = {
+  files: readonly VerifiedOutputFile[];
+  /** Optional click handler to inspect a verified file in the workspace viewer. */
+  onOpenFile?: (path: string) => void;
+  /** One-click Redo callback receiving all missing claimed file paths. */
+  onRedo?: (missingPaths: string[]) => void | Promise<void>;
+  /** Heading badge text (defaults to "What I did"). */
+  label?: string;
+  disabled?: boolean;
+  className?: string;
+};
+
+function baseName(filePath: string): string {
+  const normalized = filePath.replaceAll("\\", "/");
+  const parts = normalized.split("/").filter(Boolean);
+  return parts.at(-1) ?? filePath;
+}
+
+/**
+ * Compact "What I did" strip listing verified created/updated files and flagging
+ * any missing claimed output file with a one-click Redo action.
+ */
+export function OutputVerificationBar({
+  files,
+  onOpenFile,
+  onRedo,
+  label = "What I did",
+  disabled = false,
+  className,
+}: OutputVerificationBarProps) {
+  const [redoing, setRedoing] = useState(false);
+  const [redoError, setRedoError] = useState<string | null>(null);
+  const redoLockRef = useRef(false);
+
+  const { verified, missing } = useMemo(() => {
+    const ok: VerifiedOutputFile[] = [];
+    const miss: VerifiedOutputFile[] = [];
+    for (const file of files) {
+      if (file.exists) ok.push(file);
+      else miss.push(file);
+    }
+    return { verified: ok, missing: miss };
+  }, [files]);
+
+  if (files.length === 0) return null;
+
+  const missingPaths = missing.map((file) => file.path);
+  const summaryText = missing.length === 0
+    ? `${verified.length} ${verified.length === 1 ? "file" : "files"} verified`
+    : verified.length > 0
+      ? `${verified.length} verified · ${missing.length} missing`
+      : `${missing.length} claimed ${missing.length === 1 ? "file" : "files"} missing`;
+
+  const triggerRedo = async () => {
+    if (!onRedo || missingPaths.length === 0 || disabled || redoLockRef.current) return;
+    redoLockRef.current = true;
+    setRedoing(true);
+    setRedoError(null);
+    try {
+      await onRedo(missingPaths);
+    } catch {
+      setRedoError("Couldn't request a redo. Try again.");
+    } finally {
+      redoLockRef.current = false;
+      setRedoing(false);
+    }
+  };
+
+  return (
+    <section
+      aria-label={label}
+      data-output-verification=""
+      data-missing-count={String(missing.length)}
+      className={clsx(
+        "output-verification-bar fade-up my-1.5 w-full max-w-[560px] rounded-[16px] border px-3 py-2 text-[12.5px]",
+        missing.length > 0 ? "border-danger/30 bg-danger/5" : "border-line bg-card",
+        className,
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 font-medium text-fg">
+          {missing.length > 0 ? (
+            <FileWarning size={14} aria-hidden="true" className="text-danger" />
+          ) : (
+            <FileCheck2 size={14} aria-hidden="true" className="text-success" />
+          )}
+          <span>{label}</span>
+        </span>
+        <span className={clsx("text-[12px]", missing.length > 0 ? "text-danger" : "text-muted")}>
+          {summaryText}
+        </span>
+
+        {missing.length > 0 && onRedo && (
+          <Pill
+            variant="danger"
+            data-output-redo=""
+            disabled={disabled || redoing}
+            onClick={() => void triggerRedo()}
+            className="ml-auto h-7 px-3 text-[12px]"
+          >
+            {redoing ? (
+              <>
+                <Spinner size={12} />
+                <span>Redoing…</span>
+              </>
+            ) : (
+              <>
+                <RotateCcw size={12} aria-hidden="true" />
+                <span>Redo</span>
+              </>
+            )}
+          </Pill>
+        )}
+      </div>
+
+      <ul className="mt-2 flex flex-wrap gap-1.5 p-0" style={{ listStyle: "none" }}>
+        {files.map((file) => {
+          const name = baseName(file.path);
+          const sizeLabel = file.exists ? formatSize(file.size) : null;
+          const verb = file.action === "created" ? "Created" : file.action === "updated" ? "Updated" : null;
+          const content = (
+            <>
+              <span aria-hidden="true" className={clsx("shrink-0", file.exists ? "text-success" : "text-danger")}>
+                {file.exists ? <Check size={12} strokeWidth={2.4} /> : <AlertTriangle size={12} />}
+              </span>
+              <span className="max-w-[200px] truncate font-mono text-[11.5px] text-fg">{name}</span>
+              {file.exists ? (
+                <span className="shrink-0 text-[11px] text-muted tabular-nums">
+                  {[verb, sizeLabel].filter(Boolean).join(" · ")}
+                </span>
+              ) : (
+                <span className="shrink-0 text-[11px] font-medium text-danger">Missing</span>
+              )}
+            </>
+          );
+
+          const chipClass = clsx(
+            "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-left transition-colors",
+            file.exists
+              ? "border-line bg-card-inner"
+              : "border-danger/30 bg-danger/10",
+            file.exists && onOpenFile && "hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent",
+          );
+
+          return (
+            <li key={file.path} data-file-verified={file.exists ? "true" : "false"} data-file-path={file.path}>
+              {file.exists && onOpenFile ? (
+                <button
+                  type="button"
+                  title={file.path}
+                  onClick={() => onOpenFile(file.path)}
+                  className={chipClass}
+                >
+                  {content}
+                </button>
+              ) : (
+                <span title={file.path} className={chipClass}>
+                  {content}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {redoError && (
+        <p role="alert" className="mt-1.5 text-[12px] text-danger">
+          {redoError}
+        </p>
+      )}
+    </section>
+  );
+}

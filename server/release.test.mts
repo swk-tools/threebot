@@ -7,12 +7,17 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   activate,
+  channelFor,
   compareVersions,
   createUpdateChecker,
   expectedSum,
   findRelease,
   installRelease,
   installedRuntime,
+  isNightlyVersion,
+  normalizeReleaseChannel,
+  parseNightlyVersion,
+  parseReleaseChannel,
   prune,
   readLink,
   rollback,
@@ -20,6 +25,7 @@ import {
   startUpdateChecks,
   type FetchBytes,
   type FetchJson,
+  type ReleaseChannel,
 } from "./release.mts";
 
 // A Buffer stands in for the ArrayBuffer a real response gives: download() copies either with Buffer.from.
@@ -109,7 +115,7 @@ test("an installed copy is recognised through linked folders such as /tmp on mac
   const real = realpathSync(mkdtempSync(path.join(tmpdir(), "tb-real-")));
   mkdirSync(path.join(real, "runtime", "versions", "1.0.0"), { recursive: true });
   const linked = path.join(mkdtempSync(path.join(tmpdir(), "tb-link-")), "home");
-  symlinkSync(real, linked);
+  symlinkSync(real, linked, process.platform === "win32" ? "junction" : undefined);
   assert.equal(installedRuntime(path.join(real, "runtime", "versions", "1.0.0"), linked), true);
   assert.equal(installedRuntime(path.join(real, "elsewhere"), linked), false);
 });
@@ -305,4 +311,150 @@ test("a forced check waits out a background conditional check instead of taking 
   assert.equal((await forced).latest?.version, "0.3.0");
   assert.equal(await forcedToo, await forced);
   assert.deepEqual(sent, [undefined, '"v1"', undefined]);
+});
+
+test("release channel normalization maps legacy preview to nightly and validates explicit inputs", () => {
+  assert.equal(normalizeReleaseChannel("stable"), "stable");
+  assert.equal(normalizeReleaseChannel("nightly"), "nightly");
+  assert.equal(normalizeReleaseChannel("preview"), "nightly");
+  assert.equal(normalizeReleaseChannel("  PREVIEW "), "nightly");
+  assert.equal(normalizeReleaseChannel(undefined), "stable");
+  assert.equal(normalizeReleaseChannel("unknown", "nightly"), "nightly");
+
+  assert.equal(parseReleaseChannel("stable"), "stable");
+  assert.equal(parseReleaseChannel("nightly"), "nightly");
+  assert.equal(parseReleaseChannel("preview"), "nightly");
+  assert.throws(() => parseReleaseChannel("canary"), /Unknown release channel/);
+  assert.throws(() => parseReleaseChannel(undefined), /Unknown release channel/);
+
+  assert.equal(channelFor("0.1.40"), "stable");
+  assert.equal(channelFor("0.1.41-nightly.20261210.42"), "nightly");
+  assert.equal(channelFor("0.2.0-preview.1"), "nightly");
+  assert.equal(isNightlyVersion("v0.1.41-nightly.20261210.42"), true);
+  assert.equal(isNightlyVersion("0.2.0-preview.1"), false);
+  assert.equal(isNightlyVersion("0.1.40"), false);
+  assert.deepEqual(parseNightlyVersion("v0.2.0-nightly.20261210.7"), {
+    baseVersion: "0.2.0",
+    date: "20261210",
+    runNumber: 7,
+  });
+});
+
+test("nightly semver comparison handles dates, numeric run numbers, and stable precedence", () => {
+  assert.ok(compareVersions("0.2.0-nightly.20261210.10", "0.2.0-nightly.20261210.2") > 0);
+  assert.ok(compareVersions("0.2.0-nightly.20261211.1", "0.2.0-nightly.20261210.99") > 0);
+  assert.ok(compareVersions("0.2.0-nightly.20261210.1", "0.2.0") < 0);
+  assert.ok(compareVersions("0.2.0-nightly.20261210.1", "0.1.40") > 0);
+  assert.ok(compareVersions("0.1.41-nightly.20261210.1", "0.1.40") > 0);
+  assert.ok(compareVersions("0.2.0", "0.1.41-nightly.20261210.99") > 0);
+  assert.equal(compareVersions("v0.2.0-nightly.20261210.5", "0.2.0-nightly.20261210.5"), 0);
+  assert.throws(() => compareVersions("0.2.0-", "0.2.0"));
+  assert.throws(() => compareVersions("0.2.0-nightly..1", "0.2.0"));
+});
+
+test("findRelease discovers nightly releases, honors channel boundaries, and skips incomplete uploads", async () => {
+  const list = [
+    // Incomplete nightly (missing SHA256SUMS) must be skipped instead of breaking discovery.
+    release("v0.1.41-nightly.20261210.12", { prerelease: true, assets: [{ name: "threebot-0.1.41-nightly.20261210.12.tar.gz", browser_download_url: "https://dl.test/incomplete.tar.gz" }] }),
+    release("v0.1.41-nightly.20261210.10", { prerelease: true }),
+    release("v0.1.41-nightly.20261210.2", { prerelease: true }),
+    // Even if a nightly tag accidentally omits prerelease=true on GitHub, stable must never select it.
+    release("v0.1.41-nightly.20261209.99", { prerelease: false }),
+    release("v0.1.40"),
+    release("v0.1.39"),
+  ];
+  const fetchImpl = async () => json(list);
+
+  const stable = await findRelease({ fetchImpl, env: {}, channel: "stable" });
+  assert.equal(stable!.version, "0.1.40");
+  assert.equal(stable!.channel, "stable");
+  assert.equal(stable!.prerelease, false);
+
+  const nightly = await findRelease({ fetchImpl, env: {}, channel: "nightly" });
+  assert.equal(nightly!.version, "0.1.41-nightly.20261210.10");
+  assert.equal(nightly!.channel, "nightly");
+  assert.equal(nightly!.prerelease, true);
+
+  const legacyPreview = await findRelease({ fetchImpl, env: {}, channel: "preview" });
+  assert.equal(legacyPreview!.version, "0.1.41-nightly.20261210.10");
+  assert.equal(legacyPreview!.channel, "nightly");
+
+  // Once stable 0.2.0 ships, nightly follows it until 0.2.1-nightly.* arrives.
+  const withStable020 = async () => json([
+    release("v0.2.0"),
+    release("v0.2.0-nightly.20261210.10", { prerelease: true }),
+  ]);
+  assert.equal((await findRelease({ fetchImpl: withStable020, env: {}, channel: "nightly" }))!.version, "0.2.0");
+});
+
+test("createUpdateChecker tracks nightly channel, supports legacy preview, and switches back to stable", async () => {
+  const list = async () => json([
+    release("v0.1.41-nightly.20261210.10", { prerelease: true }),
+    release("v0.1.41-nightly.20261210.2", { prerelease: true }),
+    release("v0.1.40"),
+  ]);
+
+  const onNightly = await createUpdateChecker({ env: {}, version: "0.1.41-nightly.20261210.2", fetchImpl: list })();
+  assert.equal(onNightly.channel, "nightly");
+  assert.equal(onNightly.updateAvailable, true);
+  assert.equal(onNightly.latest?.version, "0.1.41-nightly.20261210.10");
+
+  // Dynamic channel switch from stable -> nightly -> stable invalidates cache cleanly.
+  let activeChannel: ReleaseChannel = "stable";
+  const checker = createUpdateChecker({ env: {}, version: "0.1.40", channel: () => activeChannel, fetchImpl: list });
+  const initial = await checker();
+  assert.equal(initial.channel, "stable");
+  assert.equal(initial.updateAvailable, false);
+  assert.equal(initial.latest?.version, "0.1.40");
+
+  activeChannel = "nightly";
+  const switchedToNightly = await checker();
+  assert.equal(switchedToNightly.channel, "nightly");
+  assert.equal(switchedToNightly.updateAvailable, true);
+  assert.equal(switchedToNightly.latest?.version, "0.1.41-nightly.20261210.10");
+
+  // Switching a nightly install back to stable marks the latest stable release as available.
+  const backToStable = await createUpdateChecker({ env: {}, version: "0.1.41-nightly.20261210.10", channel: "stable", fetchImpl: list })();
+  assert.equal(backToStable.channel, "stable");
+  assert.equal(backToStable.updateAvailable, true);
+  assert.equal(backToStable.latest?.version, "0.1.40");
+});
+
+test("nightly releases verify SHA-256 checksums and preserve rollback to the previous stable version", async () => {
+  const home = mkdtempSync(path.join(tmpdir(), "tb-nightly-"));
+  const make = (version: string, tamper = false) => {
+    const archive = fakeArchive(version);
+    const sum = createHash("sha256").update(archive).digest("hex");
+    return {
+      release: { version, archive: `https://dl.test/${version}.tgz`, sums: `https://dl.test/${version}.sums` },
+      files: {
+        [`https://dl.test/${version}.tgz`]: tamper ? Buffer.concat([archive, Buffer.from("!")]) : archive,
+        [`https://dl.test/${version}.sums`]: Buffer.from(`${sum}  threebot-${version}.tar.gz\n`),
+      },
+    };
+  };
+  const npm = path.join(tmpdir(), `noop-npm-nightly-${process.pid}${process.platform === "win32" ? ".cmd" : ""}`);
+  writeFileSync(npm, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+  if (process.platform !== "win32") chmodSync(npm, 0o755);
+
+  const stablePkg = make("0.1.40");
+  const stableDir = await installRelease(stablePkg.release, { home, fetchImpl: serveFiles(stablePkg.files), npm });
+  await activate(stableDir, home);
+
+  const tamperedNightly = make("0.1.41-nightly.20261210.7", true);
+  await assert.rejects(
+    installRelease(tamperedNightly.release, { home, fetchImpl: serveFiles(tamperedNightly.files), npm }),
+    /Checksum mismatch/,
+  );
+  assert.equal(existsSync(path.join(runtimePaths(home).versions, "0.1.41-nightly.20261210.7")), false);
+
+  const goodNightly = make("0.1.41-nightly.20261210.7");
+  const nightlyDir = await installRelease(goodNightly.release, { home, fetchImpl: serveFiles(goodNightly.files), npm });
+  await activate(nightlyDir, home);
+  assert.equal(await readLink(runtimePaths(home).current), nightlyDir);
+  assert.equal(await readLink(runtimePaths(home).previous), stableDir);
+
+  // Simulated startup failure rolls back to stable 0.1.40.
+  assert.equal(await rollback(home), stableDir);
+  assert.equal(await readLink(runtimePaths(home).current), stableDir);
 });

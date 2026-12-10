@@ -43,21 +43,23 @@ The screens are real runs on sample data.
 
 ## Run it
 
-You need [T3 Code](https://t3.codes) on the same machine, with a provider signed in, and Node 22.18 or newer.
+You need Node 22.18 or newer (on Windows, Node comes bundled with the installer). Don't have [T3 Code](https://t3.codes) yet? `threebot up` — and the Threebot app's first-run setup — installs T3 Code automatically and walks you through connecting an AI provider.
 
 ```sh
 curl -fsSL https://threebot.dev/install.sh | sh
 threebot up
 ```
 
-On Windows, download `Threebot-Setup-<version>.exe` from [releases](https://github.com/swk-tools/threebot/releases) for a one-click install with no admin prompt, or the portable bundle (`Threebot-<version>-win64.zip`): unzip it and double-click `Threebot.exe`. Both install into `%LOCALAPPDATA%\Programs\Threebot`, add Start Menu and Startup shortcuts, start the gateway and open the app; Node and the icon come with them. Or use PowerShell:
+On Windows, download `Threebot-Setup-<version>.exe` from [releases](https://github.com/swk-tools/threebot/releases) for a one-click install with no admin prompt, or the portable bundle (`Threebot-<version>-win64.zip`): unzip it and double-click `Threebot.exe`. Both install into `%LOCALAPPDATA%\Programs\Threebot`, add Start Menu and Startup shortcuts, start the gateway and open the app; Node and the icon come with them. If T3 Code isn't installed yet, Threebot offers a one-click install right inside the app and guides you through connecting your AI provider. Or use PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/swk-tools/threebot/main/install.ps1 | iex
 threebot up
 ```
 
-The installer downloads the latest [release](https://github.com/swk-tools/threebot/releases), checks it against the release's SHA-256 sums and installs it in `~/.threebot`. `threebot up` asks T3 Code for a token, starts Threebot as a background service (launchd on macOS, systemd on Linux, the Startup folder on Windows) and prints its address, <http://127.0.0.1:3780>. Open it and create your first Bot.
+The installer downloads the latest [release](https://github.com/swk-tools/threebot/releases), checks it against the release's SHA-256 sums and installs it in `~/.threebot`. `threebot up` installs and starts T3 Code if it isn't on this machine yet, issues a token, starts Threebot as a background service (launchd on macOS, systemd on Linux, the Startup folder on Windows) and prints its address, <http://127.0.0.1:3780>. Open it to connect an AI provider (or use the ones T3 Code already has) and create your first Bot.
+
+Already run T3 Desktop or your own `t3 serve`? Use `threebot up --no-start-t3` so Threebot never installs a T3 background service (`--no-install-t3` also skips downloading T3 Code). On a VPS or in a container without a user service manager, `threebot up` starts `t3 serve` in the background instead, and saves the token even if T3 Code can't start yet. With no desktop, `threebot up` prints an SSH tunnel command for opening Threebot from your computer, and terminal sign-in commands for Claude, Codex and OpenCode.
 
 To use it on your phone, open **Settings → Remote access**:
 
@@ -113,10 +115,10 @@ Everything stays a normal T3 thread, so you can open any of it in T3 Code at any
 - **MCP servers & Skills.** Manage MCP servers with real logos and per-harness compatibility notes, inspect cross-harness Bot skills in Details › Skills, and export/import Bots as portable ZIP archives.
 - **Instructions.** Tell each Bot how to work in your own words, in Details › Instructions. Threebot keeps them apart from what it writes itself, and the Bot reads them at the start of every session. You can give a Bot its role when you create it, and a Bot can pass one to a helper it creates.
 - **Vault.** Encrypted logins Bots can collect via T3 secure requests and type into websites without reading the password.
-- **Connected apps.** Gmail, GitHub, Slack and the rest, powered by [Executor](https://executor.sh), if you run it.
+- **Connected apps.** Connect apps with MCP servers in Settings → MCP servers: add any remote or local server, or pick a suggested one such as Tuyo, GitHub or Notion, then sign in with your own account. If you already run [Executor](https://executor.sh), you can also switch on its connected apps in Settings → Labs (experimental, off by default).
 - **Independent Bots.** A Bot decides and acts on its own, then tells you what it did. It stops to ask only for what's yours to decide, like your money or your identity, and for anything on your Always Ask list. See [SECURITY.md](SECURITY.md).
-- **Projects (beta, off by default).** One live board for everything you are working on: projects, to-dos, your machines and what runs on each, repos, notes and links, split into areas like work and personal. Bots read and edit it with their own tools, every change appears on your screen as it happens, and every item has a link you can hand to a Bot. Switch it on in Settings → Beta.
-- **A tidy T3 sidebar (beta, off by default).** If you talk to your Bots in Threebot, their threads don't need to sit in T3 Code's active list. Switch on **Settle Bot threads in T3 Code** in Settings → Beta and Threebot settles each Bot thread, its subagents and its routines once they go quiet. A new message wakes a thread as usual, and it is settled again once it's quiet. Threads that are working, waiting on you, pinned, snoozed or watching a PR are left alone.
+- **Projects (Labs, off by default).** One live board for everything you are working on: projects, to-dos, your machines and what runs on each, repos, notes and links, split into areas like work and personal. Bots read and edit it with their own tools, every change appears on your screen as it happens, and every item has a link you can hand to a Bot. Switch it on in Settings → Labs.
+- **A tidy T3 sidebar (Labs, off by default).** If you talk to your Bots in Threebot, their threads don't need to sit in T3 Code's active list. Switch on **Settle Bot threads in T3 Code** in Settings → Labs and Threebot settles each Bot thread, its subagents and its routines once they go quiet. A new message wakes a thread as usual, and it is settled again once it's quiet. Threads that are working, waiting on you, pinned, snoozed or watching a PR are left alone.
 - **Avatars.** Live weather ball (storms, aurora, a moon when asleep), 22 objects from [Open Bot Avatar](https://github.com/DominikScholz/open-bot-avatar) by Dominik Scholz, Bot-drawn custom vector objects, or animated [Petdex](https://petdex.dev) pets (opt-in browser picker, stored locally with the Bot).
 
 ## How it works
@@ -135,6 +137,6 @@ Active open-source project with regular daily releases and contributors (current
 
 Threebot stands on [T3 Code](https://t3.codes) ([GitHub](https://github.com/pingdotgg/t3code)), made by T3 Tools Inc. and [its contributors](https://github.com/pingdotgg/t3code/graphs/contributors). The threads, subagents, scheduled tasks, browser, secure requests and MCP tools are all theirs. Thank you.
 
-Connected apps run through [Executor](https://executor.sh). The type is [Rubik](https://fonts.google.com/specimen/Rubik). The film's music is "House Vibes" by Alejandro Magaña from [Mixkit](https://mixkit.co), with sound effects from Pixabay, made with [HyperFrames](https://hyperframes.heygen.com). The full list, including every open source library, is in [NOTICE](NOTICE).
+Connected apps use T3 Code's MCP servers, and optionally [Executor](https://executor.sh). The type is [Rubik](https://fonts.google.com/specimen/Rubik). The film's music is "House Vibes" by Alejandro Magaña from [Mixkit](https://mixkit.co), with sound effects from Pixabay, made with [HyperFrames](https://hyperframes.heygen.com). The full list, including every open source library, is in [NOTICE](NOTICE).
 
 Threebot is an independent project, not affiliated with or endorsed by T3 Tools Inc. MIT licensed; see [LICENSE](LICENSE).

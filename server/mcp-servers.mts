@@ -5,6 +5,7 @@
 
 import { McpVerifyError, verifyMcpServer as probeMcpServer, type VerifyServer, type VerifyValue } from "./mcp-verify.mts";
 import { safeMcpIcon } from "../shared/mcp-icon.mts";
+import { SUGGESTED_MCP_SERVERS } from "../shared/suggested-mcp-servers.mts";
 
 /** A value as the app sees it: plain text, or a secret it can only know is there. */
 export type McpValue = string | { stored: boolean };
@@ -359,6 +360,13 @@ const viewProjectServers = (servers: T3Servers = {}) =>
     return { icons: { ...viewServerIcons({ icons: local }), ...fromT3 } };
   }
 
+  /** Logos for Settings → MCP servers' suggested connectors (shared/suggested-mcp-servers.mts), by name, found from each URL. */
+  async function suggestedIcons(): Promise<{ icons: Record<string, string> }> {
+    if (!resolveIcons) return { icons: {} };
+    const found = await resolveIcons(Object.fromEntries(SUGGESTED_MCP_SERVERS.map((entry) => [entry.name, entry.url]))).catch(() => ({}));
+    return { icons: viewServerIcons({ icons: found }) };
+  }
+
   /** Sign in or out of an HTTP MCP server centrally through T3 Code's Labs MCP Gateway. */
   async function gatewaySignIn(step: "start" | "complete" | "signOut", input: { name?: unknown; callbackUrl?: unknown; environmentId?: string | null }) {
     const serverName = String(input?.name ?? "");
@@ -517,6 +525,6 @@ const viewProjectServers = (servers: T3Servers = {}) =>
     }
   }
 
-  return { list, save, saveProject, verify, effective, linked, signIn, gatewayServers, icons, gatewaySignIn, syncToFleet };
+  return { list, save, saveProject, verify, effective, linked, signIn, gatewayServers, icons, suggestedIcons, gatewaySignIn, syncToFleet };
 }
 export type McpServers = ReturnType<typeof createMcpServers>;

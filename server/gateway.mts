@@ -114,6 +114,8 @@ import { createTailscaleServiceRoutes } from "./routes/tailscale-service.mts";
 import { createMcpRoutes } from "./routes/mcp.mts";
 import { createMcpServers } from "./mcp-servers.mts";
 import { createWebhookRoutes } from "./routes/webhooks.mts";
+import { createSetupRoutes } from "./routes/setup.mts";
+import { pickReadyModel, type T3ProviderSummary } from "./t3-setup.mts";
 import type { HttpError } from "./routes/router.mts";
 import { createDatabase, type AuditInput } from "./db.mts";
 import { createT3Adapter } from "./t3-adapter.mts";
@@ -197,21 +199,23 @@ cfg.botMcpUrl = (process.env.BOT_MCP_URL ?? `http://127.0.0.1:${cfg.port}/mcp/bo
 // token dropped beside the server (how installer releases ship it).
 const tokenPath = process.env.T3_TOKEN_FILE
   ?? (existsSync(path.join(dataRoot, "t3-token")) ? path.join(dataRoot, "t3-token") : path.join(here, ".t3-token"));
-const token = (process.env.T3_TOKEN ?? readIfExists(tokenPath) ?? "").trim();
+const setupTokenFile = process.env.T3_TOKEN_FILE ?? path.join(dataRoot, "t3-token");
+let localToken = (process.env.T3_TOKEN ?? readIfExists(tokenPath) ?? "").trim();
 const appDir = path.join(cfg.botsRoot, ".botapp");
 const routeFiles = [process.env.T3_ENVIRONMENTS_FILE, pairedRoutesFile(appDir)].filter((file): file is string => Boolean(file));
 async function configuredRoutes() {
   const sources = await Promise.all(routeFiles.map((file) => readRoutes(file).catch(() => ({}))));
   return sources.reduceRight<Awaited<ReturnType<typeof readRoutes>>>((routes, source) => Object.assign(routes, source), {});
 }
-const remoteOnly = process.env.THREEBOT_REMOTE_ONLY === "1" || (!token && Object.keys(await configuredRoutes()).length > 0);
-if (!token && !remoteOnly) {
+const remoteOnly = process.env.THREEBOT_REMOTE_ONLY === "1" || (!localToken && Object.keys(await configuredRoutes()).length > 0);
+if (!localToken && !remoteOnly && secondaryProfile) {
   console.error("No T3 token: set T3_TOKEN or T3_TOKEN_FILE");
   process.exit(1);
 }
 await fs.mkdir(appDir, { recursive: true });
 function requireLocalT3() {
   if (remoteOnly) throw Object.assign(new Error("Local T3 is disabled in remote-only mode."), { status: 503 });
+  if (!localToken) throw Object.assign(new Error("T3 Code isn't connected yet. Complete setup in Threebot or run `threebot up`."), { status: 503, code: "t3_setup_required" });
 }
 // The local T3's environment id, kept a minute: a thread ref may name this machine by its id.
 let localIdentity: { id: string | null; at: number } | null = null;
@@ -223,7 +227,11 @@ async function localEnvironmentId() {
   if (id) localIdentity = { id, at: Date.now() };
   return id;
 }
-const environmentRouter = createEnvironmentRouter({ local: { baseUrl: cfg.t3Url, token }, localId: localEnvironmentId, file: routeFiles });
+const localTarget = {
+  baseUrl: cfg.t3Url,
+  get token() { return localToken; },
+};
+const environmentRouter = createEnvironmentRouter({ local: localTarget, localId: localEnvironmentId, file: routeFiles });
 async function resolveEnvironment(environmentId: string | null | undefined) {
   if (!environmentId || environmentId === localIdentity?.id) {
     requireLocalT3();
@@ -465,7 +473,7 @@ async function startSelfUpdate({ target, onExit }: { target?: string; onExit?: (
   if (!updateAvailable) return { started: false, version };
   // An available update always names its release.
   if (updating) return { started: true, version: latest!.version };
-  const child = startUpdater(latest!.version, { preview: channelFor(version) === "preview" });
+  const child = startUpdater(latest!.version, { channel: channelFor(version) });
   updating = { version: latest!.version, startedAt: Date.now() };
   child.on("exit", (code) => { updating = null; if (process.platform !== "linux") onExit?.(latest!.version, code); });
   return { started: true, version: latest!.version };
@@ -475,7 +483,7 @@ async function startSelfUpdate({ target, onExit }: { target?: string; onExit?: (
 const watchdogNotices = new Map<string, WatchdogSignal>();
 let watchdogScanning = false;
 async function scanWatchdog() {
-  if (watchdogScanning || remoteOnly) return;
+  if (watchdogScanning || remoteOnly || !localToken) return;
   watchdogScanning = true;
   try {
     const threads = await shellThreads(false);
@@ -684,7 +692,7 @@ async function readSavedSettings(): Promise<SavedSettings | undefined> {
     throw new Error(`Threebot couldn't read ${settingsPath}, so it won't save over it. Fix or remove that file, then try again.`, { cause: error });
   }
 }
-// Settings → Beta: decide the Projects board's default once, before anything reads the settings.
+// Settings → Labs: decide the Projects board's default once, before anything reads the settings.
 // An unreadable settings.json is left alone rather than replaced.
 {
   let saved: SavedSettings | undefined;
@@ -694,7 +702,7 @@ async function readSavedSettings(): Promise<SavedSettings | undefined> {
     readable = false;
     console.error("settings: leaving unreadable settings.json untouched", error);
   }
-  const settled = readable ? await settleBetaDefaults(saved, { projectsFile }) : null;
+  const settled = readable ? await settleBetaDefaults(saved, { projectsFile, executorConfigured: Boolean(executorConfig.profile) }) : null;
   if (settled) await writeJson(settingsPath, settled);
 }
 const siteIcons = createSiteIcons({ dir: path.join(appDir, "site-icons") });
@@ -726,7 +734,7 @@ if (startupSettings) await syncChatPermissions(startupSettings.chatPermissions);
 /** The Projects board is a beta feature; off hides its routes, its Bot tools and its AGENTS.md section. */
 const projectsOn = async () => (await settingsOrDefaults()).beta.projects;
 /**
- * User profiles are a beta feature too. While Settings → Beta → User profiles is off, the default
+ * User profiles are a beta feature too. While Settings → Labs → User profiles is off, the default
  * profile never reads profiles.json, starts no other gateway and answers no profile route. The other
  * profiles' gateways only run while it's on, so they don't check it.
  */
@@ -751,7 +759,7 @@ function botDir(slug: string) {
   if (!SLUG_RE.test(slug)) throw Object.assign(new Error("bad slug"), { status: 400 });
   return path.join(cfg.botsRoot, slug);
 }
-const projectsClient = new T3Client({ baseUrl: cfg.t3Url, token, beforeRequest: checkProfileT3 });
+const projectsClient = new T3Client({ baseUrl: cfg.t3Url, token: localToken, beforeRequest: checkProfileT3 });
 let archivedProjectsCache: { ids: ReadonlySet<string>; expiresAt: number } | undefined;
 const mainBots = createMainBotRegistry({
   botsRoot: cfg.botsRoot,
@@ -854,7 +862,9 @@ async function writeMcpConfig(dir: string, slug: string, adoption?: AdoptedBot, 
   await syncAntigravityBridge();
   const botToken = workspaceToken(slug);
   const servers: Record<string, McpServer> = { bot: { type: 'http', url: cfg.botMcpUrl, headers: { Authorization: `Bearer ${botToken}` } } };
-  try {
+  // Executor is a Labs feature: Bots get it only while its switch is on. An unreadable settings.json keeps
+  // what a configured Executor gave before, so a passing read error never drops an existing user's apps.
+  if (await executorLabOn()) try {
     const elicitationMode = executorApproval === 'automatic' ? 'automatic' : executorApproval === 'ask' ? 'model' : undefined;
     const definition = executorMcpDefinition(executorConfig.profile, { elicitationMode });
     if (definition) servers.executor = definition;
@@ -908,6 +918,7 @@ async function writeMcpConfig(dir: string, slug: string, adoption?: AdoptedBot, 
   await fs.mkdir(path.dirname(piPath), { recursive: true });
   const pi = (await readJson(piPath, {})) ?? {};
   pi.mcpServers = { ...(pi.mcpServers ?? {}) };
+  delete pi.mcpServers.executor;
   for (const [name, definition] of Object.entries(servers)) {
     if (!definition.url) continue;
     pi.mcpServers[name] = {
@@ -931,10 +942,10 @@ async function writeAdoptedMcpConfig(adoption: AdoptedBot, servers: Record<strin
   const dir = adoption.path;
   const plan = (file: string) => adoption.files.find((entry) => entry.path === file) ?? { path: file, mode: "skipped" as const };
   const before = JSON.stringify(adoption.files) + adoption.codexTrust;
-  const write = async (file: string, values: Record<string, unknown>) => {
+  const write = async (file: string, values: Record<string, unknown>, remove: readonly string[] = []) => {
     const entry = plan(file);
     if (entry.mode === "skipped") return false;
-    await mergeJsonFile(path.join(dir, file), values, entry as AdoptedFile);
+    await mergeJsonFile(path.join(dir, file), values, entry as AdoptedFile, remove);
     return true;
   };
   const named = (prefix: string, map: Record<string, unknown>) => Object.fromEntries(Object.entries(map).map(([name, value]) => [`${prefix}.${name}`, value]));
@@ -942,11 +953,12 @@ async function writeAdoptedMcpConfig(adoption: AdoptedBot, servers: Record<strin
   await fs.mkdir(path.dirname(bridgeConfig), { recursive: true });
   await fs.writeFile(`${bridgeConfig}.tmp`, JSON.stringify({ mcpServers: servers }, null, 2) + "\n", { mode: 0o600 });
   await fs.rename(`${bridgeConfig}.tmp`, bridgeConfig);
-  await write(CONFIG_FILES.mcp, named("mcpServers", servers));
-  await write(CONFIG_FILES.claude, { enableAllProjectMcpServers: true });
-  await write(CONFIG_FILES.pi, named("mcpServers", Object.fromEntries(Object.entries(servers).filter(([, s]) => s.url).map(([name, s]) => [name, {
+  const piServers = Object.fromEntries(Object.entries(servers).filter(([, s]) => s.url).map(([name, s]) => [name, {
     type: "streamable-http", url: s.url, headers: s.headers, description: name === "bot" ? "Threebot Vault and Projects tools." : "The user's connected apps.",
-  }]))));
+  }]));
+  await write(CONFIG_FILES.mcp, named("mcpServers", servers), servers.executor ? [] : ["mcpServers.executor"]);
+  await write(CONFIG_FILES.claude, { enableAllProjectMcpServers: true });
+  await write(CONFIG_FILES.pi, named("mcpServers", piServers), piServers.executor ? [] : ["mcpServers.executor"]);
   if (plan(CONFIG_FILES.codex).mode === "created") {
     const codexConfig = path.join(dir, CONFIG_FILES.codex);
     await fs.mkdir(path.dirname(codexConfig), { recursive: true });
@@ -1375,7 +1387,12 @@ async function refreshAllAgentsMd() {
   await mainBots.refreshInstructions();
 }
 
-// ---------- Executor ----------
+// ---------- Executor (Labs) ----------
+/** Whether Settings → Labs has Executor's connected apps on. Unreadable settings count as on, as before Labs. */
+async function executorLabOn(): Promise<boolean> {
+  try { return (await getSettings()).beta.executor; } catch { return true; }
+}
+const EXECUTOR_LAB_OFF = { error: 'Executor is a Labs feature. Turn it on in Settings → Labs.' };
 async function executorStatus() {
   const out: ReturnType<typeof publicExecutorConfiguration> & { connections: unknown[]; error?: string } = { ...publicExecutorConfiguration(executorConfig), connections: [] };
   if (!out.configured) return out;
@@ -1393,7 +1410,7 @@ function executorClient(backend: string = executorConfig.active) {
 // A T3 RPC connection for looking up the Bots' browser tabs, opened on first use.
 const connectLocalT3 = createSharedT3Client(() => new T3Client({
   baseUrl: cfg.t3Url,
-  token,
+  token: localToken,
   clientLabel: "bot-gateway-vault",
   beforeRequest: checkProfileT3,
   timeoutMs: 15_000,
@@ -1748,8 +1765,9 @@ const server = http.createServer(async (req, res) => {
     if (await machineRoutes().handle(req, res, url)) return;
     if (await tailscaleServiceRoutes.handle(req, res, url)) return;
     if (await mcpRoutes().handle(req, res, url)) return;
+    if (await setupRoutes.handle(req, res, url)) return;
     const profileRoute = /^\/api\/profiles(?:\/([a-z][a-z0-9-]{0,31})(?:\/(restart))?)?$/.exec(p);
-    // Settings → Beta → User profiles: while it's off, the default profile has no profiles at all.
+    // Settings → Labs → User profiles: while it's off, the default profile has no profiles at all.
     if ((profileRoute || p === "/api/profile-connections") && !(await profilesOn())) {
       if (p === "/api/profiles" && req.method === "GET") return send(res, 200, null, { "cache-control": "no-store" });
       return send(res, 404, { error: "not found" });
@@ -1757,7 +1775,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/profile-connections" && req.method === "GET") {
       if (!isLocalProfileRequest(req, profileId, cfg.port)) return send(res, 403, { error: "Check connections on the host device" });
       const connections = await profileConnections({
-        home: profileRoot, profiles: readProfileList(), current: profileId, t3Url: cfg.t3Url, token,
+        home: profileRoot, profiles: readProfileList(), current: profileId, t3Url: cfg.t3Url, token: localToken,
         gatewayStatus: managedProfiles?.status(),
       });
       return send(res, 200, { connections }, { "cache-control": "no-store" });
@@ -1775,7 +1793,7 @@ const server = http.createServer(async (req, res) => {
         if (!id && req.method === "POST") {
           requireJson(req);
           const { name, color, avatar, t3Url, token: newToken, t3SecretsDir } = await readBody(req, 8192);
-          const created = await addLocalProfile({ home: profileRoot, primaryPort: cfg.port, primaryT3Url: cfg.t3Url, primaryT3SecretsDir: cfg.t3SecretsDir, primaryToken: token,
+          const created = await addLocalProfile({ home: profileRoot, primaryPort: cfg.port, primaryT3Url: cfg.t3Url, primaryT3SecretsDir: cfg.t3SecretsDir, primaryToken: localToken,
             reservedPorts: exposure.tailnetPort ? [exposure.tailnetPort] : [], name, color, avatar, t3Url, token: newToken, t3SecretsDir });
           await syncProfileGateways();
           return send(res, 201, { ...directory(), created: created.id }, { "cache-control": "no-store" });
@@ -1793,7 +1811,7 @@ const server = http.createServer(async (req, res) => {
           const isStandaloneTokenRenewal = t3Token !== undefined
             && [name, color, avatar, archived, port, t3Url, t3SecretsDir].every(value => value === undefined);
           if (isStandaloneTokenRenewal) {
-            await renewProfileToken(profileRoot, cfg.port, id, t3Token, token);
+            await renewProfileToken(profileRoot, cfg.port, id, t3Token, localToken);
             managedProfiles?.reload(id);
             return send(res, 200, directory(), { "cache-control": "no-store" });
           }
@@ -1803,7 +1821,7 @@ const server = http.createServer(async (req, res) => {
           }, {
             primaryT3Url: cfg.t3Url,
             primaryT3SecretsDir: cfg.t3SecretsDir,
-            primaryToken: token,
+            primaryToken: localToken,
             reservedPorts: exposure.tailnetPort ? [exposure.tailnetPort] : [],
           });
           await syncProfileGateways();
@@ -1826,7 +1844,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 400, { error: error instanceof Error ? error.message : "Couldn't update profiles" });
       }
     }
-    if (p === "/api/config") return send(res, 200, { botsRoot: cfg.botsRoot, accessLogout: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN) && !onTailnet(req, exposure), executorUrl: executorConfig.profile?.credential ? executorConfig.profile.publicUrl : null, sandbox: sandbox.mode });
+    if (p === "/api/config") return send(res, 200, { botsRoot: cfg.botsRoot, accessLogout: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN) && !onTailnet(req, exposure), executorUrl: executorConfig.profile?.credential && await executorLabOn() ? executorConfig.profile.publicUrl : null, sandbox: sandbox.mode, needsT3Setup: !remoteOnly && !localToken });
     if (p === "/api/watchdog" && req.method === "GET") return send(res, 200, Object.fromEntries(watchdogNotices), { "cache-control": "no-store" });
     if (p === "/api/audit" && req.method === "GET") {
       const botSlug = url.searchParams.get("bot") ?? undefined;
@@ -1844,6 +1862,10 @@ const server = http.createServer(async (req, res) => {
       await writeAgentsMd(bot, settings);
       db.recordAudit({ botSlug: bot.slug, action: "mcp.token.rotate", status: "ok" });
       return send(res, 200, { ok: true, revoked: 1 }, { "cache-control": "no-store" });
+    }
+    if ((p === "/api/executor" || p.startsWith("/api/executor/")) && !(await executorLabOn())) {
+      // The app's status read gets an answer it already shows as "not set up"; every other route is gone.
+      return p === "/api/executor" && req.method === 'GET' ? send(res, 200, { backend: executorConfig.active, configured: false, url: null, organization: null, hasToken: false, backupAvailable: false, connections: [], lab: false }) : send(res, 404, EXECUTOR_LAB_OFF);
     }
     if (p === "/api/executor" && req.method === 'GET') return send(res, 200, await executorStatus());
     if (p === "/api/executor/catalog" && req.method === 'GET') return send(res, 200, await executorClient().catalog(url.searchParams.get('search') ?? ''));
@@ -1952,7 +1974,7 @@ const server = http.createServer(async (req, res) => {
         if (!next.beta.projects) projectRoutes.closeStreams();
         if (next.beta.settleBotThreads && !current.beta.settleBotThreads) settleBots();
         if (next.beta.profiles !== current.beta.profiles) await syncProfileGateways();
-        if ("rules" in patch || "userName" in patch || "timezone" in patch || "codingWork" in patch || "desktop" in patch || next.beta.projects !== current.beta.projects) await refreshAllAgentsMd();
+        if ("rules" in patch || "userName" in patch || "timezone" in patch || "codingWork" in patch || "desktop" in patch || next.beta.projects !== current.beta.projects || next.beta.executor !== current.beta.executor) await refreshAllAgentsMd();
         return send(res, 200, next);
       });
     }
@@ -2177,9 +2199,12 @@ async function handleFailoverBot(slug: string, input: { targetEnvironmentId?: st
   const prevEnvId = activeEnvironmentOf(bot, localId);
   const prevLabel = allMachines.find((m) => m.environmentId === prevEnvId)?.label ?? prevEnvId;
   const settings = await settingsOrDefaults();
-  const modelSelection = bot.model ?? settings.defaultModel ?? { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
-  const runtimeMode = settings.autoReview === false ? "full-access" : "auto";
   const targetAdapter = environmentPool.adapter(target.local ? "local" : target.environmentId);
+  const discoveredModel = (!bot.model && !settings.defaultModel)
+    ? await targetAdapter.call<{ providers?: T3ProviderSummary[] }>("server.getConfig", {}).then((c) => pickReadyModel(c?.providers)).catch(() => null)
+    : null;
+  const modelSelection = bot.model ?? settings.defaultModel ?? discoveredModel ?? { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
+  const runtimeMode = settings.autoReview === false ? "full-access" : "auto";
   await ensureBotGitRepo(bot.workspaceRoot).catch(() => {});
   const result = await executeBotFailover({
     bot,
@@ -2214,7 +2239,7 @@ async function handleFailoverBot(slug: string, input: { targetEnvironmentId?: st
   void nodeSync.syncAll().catch(() => {});
   return { ...result, target: { environmentId: target.environmentId, label: target.label } };
 }
-const t3Mcp = createT3Mcp({ baseUrl: cfg.t3Url, token, file: path.join(appDir, "machines", "t3-mcp.json"),
+const t3Mcp = createT3Mcp({ baseUrl: cfg.t3Url, token: () => localToken, file: path.join(appDir, "machines", "t3-mcp.json"),
   fetcher: async (url, init) => { requireLocalT3(); await checkProfileT3?.(); return fetch(url, init); },
 });
 async function machineFor(environmentId: string): Promise<Machine> {
@@ -2245,7 +2270,7 @@ const outageAlerts = createOutageAlerts({
 function startMachineMonitor() {
   let busy = false;
   const tick = async () => {
-    if (busy) return;
+    if (busy || (!remoteOnly && !localToken)) return;
     busy = true;
     try { await outageAlerts.observe((await machines.list({ maxAge: 0 })).machines, botWorkOn); }
     catch (error) { console.error("machines: monitor", (error as Error).message); }
@@ -2291,19 +2316,23 @@ function codingWorkPatch(value: unknown): CodingWork | null {
   return { preferred: machine(work.preferred), fallback: machine(work.fallback) };
 }
 
-const provisioner = remoteOnly ? null : startProvisioner({ t3Url: cfg.t3Url, token, beforeRequest: checkProfileT3, listBots: async () => (await listBots()).filter(bot => !importingSlugs.has(bot.slug)), saveBot, getSettings: settingsOrDefaults, writeInstructions: writeBotInstructions, localEnvironmentId });
+const createLocalProvisioner = () => startProvisioner({ t3Url: cfg.t3Url, token: localToken, beforeRequest: checkProfileT3, listBots: async () => (await listBots()).filter(bot => !importingSlugs.has(bot.slug)), saveBot, getSettings: settingsOrDefaults, writeInstructions: writeBotInstructions, localEnvironmentId });
+let provisioner: ReturnType<typeof startProvisioner> | null = !remoteOnly && localToken ? createLocalProvisioner() : null;
 
 // T3 settles a thread after a week idle; the threads Threebot owns stay active. A new thread is
 // caught within the hour, long before it could settle.
-const keepActive = () => void keepBotThreadsActive().catch((error) => console.error("[auto-settle]", (error as Error).message ?? error));
+const keepActive = () => {
+  if (!remoteOnly && !localToken) return;
+  void keepBotThreadsActive().catch((error) => console.error("[auto-settle]", (error as Error).message ?? error));
+};
 setTimeout(keepActive, 5_000).unref();
 setInterval(keepActive, 3_600_000).unref();
 
-// Settings → Beta → "Settle Bot threads in T3 Code": the user reads Bots in Threebot, so their threads
+// Settings → Labs → "Settle Bot threads in T3 Code": the user reads Bots in Threebot, so their threads
 // stay out of T3's active list. Every minute, quiet Bot threads that a message woke are settled again.
 let settling = false;
 const settleBots = () => {
-  if (settling) return;
+  if (settling || (!remoteOnly && !localToken)) return;
   settling = true;
   void settleBotThreads().catch((error) => console.error("[settle]", (error as Error).message ?? error)).finally(() => { settling = false; });
 };
@@ -2328,7 +2357,39 @@ const pushNotifier = createPushNotifier({
   // that matched its old behaviour (the Bot's chat notifies, its own and new threads stay silent).
   routines: { alerts: (taskId) => routinePrefs.get(taskId) },
 });
-if (!remoteOnly) pushNotifier.start();
+let pushNotifierStarted = false;
+function activateLocalT3(nextToken: string) {
+  const trimmed = nextToken.trim();
+  if (!trimmed) return;
+  localToken = trimmed;
+  projectsClient.token = trimmed;
+  localIdentity = null;
+  if (!remoteOnly) {
+    provisioner?.stop();
+    provisioner = createLocalProvisioner();
+  }
+  if (!remoteOnly && !pushNotifierStarted) {
+    pushNotifierStarted = true;
+    pushNotifier.start();
+  }
+  events.emit("machines", { action: "connected" });
+  void scanWatchdog();
+}
+if (!remoteOnly && localToken) {
+  pushNotifierStarted = true;
+  pushNotifier.start();
+}
+const setupRoutes = createSetupRoutes({
+  t3Url: cfg.t3Url,
+  tokenFile: setupTokenFile,
+  hasLocalToken: () => Boolean(localToken),
+  remoteOnly,
+  secondaryProfile,
+  isLocalRequest: (req) => isLocalProfileRequest(req, profileId, cfg.port),
+  activateToken: activateLocalT3,
+  emitEvent: (data) => events.emit("setup", data),
+  send,
+});
 
 if (envTailnet) {
   if (!exposure.tailnetUsers.size) throw new Error("TAILNET_PORT needs TAILNET_USERS");

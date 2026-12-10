@@ -3,16 +3,16 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { promises as fs } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { activate, compareVersions, currentVersion, findRelease, homeDir, installRelease, installedRuntime, prune, rollback, run, runtimePaths, updateLogger } from "./release.mts";
+import { activate, channelFor, compareVersions, currentVersion, findRelease, homeDir, installRelease, installedRuntime, parseReleaseChannel, prune, rollback, runtimePaths, updateLogger, type ReleaseChannel } from "./release.mts";
 import { installService, restartService, serviceInstalled, serviceSpec, serviceSupported, uninstallService } from "./service.mts";
 import { randomBytes } from "node:crypto";
 import { addProfile, defaultT3SecretsDir, editProfile, profileConnections, profileDirectory, readProfiles, removeProfile, renewProfileToken } from "./profiles.mts";
 import { createAccessStore, createTailscale, findCloudflared, hashPassword, installCloudflared, MIN_PASSWORD, pickServePort, serveOwner, tailnetUrl } from "./remote-access.mts";
 import { antigravityBridgeStatus, installAntigravityBridge, uninstallAntigravityBridge } from "./harness-bridge.mts";
+import { findT3, isHeadless, isLoopbackT3Url, probeT3, setupT3, startT3Service } from "./t3-setup.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HELP = `threebot ${currentVersion()}
@@ -20,8 +20,11 @@ const HELP = `threebot ${currentVersion()}
 Usage: threebot <command> [options]
 
   up                 Set up Threebot on this machine and start it in the background.
+                       Installs and starts T3 Code automatically if it isn't on this machine yet.
                        --port <n>       Port for the app (default 3780)
                        --t3-url <url>   T3 Code server (default http://127.0.0.1:3773)
+                       --no-install-t3  Don't download or start T3 Code automatically
+                       --no-start-t3    Don't start T3 Code's background service (you run T3 Desktop or \`t3 serve\`)
                        --no-service     Write the settings only; start it yourself with \`threebot serve\`
                        --tailscale      Also reach it from your devices over Tailscale
   serve              Run the gateway in this terminal.
@@ -37,9 +40,10 @@ Usage: threebot <command> [options]
   profile status [--json] Show T3 and gateway connection status for all profiles.
   status [--json]    Show the version, the service, T3 Code and remote access.
   update [version]   Install the newest release (or <version>) and restart the service.
-                       --check          Only say whether there is a newer release
-                       --preview        Include preview releases
-                       --yes            Don't ask before restarting
+                       --check                    Only say whether there is a newer release
+                       --channel <stable|nightly> Release channel (preview aliases nightly)
+                       --preview                  Alias for --channel nightly
+                       --yes                      Don't ask before restarting
   rollback           Go back to the version before the last update.
   service <install|uninstall|restart|status>
   tailscale <on|off|status>   Private link for your tailnet, through Tailscale Serve.
@@ -51,8 +55,12 @@ Usage: threebot <command> [options]
 Data, settings and installed versions live in THREEBOT_HOME (default ~/.threebot).
 `;
 
+class CliError extends Error {
+  code: number;
+  constructor(message: string, code = 1) { super(message); this.code = code; }
+}
 const say = (line = "") => process.stdout.write(line + "\n");
-function fail(message: string, code = 1): never { process.stderr.write(`threebot: ${message}\n`); process.exit(code); }
+function fail(message: string, code = 1): never { throw new CliError(message, code); }
 
 /** `--name value`, `--name=value`, `--name` (true) and `--no-name` (false). */
 type Flags = Record<string, string | boolean | undefined>;
@@ -64,7 +72,7 @@ function parseArgs(argv: string[]) {
     else if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (["port", "t3-url", "name", "t3-token-file", "t3-secrets-dir"].includes(k)) flags[k] = argv[++i];
+      else if (["port", "t3-url", "name", "t3-token-file", "t3-secrets-dir", "channel"].includes(k)) flags[k] = argv[++i];
       else flags[k] = true;
     } else rest.push(a);
   }
@@ -126,22 +134,6 @@ async function waitForHealth({ port = portOf(), version, timeoutMs = 60000 }: { 
   return null;
 }
 
-function findT3() {
-  const names = process.platform === "win32" ? ["t3.cmd", "t3.exe", "t3.ps1", "t3"] : ["t3"];
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      if (dir && existsSync(candidate)) return candidate;
-    }
-  }
-  const ownDir = path.join(homedir(), ".t3", "bin");
-  for (const name of names) {
-    const own = path.join(ownDir, name);
-    if (existsSync(own)) return own;
-  }
-  return null;
-}
-
 async function ask(question: string, { secret = false }: { secret?: boolean } = {}): Promise<string> {
   if (!process.stdin.isTTY) {
     const chunks: Buffer[] = [];
@@ -183,23 +175,45 @@ PORT=${port}
     if (Object.keys(changed).length) { await setEnv(changed); say(`Updated ${envFile}`); }
   }
 
-  // A T3 token lets the gateway drive T3 Code. Reuse one, or ask the local t3 for a new one.
+  // A T3 token lets the gateway drive T3 Code. Reuse one, or install/start T3 Code and ask for one.
   const haveToken = process.env.T3_TOKEN || settings().T3_TOKEN || (existsSync(settings().T3_TOKEN_FILE || tokenFile) && readFileSync(settings().T3_TOKEN_FILE || tokenFile, "utf8").trim());
+  const installIfMissing = flags["install-t3"] !== false;
+  // Opting out of installing also opts out of starting: people on T3 Desktop or their own `t3 serve`
+  // shouldn't end up with a T3 background service they didn't ask for.
+  const startT3 = installIfMissing && flags["start-t3"] !== false;
+  const notRunning = `Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 serve\`, \`t3 service install\` or the desktop app) before creating Bots.`;
   if (!haveToken) {
-    const t3 = findT3();
-    if (!t3) fail("T3 Code isn't installed. Install it with `curl -fsSL https://t3.codes/install.sh | sh`, run `t3 up`, then run `threebot up` again.");
-    say("Asking T3 Code for a token");
-    const token = (await run(t3, ["auth", "session", "issue", "--ttl", "365d", "--label", "threebot", "--token-only"])).trim();
-    if (!token) fail("t3 didn't print a token.");
-    await fs.writeFile(tokenFile, token + "\n", { mode: 0o600 });
-    say(`Saved the T3 token to ${tokenFile} (valid for a year)`);
-  }
-
-  try {
-    const res = await fetch(`${t3Url}/.well-known/t3/environment`, { signal: AbortSignal.timeout(3000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  } catch {
-    say(`Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 up\` or the desktop app) before creating Bots.`);
+    const tokenPath = settings().T3_TOKEN_FILE || tokenFile;
+    const result = await setupT3({
+      t3Url,
+      tokenFile: tokenPath,
+      installIfMissing,
+      startIfStopped: startT3,
+      onProgress: (_step, message) => say(message),
+      deps: { serveLogFile: path.join(home, "logs", "t3-serve.log") },
+    });
+    if (result.installed) say(`Installed T3 Code (${result.t3Path})`);
+    if (result.method === "service") say(`Started T3 Code's background service at ${t3Url}`);
+    if (result.method === "serve") {
+      say(`Started T3 Code at ${t3Url} with \`t3 serve\` (this machine has no user service manager).`);
+      say("It stops on reboot: run it under tmux, systemd or your container's start command to keep it running.");
+    }
+    say(`Saved the T3 token to ${tokenPath} (valid for a year)`);
+    if (result.warning) say(`Warning: ${result.warning}`);
+  } else {
+    const probed = await probeT3(t3Url);
+    const t3 = probed.reachable || !isLoopbackT3Url(t3Url) || !startT3 ? null : findT3();
+    if (t3) {
+      try {
+        say("Starting T3 Code…");
+        const started = await startT3Service(t3, t3Url, { serveLogFile: path.join(home, "logs", "t3-serve.log") });
+        say(`Started T3 Code at ${t3Url}${started.method === "serve" ? " with `t3 serve` (it stops on reboot)" : ""}`);
+      } catch (error) {
+        say(`Warning: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } else if (!probed.reachable) {
+      say(notRunning);
+    }
   }
 
   if (flags.tailscale) await tailscaleCommand(["on"], { restart: false });
@@ -214,7 +228,16 @@ PORT=${port}
   const h = await waitForHealth({ port, timeoutMs: 45000 });
   if (!h) fail(`The service started but the app doesn't answer on port ${port}. Logs: ${path.join(home, "logs", "gateway.log")}`);
   say(`\nThreebot ${h.version} is running: http://127.0.0.1:${port}`);
+  say("Open it to finish connecting an AI provider (Claude, Codex, Antigravity, OpenCode, etc.) and create your first Bot.");
   if (process.platform === "linux") say("On a server, run `loginctl enable-linger $USER` so it keeps running after you log out.");
+  if (isHeadless()) {
+    say("\nNo desktop here? Open it from your computer over SSH:");
+    say(`  ssh -L ${port}:127.0.0.1:${port} you@this-server   then open http://127.0.0.1:${port}`);
+    say("Sign in to an AI provider from this terminal (sign-in links open on any device):");
+    say("  Claude:   claude auth login");
+    say("  Codex:    codex login --device-auth   (or: printenv OPENAI_API_KEY | codex login --with-api-key)");
+    say("  OpenCode: opencode auth login         (paste an API key)");
+  }
   say("Reach it from your phone: Settings → Remote access, or `threebot tailscale on`.");
 }
 
@@ -321,7 +344,7 @@ async function profilesCommand(args: string[], flags: Flags) {
     t3SecretsDir: typeof flags["t3-secrets-dir"] === "string" ? flags["t3-secrets-dir"] : undefined,
   });
   const reloaded = notifyGatewayProfileReload();
-  say(`Added ${profile.name}.${reloaded ? " Reloaded running gateway." : " Turn on Settings → Beta → User profiles, or restart Threebot if it's already on, to open it from the profile switcher."}`);
+  say(`Added ${profile.name}.${reloaded ? " Reloaded running gateway." : " Turn on Settings → Labs → User profiles, or restart Threebot if it's already on, to open it from the profile switcher."}`);
 }
 
 async function status(flags: Flags) {
@@ -348,15 +371,31 @@ async function status(flags: Flags) {
 
 async function update(flags: Flags, rest: string[]) {
   const from = currentVersion();
+  const fromChannel = channelFor(from);
   // An update (not --check) writes its failures to logs/update.log, the same whoever started it.
   const stop: (message: string) => never = (message) => { if (!flags.check) updateLogger(home, { print: null })(`Update failed: ${message}`); fail(message); };
-  const release = await findRelease({ version: rest[0], channel: flags.preview ? "preview" : "stable" }).catch((error) => stop(error instanceof Error ? error.message : String(error)));
-  if (!release) stop(rest[0] ? `There is no release ${rest[0]}.` : "There are no releases yet.");
-  const newer = compareVersions(release.version, from) > 0;
-  if (flags.check) return say(newer ? `Threebot ${release.version} is available (you have ${from}). ${release.url}` : `Threebot ${from} is up to date.`);
+  let explicitChannel: ReleaseChannel | null = null;
+  if ("channel" in flags) {
+    try { explicitChannel = parseReleaseChannel(flags.channel); }
+    catch (error) { stop(error instanceof Error ? error.message : String(error)); }
+  } else if (flags.nightly || flags.preview) {
+    explicitChannel = "nightly";
+  }
+  const channel: ReleaseChannel = explicitChannel ?? (rest[0] ? channelFor(rest[0]) : fromChannel);
+  const switchingChannel = explicitChannel !== null && explicitChannel !== fromChannel;
+  const release = await findRelease({ version: rest[0], channel }).catch((error) => stop(error instanceof Error ? error.message : String(error)));
+  if (!release) stop(rest[0] ? `There is no release ${rest[0]}.` : `There are no ${channel} releases yet.`);
+  const cmp = compareVersions(release.version, from);
+  const newer = cmp > 0;
+  const available = newer || (switchingChannel && release.version !== from);
+  if (flags.check) {
+    return say(available
+      ? `Threebot ${release.version} is available on the ${channel} channel (you have ${from}). ${release.url}`
+      : `Threebot ${from} is up to date (${channel} channel).`);
+  }
   if (!installedRuntime()) fail("This copy runs from a source checkout. Update it with `git pull && npm run setup`, or install a release with the installer.");
-  if (!newer && !rest[0]) return say(`Threebot ${from} is up to date.`);
-  if (compareVersions(release.version, from) < 0 && !flags["allow-downgrade"]) fail(`${release.version} is older than ${from}. Pass --allow-downgrade to go back anyway.`);
+  if (!available && !rest[0]) return say(`Threebot ${from} is up to date.`);
+  if (cmp < 0 && !flags["allow-downgrade"] && !switchingChannel) fail(`${release.version} is older than ${from}. Pass --allow-downgrade to go back anyway.`);
 
   // From here on every step is also written there.
   const log = updateLogger(home);
@@ -387,6 +426,7 @@ async function update(flags: Flags, rest: string[]) {
     const ok = await waitForHealth({ timeoutMs: 60000 });
     stop(`${release.version} didn't start, so Threebot went back to ${path.basename(back)}${ok ? "" : ", which isn't answering either"}. Logs: ${path.join(home, "logs", "gateway.log")}`);
   } catch (error) {
+    if (error instanceof CliError) throw error;
     stop(error instanceof Error ? error.message : String(error));
   }
 }
@@ -517,5 +557,7 @@ try {
   else if (command === "password") await passwordCommand();
   else fail(`Unknown command: ${command}. Run \`threebot help\`.`);
 } catch (error) {
-  fail(error instanceof Error ? error.message : String(error));
+  const code = error instanceof CliError ? error.code : 1;
+  process.stderr.write(`threebot: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = code;
 }

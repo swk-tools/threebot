@@ -95,8 +95,8 @@ export type Settings = {
   defaultModel: ModelSelection | null;
   /** Settings → Avatar drawing model. Null picks a fast model automatically (see lib/avatarDrawing). */
   avatarDrawingModel?: ModelSelection | null;
-  /** Settings → Beta: experimental features, saved on the server because they change what Bots get. */
-  beta: { projects: boolean; settleBotThreads?: boolean; profiles?: boolean };
+  /** Settings → Labs: experimental features, saved on the server because they change what Bots get. */
+  beta: { projects: boolean; settleBotThreads?: boolean; profiles?: boolean; executor?: boolean };
   codingWork?: CodingWork | null;
   /** Settings → Computer → Remote desktop: shown in the Computer view instead of T3's browser. */
   desktop?: { url: string; howTo: string } | null;
@@ -266,6 +266,13 @@ export type ProviderModel = {
   capabilities?: { optionDescriptors?: ProviderOptionDescriptor[] };
 };
 
+export type ProviderAuth = {
+  status?: string;
+  type?: string;
+  label?: string;
+  email?: string;
+};
+
 export type Provider = {
   instanceId: string;
   driver: string;
@@ -273,6 +280,8 @@ export type Provider = {
   enabled: boolean;
   status: string;
   accentColor?: string;
+  auth?: ProviderAuth;
+  message?: string;
   models: ProviderModel[];
 };
 

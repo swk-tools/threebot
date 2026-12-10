@@ -36,7 +36,7 @@ async function stop(child: ChildProcess | undefined) {
   await closed;
 }
 
-function http(url: string, method = "GET", body?: object, headers: Record<string, string> = {}) {
+function http(url: string, method = "GET", body?: object, headers: Record<string, string> = {}, timeoutMs = 10_000) {
   const target = new URL(url);
   return new Promise<{ status: number; body: any; cookie?: string }>((resolve, reject) => {
     // A connection of its own each time: a kept-alive one may belong to a gateway that has since been replaced.
@@ -51,13 +51,16 @@ function http(url: string, method = "GET", body?: object, headers: Record<string
       });
     });
     req.on("error", reject);
-    req.setTimeout(2000, () => req.destroy(new Error("Gateway request timed out")));
+    // Endpoints like /api/profile-connections and DELETE /api/profiles/:id wait up to 2s on upstream/child
+    // shutdown; keep enough headroom for slower Windows CI runners running server tests in parallel.
+    req.setTimeout(timeoutMs, () => req.destroy(new Error("Gateway request timed out")));
     req.end(body ? JSON.stringify(body) : undefined);
   });
 }
 
-async function waitFor(check: () => Promise<boolean>, message: string) {
-  for (let attempt = 0; attempt < 50; attempt++) {
+async function waitFor(check: () => Promise<boolean>, message: string, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     if (await check().catch(() => false)) return;
     await delay(100);
   }
@@ -134,7 +137,7 @@ test("profile CLI and managed gateways isolate settings, bots, rooms, Vault, T3 
     const entries = JSON.parse(listed.output);
     assert.deepEqual(entries.map((p: { name: string }) => p.name), ["Personal", "Work"]);
 
-    // Settings → Beta → User profiles starts off: the default profile ignores profiles.json entirely.
+    // Settings → Labs → User profiles starts off: the default profile ignores profiles.json entirely.
     await start({ profiles: false });
     assert.equal((await http(personalUrl + "/api/settings")).body.beta.profiles, false);
     assert.equal((await http(personalUrl + "/api/profiles")).body, null);
@@ -178,7 +181,7 @@ test("profile CLI and managed gateways isolate settings, bots, rooms, Vault, T3 
     // The same folder through a symlink is the same folder.
     await mkdir(personalSecrets, { recursive: true });
     const linkedSecrets = path.join(root, "linked-secrets");
-    await symlink(personalSecrets, linkedSecrets);
+    await symlink(personalSecrets, linkedSecrets, process.platform === "win32" ? "junction" : "dir");
     for (const t3SecretsDir of [personalSecrets, path.join(personalSecrets, "nested"), path.join(root, ".t3"), linkedSecrets, path.join(linkedSecrets, "nested")]) {
       const refused = await http(personalUrl + "/api/profiles", "POST", { ...labSettings, t3SecretsDir }, { origin: personalUrl });
       assert.equal(refused.status, 400);

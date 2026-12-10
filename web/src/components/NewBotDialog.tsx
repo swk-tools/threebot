@@ -25,6 +25,9 @@ export function botHostMachines(machines: Machine[] | null | undefined): Machine
 export function NewBotDialog() {
   const bots = useApp((s) => s.bots);
   const rooms = useApp((s) => s.rooms);
+  const providers = useApp((s) => s.providers);
+  const providersLoaded = useApp((s) => s.providersLoaded);
+  const needsT3Setup = useApp((s) => s.needsT3Setup);
   const savedSections = useApp((s) => s.settings?.sections);
   const sections = useMemo(() => availableSections(savedSections, bots, rooms), [savedSections, bots, rooms]);
   const machines = useApp((s) => s.machines);
@@ -99,6 +102,20 @@ export function NewBotDialog() {
   return (
     <Modal onClose={close} title="Create New Bot" className="new-bot-sheet w-[440px]">
       <div className="dialog-body">
+        {(needsT3Setup || (providersLoaded && providers.length === 0)) && (
+          <div className="mx-5 mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[12.5px]">
+            <span className="text-fg">
+              {needsT3Setup
+                ? "Connect T3 Code first so your Bot can start."
+                : "No AI provider is ready yet — set one up so this Bot can reply."}
+            </span>
+            {!needsT3Setup && (
+              <Pill variant="soft" className="shrink-0" onClick={() => openDialog("setup")}>
+                Set up provider
+              </Pill>
+            )}
+          </div>
+        )}
         <div className="px-5 pt-3"><button type="button" className="min-h-11 rounded-xl border border-line px-4 text-[13px]" onClick={() => setImporting(true)}>Import Bot…</button><span className="ml-2 text-[12px] text-muted">From a ZIP archive</span></div>
         <div className="new-bot-preview flex flex-col items-center px-5 pt-5">
           <button type="button" aria-label="Edit Bot avatar" onClick={() => setPicker(true)}><Avatar {...avatar} picture={avatar.avatarImage} petdex={avatar.avatarPetdex} definition={avatar.avatarDefinition} size={184} state="idle" /></button>

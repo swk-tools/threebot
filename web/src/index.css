@@ -234,6 +234,9 @@ button {
   text-underline-offset: 2px;
 }
 .md .md-link:hover { text-decoration: underline; }
+.md .md-link-pending { opacity: 0.72; cursor: default; }
+.md .md-link-pending:hover { text-decoration: none; }
+.md .md-image-pending { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 6px; background: var(--bg-active); color: var(--fg-muted); font-size: 12px; }
 .md strong {
   font-weight: 600;
 }

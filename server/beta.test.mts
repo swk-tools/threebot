@@ -18,8 +18,8 @@ async function dir() {
 
 test("a new install starts with the Projects board off", async () => {
   const { file, done } = await dir();
-  assert.deepEqual(await settleBetaDefaults(undefined, { projectsFile: file }), { beta: { projects: false, settleBotThreads: false, profiles: false } });
-  assert.deepEqual(await settleBetaDefaults({ userName: "Sam" }, { projectsFile: file }), { userName: "Sam", beta: { projects: false, settleBotThreads: false, profiles: false } });
+  assert.deepEqual(await settleBetaDefaults(undefined, { projectsFile: file }), { beta: { projects: false, settleBotThreads: false, profiles: false, executor: false } });
+  assert.deepEqual(await settleBetaDefaults({ userName: "Sam" }, { projectsFile: file }), { userName: "Sam", beta: { projects: false, settleBotThreads: false, profiles: false, executor: false } });
   await writeFile(file, JSON.stringify({ version: 3, items: {} }));
   assert.equal((await settleBetaDefaults({}, { projectsFile: file }))!.beta.projects, false, "an empty board doesn't count");
   await done();
@@ -31,7 +31,7 @@ test("an existing install with a non-empty board keeps it on", async () => {
   await store.save([{ kind: "task", title: "Renew the domain" }], { type: "user" });
   assert.equal(await boardHasItems(file), true);
   const settled = await settleBetaDefaults({ userName: "Sam", theme: "dark" }, { projectsFile: file });
-  assert.deepEqual(settled, { userName: "Sam", theme: "dark", beta: { projects: true, settleBotThreads: false, profiles: false } });
+  assert.deepEqual(settled, { userName: "Sam", theme: "dark", beta: { projects: true, settleBotThreads: false, profiles: false, executor: false } });
   // A damaged board is not hidden.
   await writeFile(file, "{ not json");
   assert.equal(await boardHasItems(file), true);
@@ -41,20 +41,32 @@ test("an existing install with a non-empty board keeps it on", async () => {
 test("once the switch has been set, the default never overrides it and the board file is kept", async () => {
   const { file, done } = await dir();
   await createProjects({ file }).save([{ kind: "task", title: "x" }], { type: "user" });
-  assert.equal(await settleBetaDefaults({ beta: { projects: false } }, { projectsFile: file }), null);
-  assert.equal(await settleBetaDefaults({ beta: { projects: true } }, { projectsFile: file }), null);
+  assert.equal(await settleBetaDefaults({ beta: { projects: false, executor: false } }, { projectsFile: file }), null);
+  assert.equal(await settleBetaDefaults({ beta: { projects: true, executor: true } }, { projectsFile: file, executorConfigured: false }), null);
   assert.match(await readFile(file, "utf8"), /"title":"x"/);
+  await done();
+});
+
+test("Executor is a Labs switch: off for new installs, kept on once for installs that already configured it", async () => {
+  const { file, done } = await dir();
+  assert.equal((await settleBetaDefaults(undefined, { projectsFile: file }))!.beta.executor, false);
+  assert.equal((await settleBetaDefaults({ beta: { projects: true } }, { projectsFile: file, executorConfigured: true }))!.beta.executor, true);
+  // Settled once: a saved choice wins over whether Executor is configured, and the other switches are kept.
+  assert.equal(await settleBetaDefaults({ beta: { projects: true, executor: false } }, { projectsFile: file, executorConfigured: true }), null);
+  const settled = await settleBetaDefaults({ beta: { projects: true, profiles: true } }, { projectsFile: file, executorConfigured: true });
+  assert.deepEqual(settled!.beta, { projects: true, settleBotThreads: false, profiles: true, executor: true });
+  assert.deepEqual(betaSettings(patchBeta(settled!.beta, { executor: false })), { projects: true, settleBotThreads: false, profiles: true, executor: false });
   await done();
 });
 
 test("the toggle round-trips and refuses anything but known booleans", () => {
   let saved = betaSettings(undefined);
-  assert.deepEqual(saved, { projects: false, settleBotThreads: false, profiles: false });
+  assert.deepEqual(saved, { projects: false, settleBotThreads: false, profiles: false, executor: false });
   saved = patchBeta(saved, { projects: true });
-  assert.deepEqual(betaSettings(saved), { projects: true, settleBotThreads: false, profiles: false });
+  assert.deepEqual(betaSettings(saved), { projects: true, settleBotThreads: false, profiles: false, executor: false });
   saved = patchBeta(saved, { projects: false });
-  assert.deepEqual(betaSettings(saved), { projects: false, settleBotThreads: false, profiles: false });
-  assert.deepEqual(betaSettings({ projects: "yes", other: true }), { projects: false, settleBotThreads: false, profiles: false });
+  assert.deepEqual(betaSettings(saved), { projects: false, settleBotThreads: false, profiles: false, executor: false });
+  assert.deepEqual(betaSettings({ projects: "yes", other: true }), { projects: false, settleBotThreads: false, profiles: false, executor: false });
   assert.throws(() => patchBeta(saved, { projects: "on" }), (e: { status?: number }) => e.status === 400);
   assert.throws(() => patchBeta(saved, { nope: true }), (e: { status?: number }) => e.status === 400);
   assert.throws(() => patchBeta(saved, null), (e: { status?: number }) => e.status === 400);

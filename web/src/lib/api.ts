@@ -108,6 +108,28 @@ export type EditProfilePatch = {
   t3SecretsDir?: string;
 };
 
+export type SetupTaskState = {
+  state: "idle" | "running" | "done" | "error";
+  step: "checking" | "installing" | "starting" | "token" | "ready" | null;
+  message: string | null;
+  error: string | null;
+  /** Setup saved the token, but T3 Code isn't running yet. */
+  warning?: string | null;
+};
+export type SetupStatus = {
+  needsT3: boolean;
+  remoteOnly: boolean;
+  localAllowed: boolean;
+  t3Url: string;
+  t3Installed: boolean;
+  t3Reachable: boolean;
+  t3Version: string | null;
+  platform: string;
+  /** The Threebot machine has no graphical desktop (headless Linux, a VPS, a container). */
+  headless?: boolean;
+  task: SetupTaskState;
+};
+
 export const api = {
   profiles: (signal?: AbortSignal) => req<ProfileDirectory | null>("/api/profiles", { signal, cache: "no-store" }),
   profileConnections: (signal?: AbortSignal) =>
@@ -143,7 +165,9 @@ export const api = {
   tunnel: (on: boolean) => req<AccessState>("/api/access/tunnel", { method: "POST", body: JSON.stringify({ on }) }),
   login: (password: string) => req("/api/login", { method: "POST", body: JSON.stringify({ password }) }),
   logout: () => req("/api/logout"),
-  config: (signal?: AbortSignal) => req<{ botsRoot: string; accessLogout?: boolean; executorUrl?: string | null }>("/api/config", { signal }),
+  config: (signal?: AbortSignal) => req<{ botsRoot: string; accessLogout?: boolean; executorUrl?: string | null; needsT3Setup?: boolean }>("/api/config", { signal }),
+  setupStatus: (signal?: AbortSignal) => req<SetupStatus>("/api/setup", { signal, cache: "no-store" }),
+  setupT3: () => req<SetupStatus>("/api/setup/t3", { method: "POST", body: "{}" }),
   settings: (signal?: AbortSignal) => req<Settings>("/api/settings", { signal }),
   saveSettings: (patch: Partial<Settings>) => req<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(patch) }),
   cloudTranscription: () => req<CloudTranscription>("/api/voice/cloud", { cache: "no-store" }),

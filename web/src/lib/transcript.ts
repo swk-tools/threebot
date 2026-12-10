@@ -7,9 +7,14 @@ import { parseReply, type ReplyQuote } from "./reply";
 import { startsDay } from "./messageTime";
 import type { McpSignInNotice } from "./mcp";
 import { KNOWN_ITEM_TYPES, askedHere, cardState, compactionLine, isUnknownRequest, notificationLine } from "./t3Cards";
+import { stableEntries } from "./sameEntry";
+import { toToolCallSummary, type ToolCallSummary } from "./toolCalls";
 
-// Turns T3 turn items into chat entries: bubbles, cards and
-// a few centered event lines. Raw tool activity stays hidden.
+export { stableEntries };
+export type { ToolCallSummary };
+
+// Turns T3 turn items into chat entries: bubbles, cards, grouped tool-call
+// rows, and centered event lines. Internal items (reasoning, checkpoints) stay hidden.
 
 export type Entry =
   | { kind: "date"; id: string; at: string }
@@ -37,7 +42,8 @@ export type Entry =
   /** An item newer than this client: never dropped silently, it says what it is and opens in T3 Code. */
   | { kind: "unknown"; id: string; at?: string; item: TurnItem }
   | { kind: "model-switch"; id: string; at: string; text: string }
-  | { kind: "automated"; id: string; at: string; fromBot: Bot | null; message: AutomatedMessage };
+  | { kind: "automated"; id: string; at: string; fromBot: Bot | null; message: AutomatedMessage }
+  | { kind: "tool-group"; id: string; at?: string; runId: string | null; calls: ToolCallSummary[] };
 
 export type TimelineIcon = "thread" | "fork" | "handoff" | "compaction" | "notice";
 
@@ -164,14 +170,35 @@ export function buildEntries(items: TurnItem[], ctx: Ctx): Entry[] {
   let peerIds = new Set<string>();
 
   function addPeer(peer: Bot, id: string, messageId: string, direction: "sent" | "received", runId: string | null, at?: string) {
-    const prev = out[out.length - 1];
-    // Adjacent rows merge even when hidden items (tool calls) sit between them in the projection.
+    // Adjacent peer rows merge even when tool calls sit between them in the projection.
+    let prevIndex = out.length - 1;
+    while (prevIndex >= 0 && out[prevIndex].kind === "tool-group") prevIndex--;
+    const prev = prevIndex >= 0 ? out[prevIndex] : undefined;
     if (prev?.kind === "bot-event" && prev.bots[0].slug === peer.slug && (!at || !startsDay(at, prev.at))) {
       peerIds.add(messageId);
       prev.count = peerIds.size;
     } else {
       peerIds = new Set([messageId]);
       out.push({ kind: "bot-event", id, at, direction, bots: [peer], runId, count: 1 });
+    }
+  }
+
+  function addToolCall(item: TurnItem) {
+    const summary = toToolCallSummary(item, ctx.bot.workspaceRoot);
+    if (!summary) return;
+    const prev = out[out.length - 1];
+    const sameRun = !item.runId || !prev || prev.kind !== "tool-group" || !prev.runId || prev.runId === item.runId;
+    const sameDay = !summary.at || !prev || prev.kind !== "tool-group" || !startsDay(summary.at, prev.at);
+    if (prev?.kind === "tool-group" && sameRun && sameDay) {
+      prev.calls.push(summary);
+    } else {
+      out.push({
+        kind: "tool-group",
+        id: `tool-group-${summary.id}`,
+        ...(summary.at ? { at: summary.at } : {}),
+        runId: item.runId ?? null,
+        calls: [summary],
+      });
     }
   }
 
@@ -302,6 +329,10 @@ export function buildEntries(items: TurnItem[], ctx: Ctx): Entry[] {
         out.push({ kind: "event", id: i.id, icon: "stop", text: "Stopped" });
         break;
       case "file_change": {
+        if (i.status === "failed" || i.status === "error") {
+          addToolCall(i);
+          break;
+        }
         if (i.status !== "completed") break;
         const p = relPath(String(i.fileName ?? ""), ctx.bot.workspaceRoot);
         // A Bot made from a project keeps its memory and library in .bot/.
@@ -316,64 +347,91 @@ export function buildEntries(items: TurnItem[], ctx: Ctx): Entry[] {
         if (p === ".bot/bot.json") {
           const m = /"name"\s*:\s*"([^"]{1,80})"/.exec(String(i.newStr ?? i.diffStr ?? ""));
           if (m) out.push({ kind: "event", id: i.id, icon: "rename", text: "Renamed to", strong: m[1] });
-        } else if (p.startsWith(`${own}memory/`)) {
+          break;
+        }
+        if (p.startsWith(`${own}memory/`)) {
           const key = i.runId ?? i.id;
           if (memoryRuns.has(key)) break;
           memoryRuns.add(key);
           out.push({ kind: "event", id: i.id, icon: "memory", text: "Updated memory for", strong: ctx.bot.name, bot: ctx.bot });
-        } else if (p.startsWith(`${own}library/`)) {
+          break;
+        }
+        if (p.startsWith(`${own}library/`)) {
           const key = `${i.runId}:${p}`;
           if (filesSeen.has(key)) break;
           filesSeen.add(key);
           out.push({ kind: "file", id: i.id, path: p, item: i });
+          break;
         }
+        addToolCall(i);
         break;
       }
       case "dynamic_tool": {
         const name = shortTool(toolName(i));
         const input = parseInput(i);
-        if (i.status === "failed") break;
-        if (/vault_save_(login|contact)$/.test(name)) {
-          const out_ = outputText(i);
-          if (i.status !== "completed" || !/"saved"\s*:\s*true/.test(out_)) break;
-          const strong = name.endsWith("contact") ? "contact info" : (/"title"\s*:\s*"([^"]{1,200})"/.exec(out_)?.[1] ?? /"site"\s*:\s*"([^"]{1,200})"/.exec(out_)?.[1] ?? "a login");
-          out.push({ kind: "event", id: i.id, icon: "vault", text: "Saved to Vault", strong });
+        // Never surface vault or secret-handling tool payloads in grouped tool rows.
+        if (/vault_(?:save|fill)_|request_secret/i.test(name)) {
+          if (i.status === "failed") break;
+          if (/vault_save_(login|contact)$/.test(name)) {
+            const out_ = outputText(i);
+            if (i.status !== "completed" || !/"saved"\s*:\s*true/.test(out_)) break;
+            const strong = name.endsWith("contact") ? "contact info" : (/"title"\s*:\s*"([^"]{1,200})"/.exec(out_)?.[1] ?? /"site"\s*:\s*"([^"]{1,200})"/.exec(out_)?.[1] ?? "a login");
+            out.push({ kind: "event", id: i.id, icon: "vault", text: "Saved to Vault", strong });
+          } else if (/vault_fill_(password|username)$/.test(name)) {
+            const out_ = outputText(i);
+            if (i.status === "completed" && !/"filled"\s*:\s*true/.test(out_)) break;
+            const key = `${i.runId}:${input?.loginId}`;
+            if (fillsSeen.has(key)) break;
+            fillsSeen.add(key);
+            const site = /"site"\s*:\s*"([^"]{1,200})"/.exec(out_)?.[1] ?? ctx.vaultSites?.[input?.loginId] ?? "a site";
+            out.push({ kind: "event", id: i.id, icon: "vault", text: "Filling vault login for", strong: site });
+          }
           break;
         }
-        if (/vault_fill_(password|username)$/.test(name)) {
-          const out_ = outputText(i);
-          if (i.status === "completed" && !/"filled"\s*:\s*true/.test(out_)) break;
-          const key = `${i.runId}:${input?.loginId}`;
-          if (fillsSeen.has(key)) break;
-          fillsSeen.add(key);
-          const site = /"site"\s*:\s*"([^"]{1,200})"/.exec(out_)?.[1] ?? ctx.vaultSites?.[input?.loginId] ?? "a site";
-          out.push({ kind: "event", id: i.id, icon: "vault", text: "Filling vault login for", strong: site });
+        if (i.status === "failed" || i.status === "error") {
+          addToolCall(i);
           break;
         }
         if (name === "t3_project_update" && input?.title) {
           out.push({ kind: "event", id: i.id, icon: "rename", text: "Renamed to", strong: input.title });
-        } else if (name === "schedule_task" && i.status === "completed") {
+          break;
+        }
+        if (name === "schedule_task" && i.status === "completed") {
           out.push({ kind: "event", id: i.id, icon: "routine", text: "Created routine", strong: input?.title ?? input?.name ?? "routine" });
-        } else if (name === "t3_thread_send") {
+          break;
+        }
+        if (name === "t3_thread_send") {
           const delivery = botDelivery(i);
           const target = delivery && ctx.botsByThread.get(delivery.recipientThreadId);
           if (target) {
             addPeer(target, i.id, delivery.id, "sent", i.runId, delivery.at);
+            break;
           }
-        } else if (name.endsWith("html_render") && i.status === "completed" && pageOf(i)) {
+          break;
+        }
+        if (name.endsWith("html_render") && i.status === "completed" && pageOf(i)) {
           const page = pageOf(i)!;
           if (i.runId) pageRuns.add(i.runId);
           const path = typeof input?.path === "string" && input.path.startsWith("/") ? input.path : undefined;
           const previous = path ? out.findIndex((entry) => entry.kind === "page" && entry.artifactPath === path) : -1;
           const card: Extract<Entry, { kind: "page" }> = { kind: "page", id: previous >= 0 ? out[previous].id : i.id, attachmentId: page.attachmentId, artifactPath: path, title: page.title ?? "", heights: page.heights ?? [], height: page.height ?? 480 };
           if (previous >= 0) out[previous] = card; else out.push(card);
-        } else if (/^preview_(snapshot|screenshot)/.test(name) && i.status === "completed" && hasImage(i)) {
-          out.push({ kind: "image", id: i.id, item: i, index: 0 });
+          break;
         }
+        if (/^preview_(snapshot|screenshot)/.test(name) && i.status === "completed" && hasImage(i)) {
+          out.push({ kind: "image", id: i.id, item: i, index: 0 });
+          break;
+        }
+        addToolCall(i);
         break;
       }
-      // Kept internal, as T3 Code keeps them: checkpoints fold into its diff view, the rest into its work log.
-      case "checkpoint": case "reasoning": case "command_execution": case "file_search": case "web_search": case "run_interrupt_request":
+      case "command_execution":
+      case "file_search":
+      case "web_search":
+        addToolCall(i);
+        break;
+      // Kept internal, as T3 Code keeps them: checkpoints fold into its diff view, reasoning into thinking.
+      case "checkpoint": case "reasoning": case "run_interrupt_request":
         break;
       default: {
         if (typeof i.type !== "string") break;
@@ -509,33 +567,4 @@ export function workingPhrases(items: TurnItem[], runId: string | null): string[
 
 export function isActiveRun(run: Run | undefined) {
   return Boolean(run && ["preparing", "queued", "starting", "running", "waiting"].includes(run.status));
-}
-
-/** Plain-data equality for entries: arrays and plain objects by value, anything else by identity. */
-function sameValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, index) => sameValue(value, b[index]));
-  if (Array.isArray(b) || Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) return false;
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => Object.hasOwn(b, key) && sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
-}
-
-/**
- * Rebuilt entries that equal the previous build's entry of the same id keep the previous object,
- * so rows memoized on their entry skip re-rendering when only another message changed. Returns
- * the previous array itself when nothing changed at all.
- */
-export function stableEntries(previous: readonly Entry[], next: Entry[]): Entry[] {
-  if (!previous.length) return next;
-  const byId = new Map(previous.map((entry) => [entry.id, entry]));
-  let same = previous.length === next.length;
-  const out = next.map((entry, index) => {
-    const old = byId.get(entry.id);
-    const kept = old && old.kind === entry.kind && sameValue(old, entry) ? old : entry;
-    if (kept !== previous[index]) same = false;
-    return kept;
-  });
-  return same ? previous as Entry[] : out;
 }

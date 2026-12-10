@@ -61,7 +61,7 @@ const BUSY = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const set = (ids: Iterable<string | null | undefined>) => new Set([...ids].filter((id): id is string => typeof id === "string" && id.length > 0));
 
 /**
- * Settings → Beta → "Settle Bot threads in T3 Code". Settles every quiet Bot thread T3 still lists as
+ * Settings → Labs → "Settle Bot threads in T3 Code". Settles every quiet Bot thread T3 still lists as
  * active, so T3's sidebar holds only the user's own threads. Settling in T3 also drops PR watches,
  * disarms usage-limit auto-resume and cancels queued wakes, so a thread with any of those, or one that
  * is busy, waiting on the user, pinned or snoozed, is left alone. A new message unsettles it as usual,

@@ -2,18 +2,25 @@
 # Requires Inno Setup 6 (ISCC.exe).
 param(
   [string]$OutDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "dist\windows"),
+  [string]$Version = "",
   [switch]$SkipBundle
 )
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 # The same version build-bundle.ps1 names the bundle with.
-$Version = (Get-Content (Join-Path $repo "package.json") -Raw | ConvertFrom-Json).version
+if (-not $Version) {
+  $Version = (Get-Content (Join-Path $repo "package.json") -Raw | ConvertFrom-Json).version
+}
+$Version = $Version.TrimStart("v")
+if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+  throw "Invalid version: $Version"
+}
 
 # 1. Build bundle first if not skipped
 if (-not $SkipBundle) {
   Write-Host "Building Windows bundle for version $Version..."
-  & (Join-Path $PSScriptRoot "build-bundle.ps1") -OutDir $OutDir
+  & (Join-Path $PSScriptRoot "build-bundle.ps1") -OutDir $OutDir -Version $Version
 }
 
 $bundleDir = Join-Path $OutDir "Threebot-$Version-win64"

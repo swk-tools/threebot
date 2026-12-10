@@ -9,7 +9,7 @@ import { useAutoUpdateNotice } from "./components/RemoteAccess";
 import { WorkRows, useWorkOverview } from "./components/useWorkOverview";
 import { ColumnDivider } from "./components/ColumnDivider";
 import { Modal, Pill, Spinner } from "./components/ui";
-import { boot, botMainThreadKey, botStatus, mainThread, machineOf, openDialog, openWork, select, setDetailsOpen, setMainBot, setSidebarCompact, updateBot, useApp, useProjectsOn, type MainBotIntent } from "./store";
+import { boot, botMainThreadKey, botStatus, mainThread, machineOf, openDialog, openWork, select, setDetailsOpen, setMainBot, setSidebarCompact, updateBot, useApp, useExecutorOn, useProjectsOn, type MainBotIntent } from "./store";
 import { appBadgeCount, syncAppBadge } from "./lib/notification";
 import { threadDot } from "./lib/notificationDots";
 import { api } from "./lib/api";
@@ -36,6 +36,8 @@ const ProjectsPage = lazy(() => import("./components/Projects").then((module) =>
 const RoomDialog = lazy(() => import("./components/RoomDialog").then((module) => ({ default: module.RoomDialog })));
 const RoomView = lazy(() => import("./components/RoomView").then((module) => ({ default: module.RoomView })));
 const WorkPage = lazy(() => import("./components/Work").then((module) => ({ default: module.WorkPage })));
+const SetupExperience = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.SetupExperience })));
+const ProviderSetupDialog = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.ProviderSetupDialog })));
 
 // Open at startup (the desktop default): fetch the column alongside the chat, not after it.
 if (useApp.getState().detailsOpen) preloadDetails();
@@ -156,8 +158,10 @@ function Shell() {
   const sidebarCompact = useApp((s) => s.sidebarCompact);
   const selectedThreadId = useApp((s) => s.selectedThreadId);
   const settings = useApp((s) => s.settings);
+  const needsT3Setup = useApp((s) => s.needsT3Setup);
+  const setupFlowActive = useApp((s) => s.setupFlowActive);
   const projectsOn = useProjectsOn();
-  // Settings → Beta → Projects board off: the page (and links to it) lead home instead.
+  // Settings → Labs → Projects board off: the page (and links to it) lead home instead.
   const page = useApp((s) => (s.page === "projects" && !projectsOn ? null : s.page));
   const selectedRoom = useApp((s) => s.selectedRoom);
   const bot = selected ? bots[selected] ?? historicalBots[selected] : undefined;
@@ -179,14 +183,17 @@ function Shell() {
     }
   }, [bot, bots, narrow, page]);
 
+  const showSetup = (needsT3Setup || setupFlowActive) && !bot && !page;
   const content = (
     <div ref={shell} className="app-shell flex h-full bg-app">
       {/* On a phone the list stays mounted under an open screen, for the back swipe to reveal. */}
-      <div className={narrow && (bot || page) ? "edge-underlay" : "contents"}><Sidebar wide={narrow} /></div>
+      <div className={narrow && (bot || page || showSetup) ? "edge-underlay" : "contents"}><Sidebar wide={narrow} /></div>
       {!narrow && !sidebarCompact && <ColumnDivider column="sidebar" />}
-      <main className={narrow ? bot || page ? "flex min-w-0 flex-1 overflow-hidden" : "hidden" : "flex min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-t border-l border-line"}>
+      <main className={narrow ? bot || page || showSetup ? "flex min-w-0 flex-1 overflow-hidden" : "hidden" : "flex min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-t border-l border-line"}>
         <Suspense fallback={<div className="grid flex-1 place-items-center bg-chat text-muted"><Spinner size={18} /></div>}>
-          {page === "projects" ? (
+          {showSetup ? (
+            <ErrorBoundary key="setup"><SetupExperience onSkip={() => useApp.setState({ setupFlowActive: false })} /></ErrorBoundary>
+          ) : page === "projects" ? (
             <ErrorBoundary key="projects"><ProjectsPage narrow={narrow} onBack={narrow ? () => history.back() : undefined} /></ErrorBoundary>
           ) : page === "map" ? (
             <BotMap narrow={narrow} onBack={narrow ? () => history.back() : () => useApp.setState({ page: null })} />
@@ -289,6 +296,8 @@ function useNarrow() {
 }
 
 function Dialogs() {
+  // Connect apps is Executor's, a Labs feature: off, its dialog (and a link that opens it) shows nothing.
+  const executorOn = useExecutorOn();
   const dialog = useApp((s) => s.dialog);
   const toastMsg = useApp((s) => s.toast);
   const toastLink = useApp((s) => s.toastLink);
@@ -301,11 +310,12 @@ function Dialogs() {
         {dialog === "new-bot" && <NewBotDialog />}
         {dialog === "adopt-project" && <AdoptProjectDialog />}
         {dialog === "settings" && <SettingsDialog />}
+        {dialog === "setup" && <ProviderSetupDialog />}
         {dialog === "search" && <SearchDialog />}
         {dialog === "mobile" && <MobileDialog />}
         {typeof dialog === "object" && dialog?.kind === "share" && <ShareDialog shareId={dialog.id} />}
-        {dialog === "connect-apps" && <ConnectApps />}
-        {typeof dialog === "object" && dialog?.kind === "connect-apps" && <ConnectApps initialUrl={dialog.url} />}
+        {executorOn && dialog === "connect-apps" && <ConnectApps />}
+        {executorOn && typeof dialog === "object" && dialog?.kind === "connect-apps" && <ConnectApps initialUrl={dialog.url} />}
         {typeof dialog === "object" && dialog?.kind === "rename-bot" && <RenameBotDialog slug={dialog.slug} />}
         {typeof dialog === "object" && dialog?.kind === "room" && <RoomDialog roomId={dialog.id} />}
         {typeof dialog === "object" && dialog?.kind === "delete-bot" && (bots[dialog.slug]?.primary && Object.keys(bots).length > 1
@@ -366,6 +376,14 @@ function MainBotDialog({ intent, initialSlug }: { intent: MainBotIntent; initial
 }
 
 function Welcome() {
+  const providers = useApp((s) => s.providers);
+  const providersLoaded = useApp((s) => s.providersLoaded);
+  const [skippedSetup, setSkippedSetup] = useState(false);
+
+  if (providersLoaded && providers.length === 0 && !skippedSetup) {
+    return <SetupExperience onSkip={() => setSkippedSetup(true)} />;
+  }
+
   return (
     <div className="grid flex-1 place-items-center bg-chat">
       <div className="flex flex-col items-center text-center">
@@ -379,6 +397,17 @@ function Welcome() {
         <Pill className="mt-6 h-10 px-5 text-[14px]" onClick={() => openDialog("new-bot")}>
           Meet your first Bot
         </Pill>
+        {providersLoaded && (
+          <button
+            type="button"
+            onClick={() => openDialog("setup")}
+            className="mt-3 text-[12.5px] text-muted underline underline-offset-2 hover:text-fg"
+          >
+            {providers.length > 0
+              ? `${providers.length} AI provider${providers.length === 1 ? "" : "s"} ready · Set up another`
+              : "Set up an AI provider"}
+          </button>
+        )}
       </div>
     </div>
   );

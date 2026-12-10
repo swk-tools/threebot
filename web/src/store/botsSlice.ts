@@ -523,6 +523,7 @@ export function ensureBotSection(name: string) {
 
 async function persistSettings(patch: Partial<Settings>) {
   let next: Settings;
+  const executorBefore = get().settings?.beta?.executor === true;
   try { next = await api.saveSettings(patch); }
   catch (error) {
     const confirmed = await api.settings().catch(() => null);
@@ -530,6 +531,8 @@ async function persistSettings(patch: Partial<Settings>) {
     throw error;
   }
   set({ settings: next });
+  // Settings → Labs → Executor decides whether the gateway hands out Executor's address (chat Connect cards, app approval).
+  if ((next.beta?.executor === true) !== executorBefore) void api.config().then((config) => set({ executorUrl: config.executorUrl ?? null }), () => {});
   if ("autoReview" in patch) {
     const mode = runtimeMode();
     await Promise.all(

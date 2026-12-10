@@ -10,6 +10,7 @@ export type GatewayEventHandlers = {
   onRooms: () => void;
   onMachines: () => void;
   onMcp: () => void;
+  onSetup?: (data: { needsT3?: boolean }) => void;
   onReconnect: () => void;
 };
 
@@ -31,6 +32,11 @@ export function startGatewayEvents(handlers: GatewayEventHandlers) {
     es.addEventListener("rooms", () => handlers.onRooms());
     es.addEventListener("machines", () => handlers.onMachines());
     es.addEventListener("mcp", () => handlers.onMcp());
+    es.addEventListener("setup", (event) => {
+      let data: { needsT3?: boolean } = {};
+      try { data = JSON.parse((event as MessageEvent).data ?? "{}"); } catch {}
+      handlers.onSetup?.(data);
+    });
     es.onerror = () => {
       if (source !== es) return;
       es.close();
