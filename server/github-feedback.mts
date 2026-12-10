@@ -195,7 +195,7 @@ export function createFeedbackService({
   }): Promise<{ proposal: FeedbackProposal; mode: GithubFeedbackMode; deduplicated: boolean }> {
     const mode = await getMode();
     if (mode === "off") {
-      throw Object.assign(new Error("GitHub issue feedback is turned off in Settings → Beta."), { status: 403 });
+      throw Object.assign(new Error("GitHub issue feedback is turned off in Settings → Labs."), { status: 403 });
     }
     const clean = validateProposalInput({ kind, title, body });
     const normalizedTitle = clean.title.toLowerCase();

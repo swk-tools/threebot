@@ -46,9 +46,10 @@ export function ThreadFeedbackCards({ threadId, readOnly = false }: { threadId: 
     }
     try {
       const data = await api.feedback(rawThreadId, fresh);
+      if (!data || !Array.isArray(data.proposals)) return;
       setProposals(data.proposals);
-      setGh(data.gh);
-      updateStoreFeedbackMode(data.mode);
+      if (data.gh && typeof data.gh.authenticated === "boolean") setGh(data.gh);
+      if (data.mode === "ask" || data.mode === "background" || data.mode === "off") updateStoreFeedbackMode(data.mode);
     } catch {
       /* keep last state on transient network failure */
     }
@@ -105,7 +106,7 @@ export function ThreadFeedbackCards({ threadId, readOnly = false }: { threadId: 
               if (disableForever) {
                 setProposals([]);
                 updateStoreFeedbackMode("off");
-                toast("GitHub issue suggestions turned off. Re-enable anytime in Settings › Beta.");
+                toast("GitHub issue suggestions turned off. Re-enable anytime in Settings › Labs.");
               } else {
                 setProposals((prev) => prev.filter((item) => item.id !== proposal.id));
               }
@@ -260,7 +261,7 @@ function PendingFeedbackCard({
               />
               <span>
                 Send this kind of Threebot feedback automatically in the background using my GitHub account
-                {gh.login ? ` (@${gh.login})` : ""}. You can change this anytime in Settings › Beta.
+                {gh.login ? ` (@${gh.login})` : ""}. You can change this anytime in Settings › Labs.
               </span>
             </label>
           ) : (
@@ -321,8 +322,8 @@ export function GithubFeedbackSettings({ mode, onChange }: {
     setChecking(true);
     try {
       const data = await api.feedback(undefined, fresh);
-      setGh(data.gh);
-      setRepo(data.repo);
+      if (data?.gh && typeof data.gh.authenticated === "boolean") setGh(data.gh);
+      if (typeof data?.repo === "string" && data.repo) setRepo(data.repo);
     } catch {
       /* ignore transient fetch failure */
     } finally {
@@ -348,7 +349,7 @@ export function GithubFeedbackSettings({ mode, onChange }: {
         title={
           <span className="inline-flex items-center gap-2">
             Flag Threebot issues to GitHub
-            <span className="rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted">Beta</span>
+            <span className="rounded-full border border-line px-1.5 text-[11px] leading-[18px] text-muted">Labs</span>
           </span>
         }
         desc="Let Bots suggest filing Threebot bugs, feature requests, or feedback when it comes up in chat. Turning this off hides cards and removes the tool from Bots until you re-enable it here."
