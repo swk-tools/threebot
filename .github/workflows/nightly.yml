@@ -223,6 +223,7 @@ jobs:
       - name: Prune nightly prereleases and tags older than 14 days
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           CURRENT_TAG: ${{ needs.nightly.outputs.tag }}
           RETENTION_DAYS: "14"
         run: |

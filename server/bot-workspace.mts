@@ -361,7 +361,7 @@ export function createBotWorkspace(deps: BotWorkspaceDeps) {
           servers.executor = useExecutorProxyInWorkspace()
             ? executorProxyMcpDefinition({
                 proxyUrl: `http://127.0.0.1:${port}/mcp/executor`,
-                token: mcpTokenBroker.issue(slug).token,
+                token: botToken,
               })
             : direct;
         }
