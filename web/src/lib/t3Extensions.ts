@@ -137,9 +137,9 @@ export const t3Extensions = {
   hostResources: () => tracked("hostResources", () => extensionRequest<Maybe<"resources", HostResources>>("/api/t3/host-resources")),
   // importers
   agentMcpServers: () => tracked("agentMcpServers", () => extensionRequest<Maybe<"servers", AgentMcpImportPlan[]>>("/api/import/agent-mcp-servers")),
-  importAgentMcpServers: (items: Array<{ key: string; values: Record<string, string> }>) => extensionRequest<{ saved: string[] }>("/api/import/agent-mcp-servers", json("POST", { items })),
+  importAgentMcpServers: (items: Array<{ key: string; values: Record<string, string> }>) => tracked("agentMcpServers", () => extensionRequest<{ supported?: boolean; saved?: string[] }>("/api/import/agent-mcp-servers", json("POST", { items }))),
   agentSessions: () => tracked("agentSessions", () => extensionRequest<Maybe<"sessions", AgentSession[]>>("/api/import/agent-sessions")),
-  importAgentSessions: (ids: string[]) => extensionRequest<{ bots: Array<{ id: string; threadId: string; slug: string }> }>("/api/import/agent-sessions", json("POST", { ids })),
+  importAgentSessions: (ids: string[]) => tracked("agentSessions", () => extensionRequest<{ supported?: boolean; bots?: Array<{ id: string; threadId: string; slug: string }> }>("/api/import/agent-sessions", json("POST", { ids }))),
   previewWorkspace: (source: WorkspaceSource, root?: string) => extensionRequest<{ preview: WorkspacePreview }>("/api/import/workspace/preview", json("POST", { source, ...(root ? { root } : {}) })),
   importWorkspace: (source: WorkspaceSource, keys: string[], root?: string) => extensionRequest<{ imported: Array<{ key: string; slug: string; name: string }> }>("/api/import/workspace", json("POST", { source, keys, ...(root ? { root } : {}) })),
 };

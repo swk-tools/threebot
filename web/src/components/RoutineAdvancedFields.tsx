@@ -28,8 +28,8 @@ export function RoutineAdvancedFields({ value, onChange, providers, primary }: {
   const { features } = useT3Features();
   const id = useId();
   const { errors } = checkRoutineAdvanced(value, providers, primary);
-  const showFallbacks = features.routineFallbackModels !== "unsupported";
-  const showGate = features.routineGateScript !== "unsupported";
+  const showFallbacks = features.routineFallbackModels === "supported" || value.fallbackModels.length > 0;
+  const showGate = features.routineGateScript === "supported" || Boolean(value.gateScript);
   const usable = providers.filter((provider) => provider.enabled && provider.models.length);
   const setModels = (fallbackModels: RoutineModelRef[]) => onChange({ ...value, fallbackModels });
   const move = (index: number, by: number) => {

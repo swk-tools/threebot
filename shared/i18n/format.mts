@@ -591,11 +591,12 @@ export function createFormatters(locale: LocaleCode): Formatters {
   };
 }
 
-/** Create a translator `t(key, params)` bound to a locale and optional partial catalog (falling back to `en`). */
+/** Create a translator `t(key, params)` bound to a locale and optional partial catalog (falling back to `en`, never throwing on unknown keys). */
 export function createTranslator(locale: LocaleCode, catalog?: PartialMessageCatalog): TranslateFn {
   return (key: MessageKey, params?: MessageParams): string => {
     const candidate = catalog?.[key];
     const template = typeof candidate === "string" && candidate.length > 0 ? candidate : en[key];
+    if (typeof template !== "string") return String(key ?? "");
     return formatMessage(template, params, locale);
   };
 }

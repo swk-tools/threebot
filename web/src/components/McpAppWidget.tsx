@@ -2,8 +2,9 @@
 // top navigation, no popups), talking to T3 Code over JSON-RPC postMessage. The widget may call the
 // server's tools (`mcpApps.callTool`), read its resources (`mcpApps.readResource`) and update what the
 // model sees (`mcpApps.updateModelContext`); nothing else is passed through.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { t3Extensions, useT3Features } from "../lib/t3Extensions";
+import { BOT_PAGE_CSP_META, BOT_PAGE_SANDBOX, injectBotPageHead } from "../lib/workspacePage";
 
 type WidgetMessage = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
 export type WidgetReply = { jsonrpc: "2.0"; id: string | number; result?: unknown; error?: { code: number; message: string } };
@@ -53,11 +54,13 @@ export function McpAppWidget({ threadId, server, html, resourceUri, title = "App
   call?: WidgetCall;
 }) {
   const { features } = useT3Features();
+  const supported = features.mcpApps === "supported";
   const frame = useRef<HTMLIFrameElement>(null);
   const [source, setSource] = useState<string | null>(html ?? null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!supported) return;
     if (html !== undefined) { setSource(html); return; }
     if (!resourceUri) return;
     let live = true;
@@ -65,9 +68,10 @@ export function McpAppWidget({ threadId, server, html, resourceUri, title = "App
       .then(({ result }) => { if (live) { const text = widgetHtml(result); if (text) setSource(text); else setError("This app has nothing to show."); } },
         (failure: unknown) => { if (live) setError(failure instanceof Error ? failure.message : "Couldn't load the app."); });
     return () => { live = false; };
-  }, [html, resourceUri, threadId, server, call]);
+  }, [supported, html, resourceUri, threadId, server, call]);
 
   useEffect(() => {
+    if (!supported) return;
     const onMessage = (event: MessageEvent) => {
       // Only this widget's own frame is answered; its origin is opaque ("null") by design.
       const target = frame.current?.contentWindow;
@@ -76,13 +80,15 @@ export function McpAppWidget({ threadId, server, html, resourceUri, title = "App
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [threadId, server, call]);
+  }, [supported, threadId, server, call]);
 
-  if (features.mcpApps === "unsupported") return null;
+  const safeSrcDoc = useMemo(() => (source === null ? null : injectBotPageHead(source, BOT_PAGE_CSP_META)), [source]);
+
+  if (!supported) return null;
   if (error) return <p className="text-[12.5px] text-muted" role="note">{error}</p>;
-  if (source === null) return null;
+  if (safeSrcDoc === null) return null;
   return (
-    <iframe ref={frame} title={title} srcDoc={source} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer"
+    <iframe ref={frame} title={title} srcDoc={safeSrcDoc} sandbox={BOT_PAGE_SANDBOX} referrerPolicy="no-referrer"
       className="w-full rounded-xl border border-line bg-white" style={{ height }} />
   );
 }

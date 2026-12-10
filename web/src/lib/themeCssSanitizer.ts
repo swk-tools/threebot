@@ -31,18 +31,46 @@ export type SanitizedCssResult = {
 const SAFE_DATA_IMAGE_URI = /^data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i;
 
 /**
- * Decode CSS backslash escapes (e.g. `\69` -> `i`, `\75 rl` -> `url`) for canonical security matching.
- * This prevents attackers from sneaking `@\69mport`, `\75rl(...)`, `\65xpression(`, etc. past checks.
+ * Decode CSS backslash escapes (e.g. `\69` -> `i`, `\75 rl` -> `url`) to a fixed point so nested
+ * escapes like `@\5c 69mport` or `\5c 75rl(...)` cannot survive as live escapes for the browser.
+ * Strips any residual backslashes outside string literals so obfuscated escapes never pass through.
  */
 function decodeCssEscapes(input: string): string {
-  return input.replace(/\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?|\\([^\r\n\f])/g, (_match, hex?: string, literal?: string) => {
-    if (hex) {
-      const codePoint = Number.parseInt(hex, 16);
-      if (!Number.isFinite(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) return "\uFFFD";
-      return String.fromCodePoint(codePoint);
+  const once = (source: string) =>
+    source.replace(/\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?|\\([^\r\n\f])/g, (_match, hex?: string, literal?: string) => {
+      if (hex) {
+        const codePoint = Number.parseInt(hex, 16);
+        if (!Number.isFinite(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) return "\uFFFD";
+        return String.fromCodePoint(codePoint);
+      }
+      return literal ?? "";
+    });
+  let current = input;
+  for (let pass = 0; pass < 16; pass++) {
+    const next = once(current);
+    if (next === current) break;
+    current = next;
+  }
+  // Defense-in-depth: strip any residual backslash outside quoted string literals so deeply nested
+  // escape chains (>16 levels) can never leave a live CSS escape behind.
+  let out = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < current.length; i++) {
+    const ch = current[i];
+    if (quote) {
+      out += ch;
+      if (ch === quote) quote = null;
+      continue;
     }
-    return literal ?? "";
-  });
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "\\") continue;
+    out += ch;
+  }
+  return out;
 }
 
 function unquoteCssValue(raw: string): string {
@@ -167,12 +195,13 @@ export function sanitizeCustomCss(input: string, maxBytes = CUSTOM_CSS_MAX_BYTES
   };
   css = stripStyleBreakouts(css, "Removed `<style>` / `</style>` breakout sequence.");
 
-  // 2. Strip CSS comments so comment-split obfuscations like `@imp/* */ort` or `exp/* */ression(` cannot evade rules.
-  css = stripCssComments(css);
-
-  // 3. Canonicalize backslash escapes outside safe data URIs so escape-obfuscated directives are caught.
-  //    Preserve valid quotes/backslashes inside strings by only unescaping hex/identifier escapes.
-  css = decodeCssEscapes(css);
+  // 2–3. Strip CSS comments and canonicalize backslash escapes to a fixed point together so
+  //      interleaved smuggling like `@\5c /*x*/69mport` or `\5c 75rl(...)` cannot reassemble.
+  for (let pass = 0; pass < 8; pass++) {
+    const next = decodeCssEscapes(stripCssComments(css));
+    if (next === css) break;
+    css = next;
+  }
 
   // Re-check style breakout after comment & escape normalization (e.g. `</\73tyle>`).
   css = stripStyleBreakouts(css, "Removed obfuscated `</style>` breakout sequence.");

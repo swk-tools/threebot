@@ -24,11 +24,25 @@ export function ProviderUsageLimits({ refreshMs = 60_000, now = () => Date.now()
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    const load = () => t3Extensions.usageLimits().then((answer) => { if (live) setLimits(answer.supported ? answer.limits ?? [] : null); }, () => {});
+    let reload: ReturnType<typeof setInterval> | null = null;
+    let tick: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (reload) { clearInterval(reload); reload = null; }
+      if (tick) { clearInterval(tick); tick = null; }
+    };
+    const load = () => t3Extensions.usageLimits().then((answer) => {
+      if (!live) return;
+      if (!answer.supported) {
+        setLimits(null);
+        stop();
+        return;
+      }
+      setLimits(answer.limits ?? []);
+    }, () => {});
     void load();
-    const reload = setInterval(load, refreshMs);
-    const tick = setInterval(() => setTick((n) => n + 1), 30_000);
-    return () => { live = false; clearInterval(reload); clearInterval(tick); };
+    reload = setInterval(load, refreshMs);
+    tick = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => { live = false; stop(); };
   }, [refreshMs]);
   if (!limits?.length) return null;
   const reset = async (instanceId: string) => {

@@ -11,39 +11,17 @@ export const BOT_PAGE_CSP_META = `<meta http-equiv="Content-Security-Policy" con
 /** Sandbox attribute for Bot HTML page iframes: inline scripts only, no same-origin or popups. */
 export const BOT_PAGE_SANDBOX = "allow-scripts";
 
-const LEADING_TRIVIA = /^(?:\uFEFF|\s|<!--[\s\S]*?-->|<!doctype\b[^>]*>)+/i;
-const OPENING_HTML = /^<html\b[^>]*>/i;
-const OPENING_HEAD = /^<head\b[^>]*>/i;
-
 /**
- * Inject `<head>` prefix markup (CSP meta, theme styles) at the very beginning of the document's
- * real `<head>`, skipping leading comments/doctype so commented-out `<head>` tags cannot bypass CSP.
+ * Prepend `<head>` security & theme markup as the very first bytes of the document instead of
+ * regex-splicing into untrusted markup. In HTML5 tree construction, emitting
+ * `<!doctype html><html><head>${headPrefix}` first commits our CSP `<meta>` and theme `<style>`
+ * into `<head>` before any untrusted token is parsed; any later `<!doctype>`, `<html>`, or
+ * `<head>` tags (including quoted-attribute `>` or `<!-->` tricks) cannot place markup ahead of
+ * our CSP policy.
  */
 export function injectBotPageHead(html: string, headPrefix: string): string {
-  let cursor = 0;
-  const skipTrivia = () => {
-    const match = LEADING_TRIVIA.exec(html.slice(cursor));
-    if (match) cursor += match[0].length;
-  };
-  skipTrivia();
-  const htmlMatch = OPENING_HTML.exec(html.slice(cursor));
-  if (htmlMatch) {
-    const afterHtml = cursor + htmlMatch[0].length;
-    cursor = afterHtml;
-    skipTrivia();
-    const headMatch = OPENING_HEAD.exec(html.slice(cursor));
-    if (headMatch) {
-      const insertAt = cursor + headMatch[0].length;
-      return html.slice(0, insertAt) + headPrefix + html.slice(insertAt);
-    }
-    return html.slice(0, afterHtml) + `<head>${headPrefix}</head>` + html.slice(afterHtml);
-  }
-  const headMatch = OPENING_HEAD.exec(html.slice(cursor));
-  if (headMatch) {
-    const insertAt = cursor + headMatch[0].length;
-    return html.slice(0, insertAt) + headPrefix + html.slice(insertAt);
-  }
-  return `<!doctype html><html><head>${headPrefix}</head><body>${html}</body></html>`;
+  const body = html.replace(/^\uFEFF/, "").replace(/^\s*<!doctype\s+html\s*>/i, "");
+  return `<!doctype html><html><head>${headPrefix}${body}`;
 }
 
 /** Add strict CSP and theme defaults without broadening a Page's sandbox permissions. */

@@ -51,8 +51,12 @@ function McpTab({ onDone }: { onDone: (message: string) => void }) {
   const run = async () => {
     setBusy(true); setFailure(null);
     try {
-      const { saved } = await t3Extensions.importAgentMcpServers(picked.map((key) => ({ key, values: values[key] ?? {} })));
-      onDone(`Imported ${saved.join(", ")}.`);
+      const result = await t3Extensions.importAgentMcpServers(picked.map((key) => ({ key, values: values[key] ?? {} })));
+      if (result.supported === false || !Array.isArray(result.saved)) {
+        setFailure("This T3 Code version doesn't support importing MCP servers yet.");
+        return;
+      }
+      onDone(`Imported ${result.saved.join(", ")}.`);
     } catch (problem) { setFailure(problem instanceof Error ? problem.message : "Couldn't import."); }
     finally { setBusy(false); }
   };
@@ -87,7 +91,14 @@ function SessionsTab({ onDone }: { onDone: (message: string) => void }) {
   if (!sessions.length) return <p className="text-[13px] text-muted">No Claude, Codex or OpenCode sessions found.</p>;
   const run = async () => {
     setBusy(true); setFailure(null);
-    try { const { bots } = await t3Extensions.importAgentSessions(picked); onDone(`Adopted ${bots.length} session${bots.length === 1 ? "" : "s"} as Bots.`); }
+    try {
+      const result = await t3Extensions.importAgentSessions(picked);
+      if (result.supported === false || !Array.isArray(result.bots)) {
+        setFailure("This T3 Code version doesn't support importing agent sessions yet.");
+        return;
+      }
+      onDone(`Adopted ${result.bots.length} session${result.bots.length === 1 ? "" : "s"} as Bots.`);
+    }
     catch (problem) { setFailure(problem instanceof Error ? problem.message : "Couldn't import."); }
     finally { setBusy(false); }
   };

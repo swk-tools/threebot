@@ -6,6 +6,7 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
+import { JSDOM } from "jsdom";
 import { buildOnce, domWindow, entryChunk } from "./support.mts";
 
 const channels: MessageChannel[] = [];
@@ -70,6 +71,7 @@ const bundle = await buildOnce({
             export * from ${JSON.stringify(`${src}lib/vscodeThemeImport.ts`)};
             export * from ${JSON.stringify(`${src}lib/themeEngine.ts`)};
             export * from ${JSON.stringify(`${src}lib/htmlRenderProtocol.ts`)};
+            export * from ${JSON.stringify(`${src}lib/workspacePage.ts`)};
             export * from ${JSON.stringify(`${src}lib/useHtmlRenderTheme.ts`)};
             export { HtmlRenderFrame } from ${JSON.stringify(`${src}components/HtmlRenderFrame.tsx`)};
             export { HtmlRenderDialog } from ${JSON.stringify(`${src}components/HtmlRenderDialog.tsx`)};
@@ -112,7 +114,10 @@ const {
   contrastRatioCss,
   graphicColorOn,
   buildAccessibleChartPalette,
+  buildHtmlRenderSrcDoc,
   buildStandaloneDownloadHtml,
+  renderHtmlToPngBlob,
+  themedWorkspacePage,
   readActiveHtmlRenderTheme,
   buildHtmlPreviewThemePayload,
   HtmlRenderFrame,
@@ -652,4 +657,102 @@ test("HtmlRenderDialog supports zoom reflow math (width / zoom), 1144px + Wide t
     ),
   );
   assert.equal(closedCount, 1);
+});
+
+test("prefix-only CSP injection defeats quoted-attribute '>' and '<!-->' HTML5 parser bypasses (B1)", () => {
+  const theme = readActiveHtmlRenderTheme(document);
+  const attacks = [
+    '<html data-x="><img src=https://evil.example/a.png><script src=https://evil.example/a.js></script><body>hi</body></html>',
+    '<html><head data-x="><script src=https://evil.example/b.js></script></head><body>hi</body></html>',
+    '<!--><script src="https://evil.example/c.js"></script><!-- --><html><head></head><body>hi</body></html>',
+  ];
+
+  for (const payload of attacks) {
+    for (const [label, docHtml] of [
+      ["buildHtmlRenderSrcDoc", buildHtmlRenderSrcDoc(payload, theme)],
+      ["buildStandaloneDownloadHtml", buildStandaloneDownloadHtml(payload, theme, "Attack")],
+      ["themedWorkspacePage", themedWorkspacePage(payload, true)],
+    ] as const) {
+      const dom = new JSDOM(docHtml);
+      const parsedDoc = dom.window.document;
+      const cspMeta = parsedDoc.head.querySelector('meta[http-equiv="Content-Security-Policy"]');
+      assert.ok(cspMeta, `${label} must produce a real <meta http-equiv="Content-Security-Policy"> in <head> for ${payload}`);
+      assert.match(cspMeta.getAttribute("content") ?? "", /default-src 'none'/);
+      const firstScript = parsedDoc.querySelector("script");
+      if (firstScript) {
+        assert.ok(
+          Boolean(cspMeta.compareDocumentPosition(firstScript) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
+          `${label}: CSP meta must precede every <script> in parsed DOM order`,
+        );
+      }
+      dom.window.close();
+    }
+  }
+});
+
+test("renderHtmlToPngBlob sanitizes in an inert document and strips external URLs before serialization (S2)", async () => {
+  const theme = readActiveHtmlRenderTheme(document);
+  const capturedBlobs: string[] = [];
+  const origCreateObjectURL = URL.createObjectURL;
+  const origRevokeObjectURL = URL.revokeObjectURL;
+  const origCreateElement = document.createElement.bind(document);
+  let liveDivInnerHtmlTouched = false;
+
+  URL.createObjectURL = ((blob: Blob) => {
+    void blob.text().then((text) => capturedBlobs.push(text));
+    return "blob:png-test";
+  }) as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+  document.createElement = ((tag: string, options?: ElementCreationOptions) => {
+    const el = origCreateElement(tag, options);
+    if (tag.toLowerCase() === "div") {
+      const desc = Object.getOwnPropertyDescriptor(window.Element.prototype, "innerHTML");
+      Object.defineProperty(el, "innerHTML", {
+        configurable: true,
+        get() { return desc?.get?.call(this) ?? ""; },
+        set(val: string) {
+          if (val.includes("evil.example") || val.includes("Safe chart")) liveDivInnerHtmlTouched = true;
+          desc?.set?.call(this, val);
+        },
+      });
+    }
+    if (tag.toLowerCase() === "canvas") {
+      (el as unknown as Record<string, unknown>).getContext = () => ({
+        scale() {},
+        fillRect() {},
+        strokeRect() {},
+        fillText() {},
+        drawImage() {},
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 1,
+        font: "",
+      });
+      (el as unknown as Record<string, unknown>).toBlob = (cb: (b: Blob | null) => void) =>
+        cb(new Blob(["png"], { type: "image/png" }));
+    }
+    if (tag.toLowerCase() === "img") {
+      (el as unknown as Record<string, unknown>).decode = async () => {};
+    }
+    return el;
+  }) as typeof document.createElement;
+
+  try {
+    const malicious =
+      '<div style="background:url(https://evil.example/bg.png)"><h1>Safe chart</h1>' +
+      '<img src="https://evil.example/leak.png" srcset="https://evil.example/2x.png 2x, data:image/png;base64,AA== 1x" />' +
+      '<video poster="https://evil.example/poster.jpg"></video>' +
+      '<img src="data:image/png;base64,iVBORw0KGgo=" /></div>';
+    const png = await renderHtmlToPngBlob(malicious, theme, { width: 640, height: 400, title: "Chart" });
+    assert.equal(png.type, "image/png");
+    await flush();
+    assert.equal(liveDivInnerHtmlTouched, false, "untrusted HTML must never be assigned to a live document element");
+    assert.ok(capturedBlobs.length >= 1, "SVG blob was created");
+    assert.doesNotMatch(capturedBlobs[0]!, /evil\.example/, "all external image/media/style URLs stripped from serialized SVG");
+    assert.match(capturedBlobs[0]!, /data:image\/png;base64,iVBORw0KGgo=/, "safe data: URI images preserved");
+  } finally {
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+    document.createElement = origCreateElement;
+  }
 });

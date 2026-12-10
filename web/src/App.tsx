@@ -215,8 +215,13 @@ function Shell() {
   const sidebarCompact = useApp((s) => s.sidebarCompact);
   const selectedThreadId = useApp((s) => s.selectedThreadId);
   const settings = useApp((s) => s.settings);
+  const providers = useApp((s) => s.providers);
+  const providersLoaded = useApp((s) => s.providersLoaded);
   const needsT3Setup = useApp((s) => s.needsT3Setup);
   const setupFlowActive = useApp((s) => s.setupFlowActive);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardDismissed, setWizardDismissed] = useState(false);
+  const [importing, setImporting] = useState(false);
   const projectsOn = useProjectsOn();
   // Settings → Labs → Projects board off: the page (and links to it) lead home instead.
   const page = useApp((s) => (s.page === "projects" && !projectsOn ? null : s.page));
@@ -241,6 +246,16 @@ function Shell() {
   }, [bot, bots, narrow, page]);
 
   const showSetup = (needsT3Setup || setupFlowActive) && !bot && !page;
+  const noBots = Object.keys(bots).length === 0;
+  const waitingForProviders = providersLoaded && providers.length === 0;
+  // Open the first-run wizard automatically for fresh zero-bot installs, and keep it mounted
+  // outside `Welcome` until `onFinish` so step 5 ("celebrate" + starter prompts) stays visible
+  // after step 4 creates and selects the first Bot.
+  useEffect(() => {
+    if (settings && !showSetup && !bot && !page && noBots && !waitingForProviders && !wizardDismissed && !firstRunDone()) {
+      setWizardOpen(true);
+    }
+  }, [settings, showSetup, bot, page, noBots, waitingForProviders, wizardDismissed]);
   const content = (
     <div ref={shell} className="app-shell flex h-full bg-app">
       {/* On a phone the list stays mounted under an open screen, for the back swipe to reveal. */}
@@ -269,11 +284,41 @@ function Shell() {
               </div>}
             </ErrorBoundary>
           ) : settings ? (
-            <Welcome />
+            <Welcome onOpenWizard={() => { setWizardDismissed(false); setWizardOpen(true); }} />
           ) : null}
         </Suspense>
       </main>
       <Dialogs />
+      {wizardOpen && (
+        <Suspense fallback={null}>
+          <FirstRunWizard
+            onFinish={(made) => {
+              setWizardOpen(false);
+              setWizardDismissed(true);
+              if (made) select(made.slug);
+            }}
+            onOpenChat={(made, prompt) => {
+              select(made.slug);
+              const created = useApp.getState().bots[made.slug];
+              if (created) chatDraft(created, created.mainThreadId).setText(prompt);
+            }}
+            onImport={() => setImporting(true)}
+            onAutonomy={(level) => {
+              void saveSettings({ autoReview: level !== "full" }).catch(() => {});
+            }}
+          />
+        </Suspense>
+      )}
+      {importing && (
+        <Suspense fallback={null}>
+          <ImportWorkspaceDialog
+            onClose={() => {
+              setImporting(false);
+              void refreshBots();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
   return <WorkScope open={page === "work"}>{content}</WorkScope>;
@@ -482,21 +527,14 @@ function MainBotDialog({ intent, initialSlug }: { intent: MainBotIntent; initial
   </Modal>;
 }
 
-function Welcome() {
-  const bots = useApp((s) => s.bots);
+function Welcome({ onOpenWizard }: { onOpenWizard: () => void }) {
   const providers = useApp((s) => s.providers);
   const providersLoaded = useApp((s) => s.providersLoaded);
   const [skippedSetup, setSkippedSetup] = useState(false);
-  const [wizardDismissed, setWizardDismissed] = useState(false);
-  const [reopenedWizard, setReopenedWizard] = useState(false);
-  const [importing, setImporting] = useState(false);
 
   if (providersLoaded && providers.length === 0 && !skippedSetup) {
     return <SetupExperience onSkip={() => setSkippedSetup(true)} />;
   }
-
-  const noBots = Object.keys(bots).length === 0;
-  const showWizard = noBots && (reopenedWizard || (!wizardDismissed && !firstRunDone()));
 
   return (
     <div className="grid flex-1 place-items-center bg-chat">
@@ -530,43 +568,13 @@ function Welcome() {
           )}
           <button
             type="button"
-            onClick={() => { setWizardDismissed(false); setReopenedWizard(true); }}
+            onClick={onOpenWizard}
             className="underline underline-offset-2 hover:text-fg"
           >
             Guided setup
           </button>
         </div>
       </div>
-      {showWizard && (
-        <Suspense fallback={null}>
-          <FirstRunWizard
-            onFinish={(made) => {
-              setWizardDismissed(true);
-              setReopenedWizard(false);
-              if (made) select(made.slug);
-            }}
-            onOpenChat={(made, prompt) => {
-              select(made.slug);
-              const created = useApp.getState().bots[made.slug];
-              if (created) chatDraft(created, created.mainThreadId).setText(prompt);
-            }}
-            onImport={() => setImporting(true)}
-            onAutonomy={(level) => {
-              void saveSettings({ autoReview: level !== "full" }).catch(() => {});
-            }}
-          />
-        </Suspense>
-      )}
-      {importing && (
-        <Suspense fallback={null}>
-          <ImportWorkspaceDialog
-            onClose={() => {
-              setImporting(false);
-              void refreshBots();
-            }}
-          />
-        </Suspense>
-      )}
     </div>
   );
 }

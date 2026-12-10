@@ -18,7 +18,19 @@ import {
 export type WizardBot = { slug: string; name: string };
 export type WizardBotInput = { name: string; label: string; instructions: string; shape: string; color: string };
 
-const defaultCheckT3 = () => t3http("/.well-known/t3/environment").then(() => true, () => false);
+const CHECK_T3_TIMEOUT_MS = 4_000;
+const defaultCheckT3 = async (): Promise<boolean> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CHECK_T3_TIMEOUT_MS);
+  try {
+    await t3http("/.well-known/t3/environment", { signal: controller.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+};
 const defaultCreateBot = async (input: WizardBotInput): Promise<WizardBot> => {
   const bot = await createStoreBot(input);
   return { slug: bot.slug, name: bot.name };
@@ -68,6 +80,17 @@ export function FirstRunWizard({ onFinish, onOpenChat, onImport, onAutonomy, che
   const advance = () => { setError(null); if (step) setStep(nextStep(step, ready)); };
   const back = step ? previousStep(step, ready) : null;
   const finish = (made: WizardBot | null) => { rememberFirstRunDone(); onFinish(made); };
+
+  // Always offer an Escape hatch while checking or stepping through setup (unless a creation request is in flight).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || busy) return;
+      event.preventDefault();
+      finish(step === "celebrate" ? bot : null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, step, bot]);
 
   const recheck = async () => {
     setChecking(true);
@@ -181,7 +204,7 @@ export function FirstRunWizard({ onFinish, onOpenChat, onImport, onAutonomy, che
         <div className="flex items-center gap-2">
           {back && <button type="button" aria-label="Back" className="grid size-8 place-items-center rounded-full hover:bg-hover" onClick={() => { setError(null); setStep(back); }}><ArrowLeft size={16} aria-hidden="true" /></button>}
           {position && <p className="text-[12px] text-muted" data-position>Step {position.index} of {position.total}</p>}
-          {step && step !== "bot" && step !== "celebrate" && (
+          {step !== "bot" && step !== "celebrate" && (
             <button type="button" onClick={() => finish(null)} className="ml-auto text-[12.5px] text-muted hover:text-fg">
               Not now
             </button>

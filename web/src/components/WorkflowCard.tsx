@@ -42,10 +42,20 @@ export function WorkflowList({ threadId, refreshMs = 15_000 }: { threadId?: stri
   const [workflows, setWorkflows] = useState<WorkflowView[] | null>(null);
   useEffect(() => {
     let live = true;
-    const load = () => t3Extensions.workflows(threadId).then((answer) => { if (live) setWorkflows(answer.supported ? answer.workflows ?? [] : null); }, () => {});
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+    const load = () => t3Extensions.workflows(threadId).then((answer) => {
+      if (!live) return;
+      if (!answer.supported) {
+        setWorkflows(null);
+        stop();
+        return;
+      }
+      setWorkflows(answer.workflows ?? []);
+    }, () => {});
     void load();
-    const timer = setInterval(load, refreshMs);
-    return () => { live = false; clearInterval(timer); };
+    timer = setInterval(load, refreshMs);
+    return () => { live = false; stop(); };
   }, [threadId, refreshMs]);
   if (!workflows?.length) return null;
   return <div className="space-y-2">{workflows.map((workflow) => <WorkflowCard key={workflow.id} workflow={workflow} />)}</div>;

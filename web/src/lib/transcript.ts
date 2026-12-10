@@ -536,30 +536,36 @@ function pageOf(i: TurnItem): { attachmentId: string; title?: string; height?: n
   return page && typeof page.attachmentId === "string" ? page : null;
 }
 
-/** Extract an MCP App interactive widget payload from a turn item or dynamic tool result. */
+/** Extract an MCP App interactive widget payload from a native MCP App item or an MCP tool call result. */
 function mcpAppOf(i: TurnItem): { server: string; html?: string; resourceUri?: string; title: string; height?: number } | null {
+  const fullTool = toolName(i);
+  const mcpServerMatch = /^mcp__([^_][^]*?)__/.exec(fullTool);
+  const nativeWidgetItem = i.type === "mcp_app" || i.type === "mcp_app_widget";
+  const nativeEnvelope = i.mcpApp && typeof i.mcpApp === "object" ? (i.mcpApp as Record<string, unknown>) : null;
+  // Derive the MCP server strictly from trusted item metadata or the `mcp__<server>__` tool prefix —
+  // never let untrusted tool output JSON redirect widget RPC calls to another connected MCP server.
+  const trustedServer = (typeof i.server === "string" && i.server.trim())
+    || mcpServerMatch?.[1]
+    || (nativeEnvelope && typeof nativeEnvelope.server === "string" ? nativeEnvelope.server.trim() : "")
+    || "";
+  if (!trustedServer) return null;
+
+  const isMcpToolCall = Boolean((typeof i.server === "string" && i.server.trim()) || mcpServerMatch);
   let out = i.output;
-  if (typeof out === "string") {
+  if (isMcpToolCall && typeof out === "string") {
     try { out = JSON.parse(out); } catch { out = null; }
   }
-  const raw = (i.mcpApp && typeof i.mcpApp === "object" ? i.mcpApp : null)
-    ?? (out && typeof out === "object" && out.mcpApp && typeof out.mcpApp === "object" ? out.mcpApp : null)
-    ?? (out && typeof out === "object" && out._meta?.ui && typeof out._meta.ui === "object" ? out._meta.ui : null)
-    ?? (i.type === "mcp_app" || i.type === "mcp_app_widget" ? i : null);
+  const raw = nativeEnvelope
+    ?? (nativeWidgetItem ? i : null)
+    ?? (isMcpToolCall && out && typeof out === "object" && out.mcpApp && typeof out.mcpApp === "object" ? out.mcpApp : null)
+    ?? (isMcpToolCall && out && typeof out === "object" && out._meta?.ui && typeof out._meta.ui === "object" ? out._meta.ui : null);
   if (!raw || typeof raw !== "object") return null;
   const html = typeof raw.html === "string" ? raw.html : undefined;
   const resourceUri = typeof raw.resourceUri === "string" ? raw.resourceUri : typeof raw.uri === "string" ? raw.uri : undefined;
   if (!html && !resourceUri) return null;
-  const fullTool = toolName(i);
-  const mcpServerMatch = /^mcp__([^_][^]*?)__/.exec(fullTool);
-  const server = (typeof raw.server === "string" && raw.server.trim())
-    || (typeof i.server === "string" && i.server.trim())
-    || mcpServerMatch?.[1]
-    || "";
-  if (!server) return null;
   const title = (typeof raw.title === "string" && raw.title.trim()) || (typeof i.title === "string" && i.title.trim()) || "App";
   const height = typeof raw.height === "number" && Number.isFinite(raw.height) && raw.height > 0 ? raw.height : undefined;
-  return { server, ...(html !== undefined ? { html } : {}), ...(resourceUri !== undefined ? { resourceUri } : {}), title, ...(height !== undefined ? { height } : {}) };
+  return { server: trustedServer, ...(html !== undefined ? { html } : {}), ...(resourceUri !== undefined ? { resourceUri } : {}), title, ...(height !== undefined ? { height } : {}) };
 }
 
 /** Extract a durable workflow view from a workflow turn item. */

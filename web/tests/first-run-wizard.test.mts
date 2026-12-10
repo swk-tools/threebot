@@ -220,3 +220,25 @@ test("+ Add provider opens the same accounts list for the model picker", async (
   assert.ok(document.querySelector('[data-provider="codex"]'));
   await act(async () => root.unmount());
 });
+
+test("while checking T3 Code the wizard still offers Not now and Escape so a hanging probe never traps the user (S4)", async () => {
+  const finished: Array<Bot | null> = [];
+  const neverResolves = () => new Promise<boolean>(() => {});
+  const root = await mount({ checkT3: neverResolves, onFinish: (bot: Bot | null) => finished.push(bot) });
+  assert.equal(step(), "checking");
+  await click(button("Not now"));
+  assert.deepEqual(finished, [null]);
+  assert.equal(localStorage.getItem(FIRST_RUN_DONE_KEY), "1");
+  await act(async () => root.unmount());
+
+  localStorage.clear();
+  const escaped: Array<Bot | null> = [];
+  const root2 = await mount({ checkT3: neverResolves, onFinish: (bot: Bot | null) => escaped.push(bot) });
+  assert.equal(step(), "checking");
+  await act(async () => {
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    await flush();
+  });
+  assert.deepEqual(escaped, [null]);
+  await act(async () => root2.unmount());
+});

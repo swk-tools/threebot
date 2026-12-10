@@ -1,5 +1,6 @@
 // Protocol, security policy, width-breakpoint height resolver, LRU measured-height cache,
 // WCAG 3:1 contrast solver, and standalone HTML/PNG helpers for Threebot's `html_render` engine.
+import { injectBotPageHead } from "./workspacePage";
 
 export const HTML_RENDER_SANDBOX = "allow-scripts" as const;
 
@@ -782,41 +783,6 @@ function buildBridgeScript(instanceId: string): string {
   return `<script data-t3-html-render-bridge>(()=>{const ID=${idLiteral};let lastH=0;let raf=0;const measure=()=>{const b=document.body;const d=document.documentElement;const h=Math.ceil(Math.max(b?b.scrollHeight:0,b?b.offsetHeight:0,d?d.scrollHeight:0));return Math.min(${maxHeight},Math.max(0,h));};const postHeight=()=>{if(raf)return;raf=requestAnimationFrame(()=>{raf=0;const h=measure();if(h>0&&h!==lastH){lastH=h;parent.postMessage({type:${resizeType},instanceId:ID,height:h,botPageHeight:h},"*");}});};addEventListener("message",(e)=>{const d=e.data;if(!d||typeof d!=="object"||d.type!==${themeType})return;let tag=document.getElementById("t3-theme");if(!tag){tag=document.createElement("style");tag.id="t3-theme";(document.head||document.documentElement).appendChild(tag);}if(typeof d.css==="string"){tag.textContent=d.css;}if(d.colorScheme==="dark"||d.colorScheme==="light"){document.documentElement.style.colorScheme=d.colorScheme;}try{window.dispatchEvent(new CustomEvent("t3-theme-change",{detail:{colorScheme:d.colorScheme,variables:d.variables||null,theme:d.theme||null}}));}catch{}});addEventListener("keydown",(e)=>{if(e.key==="Escape"&&!e.defaultPrevented){parent.postMessage({type:${shortcutType},instanceId:ID,key:"Escape",metaKey:false,ctrlKey:false,shiftKey:false,altKey:false},"*");return;}if((e.metaKey||e.ctrlKey)&&!e.altKey&&String(e.key).toLowerCase()==="k"){e.preventDefault();parent.postMessage({type:${shortcutType},instanceId:ID,key:"k",metaKey:!!e.metaKey,ctrlKey:!!e.ctrlKey,shiftKey:!!e.shiftKey,altKey:!!e.altKey},"*");}},true);if(typeof ResizeObserver==="function"){const ro=new ResizeObserver(postHeight);if(document.documentElement)ro.observe(document.documentElement);if(document.body)ro.observe(document.body);}if(typeof MutationObserver==="function"&&document.body){new MutationObserver(postHeight).observe(document.body,{childList:true,subtree:true,attributes:true});}addEventListener("load",postHeight);parent.postMessage({type:${readyType},instanceId:ID},"*");postHeight();})();</script>`;
 }
 
-const LEADING_HTML_TRIVIA = /^(?:\uFEFF|\s|<!--[\s\S]*?-->|<!doctype\b[^>]*>)+/i;
-const OPENING_HTML_TAG = /^<html\b[^>]*>/i;
-const OPENING_HEAD_TAG = /^<head\b[^>]*>/i;
-
-/**
- * Inject `<head>` prefix markup at the start of the real `<head>`, skipping leading
- * whitespace, doctypes, and HTML comments so commented-out `<head>` tags cannot bypass CSP.
- */
-function injectHeadPrefix(html: string, headPrefix: string): string {
-  let cursor = 0;
-  const skipTrivia = () => {
-    const match = LEADING_HTML_TRIVIA.exec(html.slice(cursor));
-    if (match) cursor += match[0].length;
-  };
-  skipTrivia();
-  const htmlMatch = OPENING_HTML_TAG.exec(html.slice(cursor));
-  if (htmlMatch) {
-    const afterHtml = cursor + htmlMatch[0].length;
-    cursor = afterHtml;
-    skipTrivia();
-    const headMatch = OPENING_HEAD_TAG.exec(html.slice(cursor));
-    if (headMatch) {
-      const insertAt = cursor + headMatch[0].length;
-      return html.slice(0, insertAt) + headPrefix + html.slice(insertAt);
-    }
-    return html.slice(0, afterHtml) + `<head>${headPrefix}</head>` + html.slice(afterHtml);
-  }
-  const headMatch = OPENING_HEAD_TAG.exec(html.slice(cursor));
-  if (headMatch) {
-    const insertAt = cursor + headMatch[0].length;
-    return html.slice(0, insertAt) + headPrefix + html.slice(insertAt);
-  }
-  return `<!doctype html><html><head>${headPrefix}</head><body>${html}</body></html>`;
-}
-
 /**
  * Wrap raw `html_render` HTML with a strict CSP `<meta>` tag, Threebot's live active theme
  * `<style id="t3-theme">`, and the lightweight postMessage bridge (live theme updates without
@@ -844,7 +810,7 @@ export function buildHtmlRenderSrcDoc(
   }
 
   const headInject = hasThemeTag ? cspMeta : `${cspMeta}${styleTag}`;
-  out = injectHeadPrefix(out, headInject);
+  out = injectBotPageHead(out, headInject);
 
   const closeBody = out.toLowerCase().lastIndexOf("</body>");
   if (closeBody >= 0) {
@@ -885,12 +851,7 @@ export function buildStandaloneDownloadHtml(
   }
 
   const headInject = `${charsetMeta}${cspMeta}${hasTitle ? "" : titleTag}${hasThemeTag ? "" : styleTag}`;
-  out = injectHeadPrefix(out, headInject);
-
-  if (!/^\s*<!doctype\s+html>/i.test(out)) {
-    out = `<!doctype html>\n${out}`;
-  }
-  return out;
+  return injectBotPageHead(out, headInject);
 }
 
 /** Validate and parse a `postMessage` event sent by an `html_render` iframe. */
@@ -976,9 +937,33 @@ export async function renderHtmlToPngBlob(
     FORBID_TAGS: ["script", "iframe", "object", "embed", "base", "meta", "link"],
   });
 
-  // Re-serialize sanitized HTML as well-formed XHTML for SVG <foreignObject>.
-  const container = document.createElement("div");
+  // Re-serialize sanitized HTML inside an inert document (no browsing context -> never triggers
+  // detached <img>/media fetches on the live app document), and drop non-data/blob external URIs.
+  const inertDoc = document.implementation.createHTMLDocument("");
+  const container = inertDoc.createElement("div");
   container.innerHTML = cleanBody;
+  const isSafeLocalUri = (value: string) => /^(?:data:|blob:|#)/i.test(value.trim());
+  for (const el of container.querySelectorAll("*")) {
+    for (const attr of ["src", "poster", "href", "xlink:href"]) {
+      const value = el.getAttribute(attr);
+      if (value !== null && !isSafeLocalUri(value)) {
+        el.removeAttribute(attr);
+      }
+    }
+    const srcset = el.getAttribute("srcset");
+    if (srcset !== null) {
+      const kept = srcset
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry && isSafeLocalUri(entry.split(/\s+/)[0] ?? ""));
+      if (kept.length > 0) el.setAttribute("srcset", kept.join(", "));
+      else el.removeAttribute("srcset");
+    }
+    const inlineStyle = el.getAttribute("style");
+    if (inlineStyle && /url\s*\(/i.test(inlineStyle)) {
+      el.setAttribute("style", inlineStyle.replace(/url\s*\(\s*["']?(?!data:|blob:)[^)]*\)/gi, "none"));
+    }
+  }
   const xhtmlBody = new XMLSerializer().serializeToString(container);
   const themeCss = buildThemeCss(theme, { opaqueBackground: true });
 

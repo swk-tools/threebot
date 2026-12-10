@@ -10,7 +10,7 @@ import "../routines.css";
 import { anyAlert, effectiveAlerts, isLocalRoutineTask, observedFailureStreak, REPEATED_FAILURE_THRESHOLD, routineOwner, routinePlace } from "../../lib/routineAlerts";
 import { changeRoutineEnabled, changeRoutineFreshSession, chatModelFrom, clearRoutineProgress, copyWebhookUrl, displayTimezone, isLocalBot, localDateTime, moveRoutineToChat, readRoutineProgress, removeRoutine, routineDate, routineDestination, routineHistory, routineScheduleDraft, routineScheduleFromDraft, routineScheduleSame, scheduleText, setRoutineModel, testRoutine, threadMode, updateRoutineDetails, type RoutineProgressNote, type RoutineSchedule, type RoutineScheduleDraft, type RoutineScheduleInput, type RoutineScheduleUnit } from "../../lib/routines";
 import { shellWithCard } from "../../lib/t3Cards";
-import { useT3Features } from "../../lib/t3Extensions";
+import { noteFeature, useT3Features } from "../../lib/t3Extensions";
 import { RichMarkdown } from "../RichMarkdown";
 import { checkRoutineAdvanced, EMPTY_ROUTINE_ADVANCED, RoutineAdvancedFields, type RoutineAdvanced } from "../RoutineAdvancedFields";
 
@@ -213,7 +213,11 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
   const advancedAction = useRef<HTMLButtonElement>(null);
   const discardBox = useRef<HTMLDivElement>(null);
   const { features: t3Features } = useT3Features();
-  const showAdvanced = t3Features.routineFallbackModels !== "unsupported" || t3Features.routineGateScript !== "unsupported";
+  const existingAdvanced = routineAdvancedOf(task);
+  const showAdvanced = t3Features.routineFallbackModels === "supported"
+    || t3Features.routineGateScript === "supported"
+    || existingAdvanced.fallbackModels.length > 0
+    || Boolean(existingAdvanced.gateScript);
   const timezone = displayTimezone(useApp((s) => s.settings?.timezone ?? ""));
   // Older T3 versions keep every bound routine in the same conversation and ignore a mode.
   const modes = useApp((s) => s.runtimeFeatures.scheduledTaskThreadModes);
@@ -372,6 +376,18 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
     try {
       const baseline = openedTask.current ?? task;
       const saved = await updateRoutineDetails(baseline, { ...(title === undefined ? {} : { title }), ...(prompt === undefined ? {} : { prompt }), ...(schedule === undefined ? {} : { schedule }), ...(advancedPatch ?? {}) });
+      if (advancedPatch) {
+        const persisted = routineAdvancedOf(saved);
+        const droppedFallbacks = advancedPatch.fallbackModels.length > 0 && persisted.fallbackModels.length === 0;
+        const droppedGate = Boolean(advancedPatch.gateScript) && !persisted.gateScript;
+        if (droppedFallbacks || droppedGate) {
+          if (droppedFallbacks) noteFeature("routineFallbackModels", "unsupported");
+          if (droppedGate) noteFeature("routineGateScript", "unsupported");
+          setEditError("This T3 Code version didn't save those advanced routine options. Update T3 Code to use fallback models or gate scripts.");
+          refocusEditor.current = true;
+          return;
+        }
+      }
       setTitleDraft(saved.title); setPromptDraft(saved.prompt);
       if (saved.schedule.type !== "webhook") setScheduleDraft(routineScheduleDraft(saved.schedule));
       setAdvancedDraft(routineAdvancedOf(saved));
