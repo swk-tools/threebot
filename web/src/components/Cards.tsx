@@ -21,6 +21,7 @@ import "./RequestCards.css";
 import "./AutomatedCard.css";
 import "./PageCard.css";
 import { ResourceComposer } from "./WorkspaceResource";
+import { BOT_PAGE_CSP_META, BOT_PAGE_SANDBOX, injectBotPageHead } from "../lib/workspacePage";
 
 export function DateSep({ at }: { at: string }) {
   const date = new Date(at);
@@ -585,13 +586,10 @@ const RESIZE_SCRIPT = `<script>(()=>{const post=()=>parent.postMessage({botPageH
 function themedPage(html: string, dark: boolean) {
   const style = `<style id="t3-theme">${PAGE_THEME(dark)}</style>`;
   let out = /<style id="t3-theme">[\s\S]*?<\/style>/.test(html)
-    ? html.replace(/<style id="t3-theme">[\s\S]*?<\/style>/, style)
-    : /<head[^>]*>/i.test(html)
-      ? html.replace(/<head[^>]*>/i, (m) => m + style)
-      : /<html[^>]*>/i.test(html)
-        ? html.replace(/<html[^>]*>/i, (m) => `${m}<head>${style}</head>`)
-        : style + html;
-  out = out.includes("</body>") ? out.replace("</body>", RESIZE_SCRIPT + "</body>") : out + RESIZE_SCRIPT;
+    ? injectBotPageHead(html.replace(/<style id="t3-theme">[\s\S]*?<\/style>/, style), BOT_PAGE_CSP_META)
+    : injectBotPageHead(html, BOT_PAGE_CSP_META + style);
+  const closeBody = out.toLowerCase().lastIndexOf("</body>");
+  out = closeBody >= 0 ? out.slice(0, closeBody) + RESIZE_SCRIPT + out.slice(closeBody) : out + RESIZE_SCRIPT;
   return out;
 }
 
@@ -693,7 +691,7 @@ function PagePreview({ entry, threadId, onAsk }: { entry: PageEntry; threadId?: 
     <div className="page-card fade-up">
       {doc ? <>
         <div className="page-card-preview">
-          <iframe ref={frame} srcDoc={doc} title={title} sandbox="allow-scripts" style={{ height }} />
+          <iframe ref={frame} srcDoc={doc} title={title} sandbox={BOT_PAGE_SANDBOX} style={{ height }} />
         </div>
         <button ref={opener} type="button" onClick={() => { isOpen.current = true; setPending(null); setViewerLoad(current.current); setFull(true); }} className="page-card-expand" aria-label={`Open page, ${title}`} title="Open full screen"><Maximize2 size={16} aria-hidden="true" /></button>
       </> : <div className="page-card-placeholder">
@@ -705,11 +703,10 @@ function PagePreview({ entry, threadId, onAsk }: { entry: PageEntry; threadId?: 
         <div className="page-viewer-header">
           <button ref={close} type="button" onClick={() => { isOpen.current = false; setFull(false); }} className="page-viewer-action" aria-label="Close page"><X size={22} /></button>
           <span className="page-viewer-title">{title}</span>
-          <a href={viewerLoad.url} target="_blank" rel="noreferrer" className="page-viewer-action" aria-label="Open in new tab"><ExternalLink size={20} /></a>
         </div>
         <div className="page-viewer-update" role="status">{pending && <>Update available · <button type="button" onClick={() => { setViewerLoad(pending); setPending(null); }}>Reload</button> <span>Reloading resets interactive state.</span></>}</div>
         <div className="page-viewer-content">
-          <iframe srcDoc={themedPage(viewerLoad.html, dark)} title={title} sandbox="allow-scripts allow-popups" />
+          <iframe srcDoc={themedPage(viewerLoad.html, dark)} title={title} sandbox={BOT_PAGE_SANDBOX} />
         </div>
         {onAsk && threadId && <ResourceComposer title={title} draftKey={JSON.stringify([threadId, entry.artifactPath ?? entry.attachmentId])} onAsk={onAsk} />}
       </dialog>}
