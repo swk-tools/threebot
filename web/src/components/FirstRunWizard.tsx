@@ -12,13 +12,17 @@ import {
   MessageCircle,
   ShieldCheck,
   Sparkles,
+  Star,
   Zap,
 } from "lucide-react";
 import { Avatar, type AvatarState } from "./Avatar";
 import { ProviderAccountList } from "./AddProviderButton";
-import { Pill, Spinner } from "./ui";
-import { completeT3Setup, createBot as createStoreBot, useApp } from "../store";
+import { Pill, Spinner, Switch } from "./ui";
+import { NextPing, PRIVACY_URL } from "./UsageStats";
+import { completeT3Setup, createBot as createStoreBot, saveSettings, useApp } from "../store";
 import { api, type SetupStatus } from "../lib/api";
+import { STAR_URL, dismissedHere, rememberDismissedHere } from "../lib/starReminder";
+import { rememberStatsAskedHere } from "../lib/statsReminder";
 import { colorHex } from "../../../shared/avatar-color.mts";
 import { t3http } from "../lib/t3";
 import {
@@ -153,6 +157,12 @@ export function FirstRunWizard({
   const setupApi = useRef(setup);
   setupApi.current = setup;
   const readyCountRef = useRef(0);
+  // The last step also asks, once, about anonymous usage stats (off unless switched on) and a GitHub star.
+  const [askStats, setAskStats] = useState(false);
+  const [shareStats, setShareStats] = useState(false);
+  const [showPing, setShowPing] = useState(false);
+  const [starred, setStarred] = useState(false);
+  const starDismissed = useApp((s) => s.settings?.starReminderDismissed === true) || dismissedHere();
 
   // Asked once on open: a host passing a new function each render mustn't restart the wizard.
   const initialCheck = useRef(checkT3);
@@ -201,7 +211,27 @@ export function FirstRunWizard({
   const currentIndex = step ? steps.indexOf(step) : -1;
   const advance = () => { setError(null); if (step) setStep(nextStep(step, skips)); };
   const back = step ? previousStep(step, skips) : null;
-  const finish = (made: WizardBot | null) => { rememberFirstRunDone(); onFinish(made); };
+  useEffect(() => {
+    if (step !== "celebrate") return;
+    let live = true;
+    // No answer (offline, or an older gateway) just leaves the question to the usual one-time prompt.
+    api.telemetry().then((status) => { if (live) setAskStats(!status.asked && !status.blockedBy); }).catch(() => {});
+    return () => { live = false; };
+  }, [step]);
+  const finish = (made: WizardBot | null) => {
+    rememberFirstRunDone();
+    // Leaving from the last step answers the stats question, so the sidebar's stats card never asks again.
+    if (step === "celebrate" && askStats) {
+      rememberStatsAskedHere();
+      void api.setTelemetry(shareStats).catch(() => { /* This browser remembers; Settings → General → Privacy can change it. */ });
+    }
+    onFinish(made);
+  };
+  const star = () => {
+    setStarred(true);
+    rememberDismissedHere();
+    void saveSettings({ starReminderDismissed: true }).catch(() => { /* This browser remembers it anyway. */ });
+  };
 
   // Always offer an Escape hatch while checking or stepping through setup (unless a creation request is in flight).
   useEffect(() => {
@@ -212,7 +242,7 @@ export function FirstRunWizard({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, step, bot]);
+  }, [busy, step, bot, askStats, shareStats]);
 
   /** T3 Code answers: on to the account step, or past it when an AI account is already ready. */
   const t3Connected = () => {
@@ -743,6 +773,38 @@ export function FirstRunWizard({
             </button>
           ))}
         </div>
+
+        {(askStats || !starDismissed || starred) && (
+          <div className="divide-y divide-line rounded-2xl border border-line bg-card/50 text-[13px]">
+            {askStats && (
+              <div data-wizard-stats className="px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-fg">Share anonymous usage stats</p>
+                    <p className="mt-0.5 text-[12px] leading-5 text-muted">
+                      Versions, OS and feature counts once a day. Never messages, names or files.{" "}
+                      <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-fg">Privacy details</a>
+                      {!showPing && <> · <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => setShowPing(true)}>See what's sent</button></>}
+                    </p>
+                  </div>
+                  <Switch checked={shareStats} onChange={setShareStats} label="Share anonymous usage stats" />
+                </div>
+                {showPing && <div className="mt-3"><NextPing /></div>}
+              </div>
+            )}
+            {(!starDismissed || starred) && (
+              <div data-wizard-star className="flex items-center gap-3 px-4 py-3">
+                <Star size={14} className="shrink-0 text-muted" aria-hidden="true" />
+                <p className="min-w-0 flex-1 text-muted">Enjoying Threebot? Star us on GitHub.</p>
+                {starred
+                  ? <span role="status" className="shrink-0 text-[12.5px] font-medium text-success">Thanks!</span>
+                  : <a href={STAR_URL} target="_blank" rel="noopener noreferrer" onClick={star} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-pill-soft px-2.5 text-[12.5px] font-medium text-fg hover:bg-active">
+                    <Star size={13} aria-hidden="true" />Star on GitHub
+                  </a>}
+              </div>
+            )}
+          </div>
+        )}
       </>
     );
     footer = (

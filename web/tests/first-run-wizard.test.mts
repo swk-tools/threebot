@@ -23,6 +23,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 /** The gateway: the auth routes answer per scenario; everything else 404s. */
 let olderT3 = false;
+/** GET /api/telemetry's answer, or null for a gateway that doesn't answer it. */
+let telemetry: { asked: boolean; blockedBy: string | null } | null = null;
 const calls: Array<{ path: string; body: unknown }> = [];
 const session = (status: string, step: unknown) => ({ id: "auth-1", provider: "claudeAgent", status, step, error: null, updatedAt: 1 });
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -38,6 +40,8 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (path === "/api/t3/providers/auth/auth-1") return json({ session: session("waiting", { kind: "api-key", label: "Anthropic API key", helpUrl: null }) });
   if (path === "/api/t3/providers/auth/auth-1/respond") return json({ session: session("signed-in", { kind: "done", account: "me@example.test" }) });
+  if (path === "/api/telemetry" && telemetry) return init?.method === "PUT" ? json({ ...telemetry, asked: true, enabled: body.enabled }) : json({ enabled: false, ...telemetry });
+  if (path === "/api/settings" && init?.method === "PUT") return json(body);
   return json({}, 404);
 };
 
@@ -96,6 +100,7 @@ beforeEach(() => {
   localStorage.clear();
   calls.length = 0;
   olderT3 = false;
+  telemetry = null;
   resetT3Features();
   useApp.setState({ providers: [] });
   document.body.innerHTML = "";
@@ -357,4 +362,70 @@ test("while checking T3 Code the wizard still offers Not now and Escape so a han
   });
   assert.deepEqual(escaped, [null]);
   await act(async () => root2.unmount());
+});
+
+/** Straight to the last step: no account, default autonomy, the default Bot. */
+async function celebrate(onFinish: (bot: Bot | null) => void) {
+  const root = await mount({ checkT3: async () => true, onFinish, createBot: async (input: Record<string, string>) => ({ slug: "bot", name: input.name }) });
+  await click(button("Skip for now"));
+  await click(button("Create Bot"));
+  assert.equal(step(), "celebrate");
+  return root;
+}
+
+test("the last step asks once about anonymous usage stats, off by default, and saves the answer on the way out", async () => {
+  telemetry = { asked: false, blockedBy: null };
+  const finished: Array<Bot | null> = [];
+  const root = await celebrate((bot) => finished.push(bot));
+  const stats = document.querySelector("[data-wizard-stats]");
+  assert.ok(stats, "the stats opt-in shows");
+  assert.ok(stats!.querySelector(`a[href="https://github.com/swk-tools/threebot/blob/main/PRIVACY.md"]`));
+  const toggle = stats!.querySelector('[role="switch"]') as HTMLButtonElement;
+  assert.equal(toggle.getAttribute("aria-checked"), "false");
+  assert.ok(document.querySelector("[data-wizard-star]"), "the star ask sits beside it");
+  await click(toggle);
+  await click(button(/Say hi to/));
+  assert.deepEqual(calls.filter((call) => call.path === "/api/telemetry" && call.body).map((call) => call.body), [{ enabled: true }], "the choice is saved, so the sidebar's stats card doesn't ask again");
+  assert.equal(localStorage.getItem("bot.statsReminder.asked"), "1", "and this browser remembers it too");
+  assert.equal(finished.length, 1);
+  await act(async () => root.unmount());
+});
+
+test("an install that was already asked, or blocks stats, or a gateway that doesn't answer, gets no stats question", async () => {
+  for (const answer of [{ asked: true, blockedBy: null }, { asked: false, blockedBy: "DO_NOT_TRACK" }, null]) {
+    telemetry = answer;
+    calls.length = 0;
+    localStorage.clear();
+    document.body.innerHTML = "";
+    const finished: Array<Bot | null> = [];
+    const root = await celebrate((bot) => finished.push(bot));
+    assert.equal(document.querySelector("[data-wizard-stats]"), null);
+    await click(button(/Say hi to/));
+    assert.equal(calls.filter((call) => call.path === "/api/telemetry" && call.body).length, 0, "nothing saved without asking");
+    assert.equal(finished.length, 1);
+    await act(async () => root.unmount());
+  }
+});
+
+test("starring from the wizard puts the star reminder away for good; skipping it leaves the reminder its one more chance", async () => {
+  const root = await celebrate(() => {});
+  const star = document.querySelector("[data-wizard-star] a") as HTMLAnchorElement;
+  assert.equal(star.getAttribute("href"), "https://github.com/swk-tools/threebot");
+  assert.equal(star.getAttribute("target"), "_blank");
+  // Keep happy-dom from navigating; the wizard's handler still runs.
+  star.addEventListener("click", (event) => event.preventDefault());
+  await click(star);
+  assert.match(document.querySelector("[data-wizard-star]")!.textContent!, /Thanks!/);
+  assert.deepEqual(calls.filter((call) => call.path === "/api/settings").map((call) => call.body), [{ starReminderDismissed: true }]);
+  assert.equal(localStorage.getItem("bot.starReminder.dismissed"), "1");
+  await act(async () => root.unmount());
+
+  calls.length = 0;
+  localStorage.clear();
+  document.body.innerHTML = "";
+  const skipped = await celebrate(() => {});
+  await click(button(/Say hi to/));
+  assert.equal(calls.filter((call) => call.path === "/api/settings").length, 0, "not starring saves nothing");
+  assert.equal(localStorage.getItem("bot.starReminder.dismissed"), null);
+  await act(async () => skipped.unmount());
 });

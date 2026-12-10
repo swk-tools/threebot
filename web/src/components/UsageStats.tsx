@@ -1,7 +1,10 @@
-// Settings → Usage stats, and the one-time question that asks for them. Off until the user says yes.
+// Settings → General → Privacy, and the one quiet question that asks for them. Off until the user says yes.
 import { useEffect, useState } from "react";
+import clsx from "clsx";
+import { X } from "lucide-react";
 import { api, type TelemetryStatus } from "../lib/api";
-import { toast, useApp } from "../store";
+import { rememberStatsAskedHere } from "../lib/statsReminder";
+import { toast } from "../store";
 import { Group, Row } from "./SettingsParts";
 import { Modal, Pill, Spinner, Switch } from "./ui";
 
@@ -13,7 +16,7 @@ function blockedText(blockedBy: TelemetryStatus["blockedBy"]) {
 }
 
 /** The exact JSON of the next ping, gathered on request. */
-function NextPing() {
+export function NextPing() {
   const [state, setState] = useState<{ kind: "loading" } | { kind: "ready"; json: string } | { kind: "error" }>({ kind: "loading" });
   useEffect(() => {
     let live = true;
@@ -25,7 +28,7 @@ function NextPing() {
   return <pre aria-label="Next usage stats ping" className="scroll-thin max-h-72 overflow-auto rounded-xl border border-line bg-app p-3 font-mono text-[11.5px] leading-[1.5]">{state.json}</pre>;
 }
 
-export function UsageStatsPane() {
+export function UsageStatsPane({ title }: { title?: string }) {
   const [status, setStatus] = useState<TelemetryStatus | null>(null);
   const [error, setError] = useState(false);
   const [showing, setShowing] = useState(false);
@@ -39,8 +42,7 @@ export function UsageStatsPane() {
   if (!status) return <div role="status" className="grid h-32 place-items-center"><Spinner /></div>;
   const lastSent = status.lastSentAt ? new Date(status.lastSentAt).toLocaleString() : "Never";
   return <>
-    <p className="mb-4 text-[13px] text-muted">Anonymous stats help decide what to build and which versions still need support. They're off unless you turn them on. <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">What's collected</a></p>
-    <Group>
+    <Group title={title}>
       <Row title="Share anonymous usage stats" desc={status.blockedBy ? blockedText(status.blockedBy) : SUMMARY}>
         <Switch checked={status.enabled} onChange={(on) => { if (!busy && !status.blockedBy) void act(() => api.setTelemetry(on)); }} label="Share anonymous usage stats" />
       </Row>
@@ -48,44 +50,46 @@ export function UsageStatsPane() {
       <Row title="Install ID" desc={<span className="font-mono">{status.installId}</span>}>
         <Pill variant="soft" disabled={busy} onClick={() => void act(api.resetTelemetryId)}>Reset</Pill>
       </Row>
+      <Row title="Next ping">{!showing && <Pill variant="soft" onClick={() => setShowing(true)}>See what's sent</Pill>}</Row>
+      {showing && <div className="p-4"><NextPing /></div>}
     </Group>
-    <Group title="Next ping">
-      <div className="p-4">
-        {showing ? <NextPing /> : <Pill variant="soft" onClick={() => setShowing(true)}>See what's sent</Pill>}
-      </div>
-    </Group>
+    <p className="-mt-4 mb-6 pl-3.5 pt-2 text-[12.5px] text-muted">Anonymous stats help decide what to build and which versions still need support. They're off unless you turn them on. <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">What's collected</a></p>
   </>;
 }
 
-/** Asked once, for new installs and for installs updating from a version without stats. Closing it counts as no. */
-export function UsageStatsPrompt() {
-  const dialog = useApp((s) => s.dialog);
-  const [open, setOpen] = useState(false);
-  const [share, setShare] = useState(false);
+/**
+ * The one quiet stats question for installs that didn't answer it in the first-run wizard (updates from a
+ * version without stats, or a wizard left early): a small card at the foot of the Bot list, never a modal
+ * on launch. Share, No thanks and × all answer it for good; SidebarReminders decides when it shows.
+ */
+export function StatsReminder({ large = false, onDone }: { large?: boolean; onDone: () => void }) {
+  const [details, setDetails] = useState(false);
   const [showing, setShowing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    let live = true;
-    api.telemetry().then((s) => { if (live && !s.asked && !s.blockedBy) setOpen(true); }).catch(() => { /* Ask next time. */ });
-    return () => { live = false; };
-  }, []);
-  if (!open || dialog) return null;
-  const done = async (choice: boolean) => {
-    if (saving) return;
-    setSaving(true);
-    try { await api.setTelemetry(choice); setOpen(false); }
-    catch { toast("Couldn't save your choice. You'll be asked again."); setOpen(false); }
+  const answer = (share: boolean) => {
+    rememberStatsAskedHere();
+    onDone();
+    void api.setTelemetry(share).catch(() => { /* This browser remembers the answer; Settings → General → Privacy can still change it. */ });
   };
-  return <Modal onClose={() => void done(false)} title="Share anonymous usage stats?" className="w-[min(520px,94vw)]">
-    <div className="px-5 pb-5">
-      <p className="text-[13.5px] text-muted">{SUMMARY}</p>
-      <p className="mt-2 text-[13px] text-muted">You can change this any time in Settings → Usage stats. <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Privacy details</a></p>
-      <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-[13.5px]">
-        <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="size-4 accent-accent" />
-        Share anonymous usage stats
-      </label>
-      <div className="mt-4">{showing ? <NextPing /> : <button type="button" className="text-[13px] text-muted underline underline-offset-2 hover:text-fg" onClick={() => setShowing(true)}>See what's sent</button>}</div>
-      <div className="mt-5 flex justify-end"><Pill disabled={saving} onClick={() => void done(share)}>Done</Pill></div>
+  return <>
+    <div className={clsx("stats-reminder mb-2 flex shrink-0 items-center gap-1 rounded-xl border border-line bg-elevated/60 py-1.5 ps-3 pe-1", large ? "mx-4" : "mx-2")} role="note" aria-label="Share anonymous usage stats">
+      <p className="min-w-0 flex-1 truncate text-[12.5px] text-muted">Share usage stats?</p>
+      <button type="button" onClick={() => setDetails(true)} className="inline-flex h-7 shrink-0 items-center rounded-full px-2 text-[12.5px] text-muted hover:bg-hover hover:text-fg">Details</button>
+      <button type="button" data-stats-share onClick={() => answer(true)} className="inline-flex h-7 shrink-0 items-center rounded-full bg-pill-soft px-2.5 text-[12.5px] font-medium text-fg hover:bg-active">Share</button>
+      <button type="button" onClick={() => answer(false)} aria-label="No thanks" title="No thanks"
+        className="grid size-7 shrink-0 place-items-center rounded-full text-muted hover:bg-hover hover:text-fg">
+        <X size={14} aria-hidden="true" />
+      </button>
     </div>
-  </Modal>;
+    {details && <Modal onClose={() => setDetails(false)} title="Share anonymous usage stats?" className="w-[min(520px,94vw)]">
+      <div className="px-5 pb-5">
+        <p className="text-[13.5px] text-muted">{SUMMARY}</p>
+        <p className="mt-2 text-[13px] text-muted">You can change this any time in Settings → General → Privacy. <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Privacy details</a></p>
+        <div className="mt-4">{showing ? <NextPing /> : <button type="button" className="text-[13px] text-muted underline underline-offset-2 hover:text-fg" onClick={() => setShowing(true)}>See what's sent</button>}</div>
+        <div className="mt-5 flex justify-end gap-2">
+          <Pill variant="soft" onClick={() => answer(false)}>No thanks</Pill>
+          <Pill onClick={() => answer(true)}>Share</Pill>
+        </div>
+      </div>
+    </Modal>}
+  </>;
 }

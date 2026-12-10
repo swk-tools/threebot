@@ -397,15 +397,14 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
           <ActivityAvatar threadId={threadId} status={status} shape={identity.shape} color={identity.color} picture={identity.avatarImage} petdex={identity.avatarPetdex} size={onBack ? 26 : 24} />
           <span className="chat-title-text min-w-0"><span className="chat-title-name flex min-w-0 items-center gap-1.5 text-[13.5px]"><span className="truncate">{identity.name}</span>{threadId && threadTarget(threadId).environmentId && <MachineBadge environmentId={threadTarget(threadId).environmentId!} />}</span>{statusText && <span className="chat-status block truncate text-[11px] text-muted">{statusText}</span>}</span>
         </button>
-        <div className="pointer-events-auto absolute right-3 flex items-center gap-1">
+        <div className="chat-header-actions pointer-events-auto absolute right-3 flex items-center gap-1">
           {contextUsage && threadId && !archived && (
             <ContextMeter
-              threadId={threadId}
-              threadTitle={shell?.title ?? identity.name}
               usage={contextUsage}
               disabled={offline || working}
               onCompact={() => sendMessage(bot.slug, "/compact", [], threadId)}
-              onStartFresh={(payload) => sendMessage(bot.slug, payload.reference, [], threadId, undefined, canStartFresh(threadId))}
+              // Same as the composer's Start fresh: its next message opens a new session in this chat.
+              onStartFresh={canStartFresh(threadId) ? () => chatDraft(bot, threadId).setFresh(true) : undefined}
             />
           )}
           <DevServerPill bot={bot} />
@@ -414,7 +413,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
             <Monitor size={16} />
           </IconButton>
           {!detailsOpen && (
-            <IconButton title={t("chat.showDetails")} onPointerEnter={preloadDetails} onFocus={preloadDetails} onClick={() => setDetailsOpen(true)}>
+            <IconButton data-details-toggle="" title={t("chat.showDetails")} onPointerEnter={preloadDetails} onFocus={preloadDetails} onClick={() => setDetailsOpen(true)}>
               <PanelRight size={16} />
             </IconButton>
           )}
@@ -931,11 +930,10 @@ function extractContextUsage(
   return null;
 }
 
+/** Files the latest turn claimed, checked on disk. Only while that turn is the newest and finished: a later turn (queued, running or failed) clears it. */
 function extractVerifiedOutputFiles(runs: readonly Run[], items: readonly TurnItem[]): VerifiedOutputFile[] {
-  const latestRun = [...runs]
-    .filter((run) => run.status === "completed")
-    .sort((a, b) => b.ordinal - a.ordinal)[0];
-  if (!latestRun) return [];
+  const latestRun = [...runs].sort((a, b) => b.ordinal - a.ordinal)[0];
+  if (!latestRun || latestRun.status !== "completed") return [];
 
   const out: VerifiedOutputFile[] = [];
   const seen = new Set<string>();

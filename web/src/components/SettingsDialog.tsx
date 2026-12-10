@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import clsx from "clsx";
-import { Activity, Bell, Bot as BotIcon, ChevronRight, Download, FlaskConical, FolderGit2, Globe, LayoutGrid, Monitor, Network, Pencil, Settings as Gear, Shield, Trash2, Upload, Vault, Palette } from "lucide-react";
+import { Bell, Bot as BotIcon, ChevronRight, Download, FlaskConical, FolderGit2, Gauge, Globe, LayoutGrid, Mic, Network, Pencil, Settings as Gear, Shield, Sparkles, Trash2, Upload, UserRound, Vault, Palette } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { UsagePanel } from "./UsagePanel";
 import { useUsagePeak } from "./useUsagePeak";
@@ -34,30 +34,72 @@ import type { ModelSelection, Settings } from "../lib/types";
 import { saveVoiceSettings } from "../lib/voiceChat";
 import { cloudTranscription, PROVIDER_LABELS, saveCloudTranscription, type CloudProvider, type CloudTranscription, type CloudTranscriptionPatch } from "../lib/cloudSpeech";
 import { useVoiceSettings, voiceLanguageOptions } from "./voiceSettings";
+import { MOBILE_LAYOUT_QUERY } from "../lib/layout";
 
-const PANES: Array<{ id: string; labelKey: MessageKey; icon: React.ReactNode }> = [
-  { id: "general", labelKey: "settings.pane.general", icon: <Gear size={16} /> },
-  { id: "bots", labelKey: "settings.pane.bots", icon: <BotIcon size={16} /> },
-  { id: "appearance", labelKey: "settings.pane.appearance", icon: <Palette size={16} /> },
-  { id: "computer", labelKey: "settings.pane.computer", icon: <Monitor size={16} /> },
-  { id: "machines", labelKey: "settings.pane.machines", icon: <Network size={16} /> },
-  { id: "apps", labelKey: "settings.pane.apps", icon: <LayoutGrid size={16} /> },
-  { id: "permissions", labelKey: "settings.pane.permissions", icon: <Shield size={16} /> },
-  { id: "notifications", labelKey: "settings.pane.notifications", icon: <Bell size={16} /> },
-  { id: "vault", labelKey: "settings.pane.vault", icon: <Vault size={16} /> },
-  { id: "access", labelKey: "settings.pane.access", icon: <Globe size={16} /> },
-  { id: "updates", labelKey: "settings.pane.updates", icon: <Download size={16} /> },
-  { id: "beta", labelKey: "settings.pane.labs", icon: <FlaskConical size={16} /> },
-  { id: "usage-stats", labelKey: "settings.pane.usageStats", icon: <Activity size={16} /> },
+type Pane = { id: string; labelKey: MessageKey; icon: React.ReactNode };
+/**
+ * The one list of Settings panes. Desktop draws it as the sidebar nav and phones as the Settings home,
+ * so every pane is reachable on both and each setting lives in exactly one pane.
+ */
+const PANE_GROUPS: Pane[][] = [
+  [
+    { id: "account", labelKey: "settings.pane.account", icon: <UserRound size={16} /> },
+    { id: "general", labelKey: "settings.pane.general", icon: <Gear size={16} /> },
+    { id: "usage", labelKey: "settings.pane.usage", icon: <Gauge size={16} /> },
+    { id: "vault", labelKey: "settings.pane.vault", icon: <Vault size={16} /> },
+  ],
+  [
+    { id: "permissions", labelKey: "settings.pane.permissions", icon: <Shield size={16} /> },
+    { id: "models", labelKey: "settings.pane.models", icon: <Sparkles size={16} /> },
+    { id: "bots", labelKey: "settings.pane.bots", icon: <BotIcon size={16} /> },
+    { id: "machines", labelKey: "settings.pane.machines", icon: <Network size={16} /> },
+    { id: "apps", labelKey: "settings.pane.apps", icon: <LayoutGrid size={16} /> },
+  ],
+  [
+    { id: "voice", labelKey: "settings.voice.sectionTitle", icon: <Mic size={16} /> },
+    { id: "appearance", labelKey: "settings.pane.appearance", icon: <Palette size={16} /> },
+    { id: "notifications", labelKey: "settings.pane.notifications", icon: <Bell size={16} /> },
+    { id: "access", labelKey: "settings.pane.access", icon: <Globe size={16} /> },
+  ],
+  [
+    { id: "updates", labelKey: "settings.pane.updates", icon: <Download size={16} /> },
+    { id: "beta", labelKey: "settings.pane.labs", icon: <FlaskConical size={16} /> },
+  ],
 ];
+const PANES = PANE_GROUPS.flat();
+/** Panes that were folded into others; links elsewhere in the app may still name them. */
+const MOVED_PANES: Record<string, string> = { computer: "machines", "usage-stats": "general", timezone: "general", mcp: "apps" };
+
+const mobileQuery = () => typeof window.matchMedia === "function" ? window.matchMedia(MOBILE_LAYOUT_QUERY) : null;
+function useMobileLayout() {
+  return useSyncExternalStore((changed) => {
+    const query = mobileQuery();
+    query?.addEventListener("change", changed);
+    return () => query?.removeEventListener("change", changed);
+  }, () => mobileQuery()?.matches ?? false);
+}
+
+function useSignOut() {
+  const t = useT();
+  const [signingOut, setSigningOut] = useState(false);
+  const signOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try { const target = await signOutTarget(); await forgetDeviceCopy(); await api.logout(); location.href = target; }
+    catch { setSigningOut(false); toast(t("settings.signOutError")); }
+  };
+  return { signingOut, signOut: () => void signOut() };
+}
 
 type SaveSettings = (patch: Partial<Settings>) => Promise<boolean>;
 const SettingsSave = createContext<SaveSettings>(async () => false);
 
 export function SettingsDialog() {
   const t = useT();
-  // "mcp" was this pane's name before it became Apps: old links and actions still land here.
-  const pane = useApp((s) => s.settingsPane === "mcp" ? "apps" : s.settingsPane);
+  const requested = useApp((s) => s.settingsPane);
+  const mobile = useMobileLayout();
+  // Desktop always has the nav, so it opens on a pane rather than the phone's Settings home.
+  const pane = requested === "overview" ? (mobile ? "overview" : "general") : MOVED_PANES[requested] ?? requested;
   const settings = useApp((s) => s.settings);
   const content = useRef<HTMLDivElement>(null);
   const overviewScroll = useRef(0);
@@ -83,24 +125,20 @@ export function SettingsDialog() {
   const paneEntry = PANES.find((p) => p.id === pane);
   const modalTitle = pane === "overview"
     ? <span className="sr-only">{t("settings.title")}</span>
-    : pane === "vault" ? t("settings.pane.vault")
-    : pane === "usage" ? t("settings.pane.usage")
-    : pane === "appearance" ? t("settings.pane.appearance")
-    : pane === "account" ? t("settings.pane.account")
-    : pane === "timezone" ? t("settings.pane.timezone")
-    : pane === "models" ? t("settings.pane.models")
     : paneEntry ? t(paneEntry.labelKey) : t("settings.title");
   return (
     <SettingsSave.Provider value={save}>
-      <Modal onClose={() => openDialog(null)} title={modalTitle} onBack={pane !== "overview" ? () => navigatePane("overview") : undefined} className={`settings-modal h-[min(640px,88vh)] w-[min(880px,94vw)] ${pane === "appearance" ? "settings-appearance" : ""}`}>
+      <Modal onClose={() => openDialog(null)} title={modalTitle} onBack={mobile && pane !== "overview" ? () => navigatePane("overview") : undefined} className={`settings-modal h-[min(640px,88vh)] w-[min(880px,94vw)] ${pane === "appearance" ? "settings-appearance" : ""}`}>
         <div className="relative flex h-full min-h-0 flex-col sm:flex-row">
-          <nav aria-label={t("settings.categoriesAria")} className="settings-nav scroll-thin flex shrink-0 gap-1 overflow-x-auto border-b border-line p-2 pr-12 sm:block sm:w-[200px] sm:overflow-visible sm:border-r sm:border-b-0 sm:p-3">
-            {PANES.map((p) => (
-              <button key={p.id} onClick={() => navigatePane(p.id)} aria-current={pane === p.id ? "page" : undefined}
-                className={clsx("flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 text-[14px] sm:w-full", pane === p.id ? "bg-active" : "hover:bg-hover")}>
-                <span className="text-muted">{p.icon}</span>{t(p.labelKey)}
-              </button>
-            ))}
+          <nav aria-label={t("settings.categoriesAria")} className="settings-nav scroll-thin flex shrink-0 gap-1 overflow-x-auto border-b border-line p-2 pr-12 sm:block sm:w-[200px] sm:overflow-y-auto sm:border-r sm:border-b-0 sm:p-3">
+            {PANE_GROUPS.map((group, index) => <div key={index} className={clsx("contents sm:block", index > 0 && "sm:mt-2 sm:border-t sm:border-line sm:pt-2")}>
+              {group.map((p) => (
+                <button key={p.id} onClick={() => navigatePane(p.id)} aria-current={pane === p.id ? "page" : undefined}
+                  className={clsx("flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 text-[14px] sm:w-full", pane === p.id ? "bg-active" : "hover:bg-hover")}>
+                  <span className="text-muted">{p.icon}</span>{t(p.labelKey)}
+                </button>
+              ))}
+            </div>)}
           </nav>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {pending && <div role="status" className="shrink-0 px-4 py-2 text-[13px] text-muted">{t("common.saving")}</div>}
@@ -108,13 +146,12 @@ export function SettingsDialog() {
             <div ref={content} key={pane} className="settings-content scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6">
               {!settings ? <div role="status" className="grid h-32 place-items-center"><Spinner /></div> : <fieldset disabled={pending} className="min-w-0">
                 {pane === "overview" && <SettingsHome s={settings} onPane={navigatePane} onSkills={() => setSkills(true)} />}
+                {pane === "account" && <Account s={settings} />}
                 {pane === "general" && <General s={settings} />}
-                {pane === "account" && <General s={settings} accountOnly />}
-                {pane === "timezone" && <TimeZoneSettings s={settings} />}
+                {pane === "voice" && <VoicePane />}
                 {pane === "models" && <><Group><ModelRows s={settings} /></Group><div className="mt-4 empty:hidden"><ProviderUsageLimits /></div></>}
-                {pane === "computer" && <Computer s={settings} />}
                 {pane === "bots" && <BotsPane />}
-                {pane === "machines" && <MachinesPane save={save} />}
+                {pane === "machines" && <><ThisComputer s={settings} /><MachinesPane save={save} /></>}
                 {pane === "apps" && <AppsPane />}
                 {pane === "permissions" && <Permissions s={settings} />}
                 {pane === "notifications" && <NotificationsPane />}
@@ -122,7 +159,6 @@ export function SettingsDialog() {
                 {pane === "access" && <RemoteAccessPane />}
                 {pane === "updates" && <UpdatesPane t3={<T3Version />} />}
                 {pane === "beta" && <Beta s={settings} />}
-                {pane === "usage-stats" && <UsageStatsPane />}
                 {pane === "usage" && <UsagePanel />}
                 {pane === "appearance" && <Appearance s={settings} />}
               </fieldset>}
@@ -135,48 +171,42 @@ export function SettingsDialog() {
   );
 }
 
+/** Phones' Settings home: the same panes as the desktop nav, with a summary beside each. */
 function SettingsHome({ s, onSkills, onPane: pane }: { s: Settings; onSkills: () => void; onPane: (pane: string) => void }) {
   const t = useT();
-  const save = useContext(SettingsSave);
+  const { locale } = useLocale();
   const timezone = s.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const rules = s.rules.alwaysAsk.length + s.rules.allowWithoutAsking.length;
-  const [signingOut, setSigningOut] = useState(false);
-  const voiceSettings = useVoiceSettings();
+  const { signingOut, signOut } = useSignOut();
   const usagePeak = useUsagePeak();
   const update = useUpdateNotice();
-  const signOut = async () => {
-    if (signingOut) return;
-    setSigningOut(true);
-    try { const target = await signOutTarget(); await forgetDeviceCopy(); await api.logout(); location.href = target; }
-    catch { setSigningOut(false); toast(t("settings.signOutError")); }
+  const summary: Record<string, { description?: string; detail?: string }> = {
+    general: { detail: `${LOCALE_LIST.find((item) => item.code === locale)?.nativeName ?? locale} · ${timezone}` },
+    usage: { detail: usagePeak === null ? undefined : `${usagePeak}%` },
+    vault: { description: t("settings.vault.desc") },
+    permissions: { description: `${s.autoReview !== false ? t("settings.permissions.autoReview") : t("settings.permissions.fullAccess")} · ${rules} rules` },
+    models: { description: t("settings.models.desc") },
+    bots: { description: t("settings.bots.desc") },
+    machines: { description: t("settings.machines.desc") },
+    apps: { description: t("settings.apps.desc") },
+    appearance: { detail: appearanceSummary(s, t) },
+    notifications: { description: t("settings.notifications.desc") },
+    access: { description: t("settings.remoteAccess.desc") },
+    updates: { detail: update ? t("settings.updates.availableDetail", { version: update.version }) : undefined },
+    beta: { description: t("settings.labs.desc") },
   };
   return <div className="settings-home pt-16">
-    <Group>
-      <button onClick={() => pane("account")} className="settings-home-row flex w-full items-center gap-3 px-5 py-4 text-left"><span className="grid size-10 shrink-0 place-items-center rounded-full border border-line-strong bg-app text-[18px] font-semibold">{(s.userName || t("common.you"))[0].toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block text-[14.5px]">{s.userName || t("common.you")}</span><span className="mt-0.5 block text-[13px] text-muted">{t("settings.pane.account")}</span></span><ChevronRight size={20} className="shrink-0 text-muted" /></button>
-      <SettingsHomeLink title={t("settings.pane.usage")} detail={usagePeak === null ? undefined : `${usagePeak}%`} onClick={() => pane("usage")} />
-      <SettingsHomeLink title={t("settings.pane.vault")} description={t("settings.vault.desc")} onClick={() => pane("vault")} />
-    </Group>
-    <Group title="Bot">
-      <SettingsHomeLink title={t("settings.pane.permissions")} description={`${s.autoReview !== false ? t("settings.permissions.autoReview") : t("settings.permissions.fullAccess")} · ${rules} rules`} onClick={() => pane("permissions")} />
-      <Row title={t("settings.timezone.auto")} desc={t("settings.timezone.autoDesc")}><Switch checked={!s.timezone} onChange={(auto) => save({ timezone: auto ? "" : timezone })} label={t("settings.timezone.auto")} /></Row>
-      <SettingsHomeLink title={t("settings.pane.timezone")} detail={timezone} disabled={!s.timezone} onClick={() => pane("timezone")} />
-      <SettingsHomeLink title={t("settings.pane.models")} description={t("settings.models.desc")} onClick={() => pane("models")} />
-      <SettingsHomeLink title={t("settings.pane.bots")} description={t("settings.bots.desc")} onClick={() => pane("bots")} />
-      <SettingsHomeLink title="Bot Computer" onClick={() => pane("computer")} />
-      <SettingsHomeLink title={t("settings.pane.machines")} description={t("settings.machines.desc")} onClick={() => pane("machines")} />
-      <SettingsHomeLink title={t("settings.pane.apps")} description={t("settings.apps.desc")} onClick={() => pane("apps")} />
-    </Group>
-    <Group title={t("settings.voice.sectionTitle")}>
-      <Row title={t("settings.voice.languageTitle")} desc={t("settings.voice.languageDesc")}>
-        <Select label={t("settings.voice.languageTitle")} value={voiceSettings.lang} onChange={(lang) => saveVoiceSettings({ lang, voice: null })} options={voiceLanguageOptions()} />
-      </Row>
-      <T3DictationRow />
-    </Group>
-    <Group><SettingsHomeLink title={t("settings.pane.appearance")} detail={appearanceSummary(s, t)} onClick={() => pane("appearance")} /></Group>
-    <Group><SettingsHomeLink title={t("settings.pane.notifications")} description={t("settings.notifications.desc")} onClick={() => pane("notifications")} /></Group>
-    <Group><SettingsHomeLink title={t("settings.pane.access")} description={t("settings.remoteAccess.desc")} onClick={() => pane("access")} /></Group>
-    <Group><SettingsHomeLink title={t("nav.skills")} onClick={onSkills} /><SettingsHomeLink title={t("settings.pane.updates")} detail={update ? t("settings.updates.availableDetail", { version: update.version }) : undefined} onClick={() => pane("updates")} /><SettingsHomeLink title={t("settings.pane.labs")} description={t("settings.labs.desc")} onClick={() => pane("beta")} /><SettingsHomeLink title={t("settings.pane.usageStats")} description={t("settings.usageStats.desc")} onClick={() => pane("usage-stats")} /></Group>
-    <Group><SettingsHomeLink title={signingOut ? t("common.signingOut") : "Sign Out"} disabled={signingOut} onClick={() => void signOut()} /></Group>
+    {PANE_GROUPS.map((group, index) => <Fragment key={index}>
+      <Group>
+        {group.map((p) => p.id === "account"
+          ? <button key={p.id} onClick={() => pane("account")} className="settings-home-row flex w-full items-center gap-3 px-5 py-4 text-left"><span className="grid size-10 shrink-0 place-items-center rounded-full border border-line-strong bg-app text-[18px] font-semibold">{(s.userName || t("common.you"))[0].toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block text-[14.5px]">{s.userName || t("common.you")}</span><span className="mt-0.5 block text-[13px] text-muted">{t("settings.pane.account")}</span></span><ChevronRight size={20} className="shrink-0 text-muted" /></button>
+          : <Fragment key={p.id}>
+            {p.id === "updates" && <SettingsHomeLink title={t("nav.skills")} onClick={onSkills} />}
+            <SettingsHomeLink title={t(p.labelKey)} {...summary[p.id]} onClick={() => pane(p.id)} />
+          </Fragment>)}
+      </Group>
+    </Fragment>)}
+    <Group><SettingsHomeLink title={signingOut ? t("common.signingOut") : t("common.signOut")} disabled={signingOut} onClick={signOut} /></Group>
   </div>;
 }
 
@@ -192,13 +222,30 @@ function SettingsHomeLink({ title, description, detail, onClick, disabled = fals
   return <button disabled={disabled} onClick={onClick} className="settings-home-row flex w-full items-center gap-3 px-5 py-3.5 text-left hover:bg-hover"><span className="min-w-0 flex-1"><span className="block text-[14.5px]">{title}</span>{description && <span className="mt-0.5 block text-[13px] leading-5 text-muted">{description}</span>}</span>{detail && <span className="min-w-0 truncate text-[14px] text-muted">{detail}</span>}<ChevronRight size={18} className="shrink-0 text-muted" /></button>;
 }
 
-function General({ s, accountOnly = false }: { s: Settings; accountOnly?: boolean }) {
+function Account({ s }: { s: Settings }) {
+  const t = useT();
+  const save = useContext(SettingsSave);
+  const [name, setName] = useState(s.userName);
+  useEffect(() => setName(s.userName), [s.userName]);
+  const { signingOut, signOut } = useSignOut();
+  const saveName = async () => {
+    if (name.trim() !== s.userName && !(await save({ userName: name.trim() }))) setName(s.userName);
+    else setName(name.trim());
+  };
+  return <Group>
+    <Row title={t("settings.general.yourName")} desc={t("settings.general.yourNameDesc")}>
+      <input aria-label={t("settings.general.yourName")} value={name} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setName(s.userName); } }} placeholder={t("settings.general.yourNamePlaceholder")} className="settings-input w-48" />
+    </Row>
+    <Row title={t("common.signOut")}>
+      <Pill variant="soft" disabled={signingOut} onClick={signOut}>{signingOut ? t("common.signingOut") : t("common.signOut")}</Pill>
+    </Row>
+  </Group>;
+}
+
+function General({ s }: { s: Settings }) {
   const t = useT();
   const save = useContext(SettingsSave);
   const { locale, setLocale } = useLocale();
-  const [name, setName] = useState(s.userName);
-  useEffect(() => setName(s.userName), [s.userName]);
-  const voiceSettings = useVoiceSettings();
   const knownTimezones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
   const tzs = [...new Set([s.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC", ...knownTimezones])].filter(Boolean);
   const languageOptions = LOCALE_LIST.map((item): [string, string] => [
@@ -209,38 +256,36 @@ function General({ s, accountOnly = false }: { s: Settings; accountOnly?: boolea
     setLocale(next);
     void save({ locale: next }).catch(() => { /* Local preference is already persisted in localStorage. */ });
   };
-  const saveName = async () => {
-    if (name.trim() !== s.userName && !(await save({ userName: name.trim() }))) setName(s.userName);
-    else setName(name.trim());
-  };
   return (
     <>
-      <Group title={t("settings.pane.account")}>
-        <Row title={t("settings.general.yourName")} desc={t("settings.general.yourNameDesc")}>
-          <input aria-label={t("settings.general.yourName")} value={name} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setName(s.userName); } }} placeholder={t("settings.general.yourNamePlaceholder")} className="settings-input w-48" />
-        </Row>
-      </Group>
-      {!accountOnly && <Group title="Bot">
+      <Group>
         <Row title={t("settings.language.title")} desc={t("settings.language.desc")}>
           <Select label={t("settings.language.title")} value={locale} onChange={changeLocale} options={languageOptions} />
         </Row>
         <Row title={t("settings.timezone.title")} desc={t("settings.timezone.desc")}>
           <Select label={t("settings.timezone.title")} value={s.timezone || ""} onChange={(v) => save({ timezone: v })} options={[["", t("settings.timezone.computerDefault")], ...tzs.map((z): [string, string] => [z, z])]} />
         </Row>
-        <ModelRows s={s} />
-      </Group>}
-      {!accountOnly && <Group title={t("settings.voice.sectionTitle")}>
-        <Row title={t("settings.voice.languageTitle")} desc={t("settings.voice.languageDesc")}>
-          <Select label={t("settings.voice.languageTitle")} value={voiceSettings.lang} onChange={(lang) => saveVoiceSettings({ lang, voice: null })} options={voiceLanguageOptions()} />
-        </Row>
-        <T3DictationRow />
-      </Group>}
-      {!accountOnly && <div className="mb-6 empty:hidden rounded-[18px] bg-card px-5 py-4"><SpeechTuningPanel /></div>}
+      </Group>
+      <UsageStatsPane title={t("settings.general.privacyTitle")} />
     </>
   );
 }
 
-/** In General on desktop, and on their own as Models from the Settings overview (the only way in on a phone). */
+function VoicePane() {
+  const t = useT();
+  const voiceSettings = useVoiceSettings();
+  return <>
+    <Group>
+      <Row title={t("settings.voice.languageTitle")} desc={t("settings.voice.languageDesc")}>
+        <Select label={t("settings.voice.languageTitle")} value={voiceSettings.lang} onChange={(lang) => saveVoiceSettings({ lang, voice: null })} options={voiceLanguageOptions()} />
+      </Row>
+      <T3DictationRow />
+    </Group>
+    <div className="mb-6 empty:hidden rounded-[18px] bg-card px-5 py-4"><SpeechTuningPanel /></div>
+  </>;
+}
+
+/** The Models pane: the default, backup and avatar drawing models. */
 function ModelRows({ s }: { s: Settings }) {
   const t = useT();
   const save = useContext(SettingsSave);
@@ -344,14 +389,6 @@ function AvatarDrawingModelRow({ s }: { s: Settings }) {
       {chosen && <Pill variant="ghost" onClick={() => save({ avatarDrawingModel: null })}>{t("common.automatic")}</Pill>}
     </div>
   </Row>;
-}
-
-function TimeZoneSettings({ s }: { s: Settings }) {
-  const t = useT();
-  const save = useContext(SettingsSave);
-  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : ["UTC"];
-  const options = [...new Set([s.timezone, "UTC", ...zones])].filter(Boolean).map((zone): [string, string] => [zone, zone]);
-  return <Group><Row title={t("settings.pane.timezone")} desc={t("settings.timezone.desc")}><Select label={t("settings.pane.timezone")} value={s.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone} onChange={(timezone) => save({ timezone })} options={options} /></Row></Group>;
 }
 
 function Appearance({ s }: { s: Settings }) {
@@ -626,7 +663,7 @@ function Beta({ s }: { s: Settings }) {
       </Group>
       <Group title="GitHub issue feedback">
         <GithubFeedbackSettings
-          mode={s.githubFeedback ?? "ask"}
+          mode={s.githubFeedback ?? "off"}
           onChange={(githubFeedback) => void save({ githubFeedback })}
         />
       </Group>
@@ -660,7 +697,8 @@ function EnvironmentError({ retry }: { retry: () => void }) {
   return <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-danger/10 p-3.5 text-[13px] text-danger"><span className="flex-1">{t("settings.computer.loadError")}</span><Pill variant="soft" onClick={retry}>{t("common.retry")}</Pill></div>;
 }
 
-function Computer({ s }: { s: Settings }) {
+/** Machines → This computer: the computer Threebot and T3 Code run on. T3 Code's version is under Updates. */
+function ThisComputer({ s }: { s: Settings }) {
   const t = useT();
   const { state, retry } = useEnvironment();
   const botsRoot = useApp((s) => s.botsRoot);
@@ -668,7 +706,7 @@ function Computer({ s }: { s: Settings }) {
   return (
     <>
       {state.kind === "error" && <EnvironmentError retry={retry} />}
-      <Group title={t("settings.computer.groupTitle")}>
+      <Group title={t("settings.machines.thisComputer")}>
         <Row title={state.kind === "ready" ? state.value.label : "Server"} desc={t("settings.computer.serverDesc")}>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <HostResourcesBadge />
@@ -676,7 +714,6 @@ function Computer({ s }: { s: Settings }) {
           </div>
         </Row>
         <Row title={t("settings.computer.botsFolder")} desc={botsRoot || t("common.notReported")} />
-        <Row title={t("settings.computer.agentRuntime")} desc={state.kind === "loading" ? t("common.loading") : state.kind === "ready" ? `T3 Code ${state.value.serverVersion}` : t("common.unavailable")} />
       </Group>
       <RemoteDesktop desktop={s.desktop ?? null} />
     </>

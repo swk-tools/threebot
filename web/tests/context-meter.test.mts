@@ -45,7 +45,6 @@ const {
   createRoot,
   ContextMeter,
   evaluateContextUsage,
-  buildContinuationReference,
 } = mod;
 
 after(async () => {
@@ -97,18 +96,9 @@ test("evaluateContextUsage classifies <60% neutral, 60-80% amber, and >80% red",
   assert.equal(zeroMax.summaryLabel, "Context usage unavailable");
 });
 
-test("buildContinuationReference produces XML-escaped <continued-from thread=\"...\" /> tags", () => {
-  assert.equal(buildContinuationReference("th-abc-123"), '<continued-from thread="th-abc-123" />');
-  assert.equal(
-    buildContinuationReference('th-"1&2"', { title: "Q3 <Review>" }),
-    '<continued-from thread="th-&quot;1&amp;2&quot;" title="Q3 &lt;Review&gt;" />',
-  );
-});
-
-test("ContextMeter renders SVG ring with accurate tone, aria-label, and opens popover with breakdown", async () => {
+test("ContextMeter renders SVG ring with accurate tone, aria-label, and opens a plain popover", async () => {
   const view = await render(
     h(ContextMeter, {
-      threadId: "th-42",
       usage: {
         usedTokens: 130_000,
         maxTokens: 200_000,
@@ -140,13 +130,10 @@ test("ContextMeter renders SVG ring with accurate tone, aria-label, and opens po
     const dialog = view.container.querySelector("[role='dialog']");
     assert.ok(dialog);
     const text = dialog.textContent ?? "";
-    assert.match(text, /130,000 \/ 200,000 tokens/);
-    assert.match(text, /70,000 left/);
-    assert.match(text, /System/);
-    assert.match(text, /70,000/);
-    assert.match(text, /40,000/);
-    assert.match(text, /\/compact/);
-    assert.match(text, /<continued-from thread="th-42" \/>/);
+    assert.match(text, /65%/);
+    assert.match(text, /130k of 200k used/);
+    // No IDE internals: no token breakdown, slash command or continuation markup.
+    assert.doesNotMatch(text, /System|Cached|\/compact|continued-from/);
   } finally {
     await view.unmount();
   }
@@ -154,14 +141,13 @@ test("ContextMeter renders SVG ring with accurate tone, aria-label, and opens po
 
 test("Compact and Start fresh actions trigger callbacks with expected payloads and handle errors", async () => {
   let compactCalls = 0;
-  const freshPayloads: unknown[] = [];
+  const freshArgs: unknown[][] = [];
 
   const view = await render(
     h(ContextMeter, {
-      threadId: "th-99",
       usage: { usedTokens: 170_000, maxTokens: 200_000 },
       onCompact: async () => { compactCalls += 1; },
-      onStartFresh: async (payload: unknown) => { freshPayloads.push(payload); },
+      onStartFresh: async (...args: unknown[]) => { freshArgs.push(args); },
     }),
   );
   try {
@@ -177,11 +163,7 @@ test("Compact and Start fresh actions trigger callbacks with expected payloads a
     await act(async () => { trigger.click(); });
     const freshBtn = view.container.querySelector<HTMLButtonElement>("[data-context-action='start-fresh']")!;
     await act(async () => { freshBtn.click(); });
-    assert.deepEqual(freshPayloads, [{
-      threadId: "th-99",
-      reference: '<continued-from thread="th-99" />',
-      freshContext: true,
-    }]);
+    assert.deepEqual(freshArgs, [[]], "Start fresh carries no message payload");
     assert.equal(view.container.querySelector("[role='dialog']"), null, "popover closes after start fresh");
   } finally {
     await view.unmount();
@@ -190,7 +172,6 @@ test("Compact and Start fresh actions trigger callbacks with expected payloads a
   // Verify Escape closes the popover and errors show role="alert"
   const failing = await render(
     h(ContextMeter, {
-      threadId: "th-fail",
       usage: { usedTokens: 20_000, maxTokens: 200_000 },
       onCompact: async () => { throw new Error("boom"); },
     }),

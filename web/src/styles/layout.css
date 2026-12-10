@@ -100,8 +100,8 @@ input.settings-input { height: 34px; }
 }
 :where(.settings-modal, .vault-sheet) [data-pill="soft"]:hover { background-color: var(--bg-hover); }
 :where(.settings-modal, .vault-edit-sheet) .switch { height: 24px; width: 40px; transition-duration: 150ms; }
-:where(.settings-modal, .vault-edit-sheet) .switch[aria-checked="true"] { background-color: #1a73e8; }
-.dark :where(.settings-modal, .vault-edit-sheet) .switch[aria-checked="true"] { background-color: #126dd3; }
+:where(.settings-modal, .vault-edit-sheet) .switch[aria-checked="true"] { background-color: var(--pill); }
+:where(.settings-modal, .vault-edit-sheet) .switch[aria-checked="true"] > span { background-color: var(--pill-fg); }
 :where(.settings-modal, .vault-edit-sheet) .switch > span { width: 18px; height: 18px; background-color: white; }
 .settings-modal .settings-content { container-type: inline-size; }
 @container (max-width: 560px) {

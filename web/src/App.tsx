@@ -3,7 +3,6 @@ import { Avatar } from "./components/Avatar";
 import { Chat } from "./components/Chat";
 import { RemoteThread } from "./components/RemoteThread";
 import { LazyDetails, preloadDetails } from "./components/LazyDetails";
-import { UsageStatsPrompt } from "./components/UsageStats";
 import { Sidebar } from "./components/Sidebar";
 import { useAutoUpdateNotice } from "./components/RemoteAccess";
 import { WorkRows, useWorkOverview } from "./components/useWorkOverview";
@@ -48,7 +47,7 @@ const SetupExperience = lazy(() => import("./components/SetupGuide").then((modul
 const ProviderSetupDialog = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.ProviderSetupDialog })));
 const FirstRunWizard = lazy(() => import("./components/FirstRunWizard").then((module) => ({ default: module.FirstRunWizard })));
 const ImportWorkspaceDialog = lazy(() => import("./components/ImportWorkspaceDialog").then((module) => ({ default: module.ImportWorkspaceDialog })));
-const TemplateStore = lazy(() => import("./components/TemplateStore").then((module) => ({ default: module.TemplateStore })));
+const TemplateStoreDialog = lazy(() => import("./components/TemplateStore").then((module) => ({ default: module.TemplateStoreDialog })));
 
 // Open at startup (the desktop default): fetch the column alongside the chat, not after it.
 if (useApp.getState().detailsOpen) preloadDetails();
@@ -248,7 +247,7 @@ function Shell() {
   const content = (
     <div ref={shell} className="app-shell flex h-full bg-app">
       {/* On a phone the list stays mounted under an open screen, for the back swipe to reveal. */}
-      <div className={narrow && (bot || page || showSetup) ? "edge-underlay" : "contents"}><Sidebar wide={narrow} /></div>
+      <div className={narrow && (bot || page || showSetup) ? "edge-underlay" : "contents"}><Sidebar wide={narrow} quiet={wizardOpen} /></div>
       {!narrow && !sidebarCompact && <ColumnDivider column="sidebar" />}
       <main className={narrow ? bot || page || showSetup ? "flex min-w-0 flex-1 overflow-hidden" : "hidden" : "flex min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-t border-l border-line"}>
         <Suspense fallback={<div className="grid flex-1 place-items-center bg-chat text-muted"><Spinner size={18} /></div>}>
@@ -407,11 +406,7 @@ function Dialogs() {
         {typeof dialog === "object" && dialog?.kind === "computer" && <ComputerOverlay slug={dialog.slug} />}
         {dialog === "new-bot" && <NewBotDialog />}
         {dialog === "templates" && (
-          <Modal onClose={() => openDialog(null)} title="Browse Templates" className="template-store-modal h-[min(760px,90vh)] w-[min(920px,95vw)]">
-            <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
-              <TemplateStore onClose={() => openDialog(null)} />
-            </div>
-          </Modal>
+          <TemplateStoreDialog onClose={() => openDialog(null)} onCreated={() => openDialog(null)} />
         )}
         {dialog === "adopt-project" && <AdoptProjectDialog />}
         {dialog === "settings" && <SettingsDialog />}
@@ -428,7 +423,6 @@ function Dialogs() {
         {typeof dialog === "object" && dialog?.kind === "main-bot" && <MainBotDialog intent={dialog.intent} initialSlug={dialog.initialSlug} />}
       </Suspense>
       <WhatsNewHost />
-      <UsageStatsPrompt />
       {toastMsg && <div className="pop-in fixed bottom-6 left-1/2 z-[70] w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-2xl bg-pill px-4 py-2 text-[13px] text-pill-fg shadow-[var(--shadow-pop)]" role="status">{toastMsg}{toastLink && <> <a href={toastLink.href} target="_blank" rel="noopener noreferrer" onClick={toastLink.open && ((e) => { e.preventDefault(); toastLink.open!(); useApp.setState({ toast: null, toastLink: null }); })} className="font-medium underline underline-offset-2">{toastLink.label}</a></>}</div>}
     </>
   );
@@ -468,7 +462,6 @@ function WhatsNewHost() {
   if (!release) return null;
   return (
     <WhatsNewDialog
-      runningVersion={release.runningVersion}
       release={release.summary}
       open={open}
       onOpenChange={setOpen}

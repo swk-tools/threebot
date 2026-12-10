@@ -38,6 +38,13 @@ const VISIBLE_TURN_ITEM_TYPES: ReadonlySet<string> = new Set([
   "page",
   "html_render",
   "proposed_plan",
+  // A turn that only ran tools did its work; its cards are the visible output, not an empty reply.
+  "mcp_tool_call",
+  "dynamic_tool",
+  "command_execution",
+  "file_change",
+  "subagent",
+  "todo_list",
 ]);
 
 /**

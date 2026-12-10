@@ -716,6 +716,17 @@ function TemplateDetailModal({
   );
 }
 
+/** Browse Templates as a dialog: the one shell both the app menu and New Bot open. `onCreated` runs after a Bot is made. */
+export function TemplateStoreDialog({ onClose, onCreated, onImportJson }: { onClose: () => void; onCreated: () => void; onImportJson?: TemplateStoreProps["onImportJson"] }) {
+  return (
+    <Modal onClose={onClose} title="Browse Templates" className="template-store-modal h-[min(760px,90vh)] w-[min(920px,95vw)]">
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+        <TemplateStore onImportJson={onImportJson} onClose={onCreated} />
+      </div>
+    </Modal>
+  );
+}
+
 /**
  * "Share as Template" dialog: exports a Bot to a redacted `threebot-template-v2` `.threebot.json`
  * file and generates a pre-filled GitHub PR / new-file link to `swk-tools/threebot-catalog`.

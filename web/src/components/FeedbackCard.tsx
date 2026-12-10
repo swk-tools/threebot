@@ -32,7 +32,7 @@ function updateStoreFeedbackMode(mode: GithubFeedbackMode) {
 }
 
 export function ThreadFeedbackCards({ threadId, readOnly = false }: { threadId: string; readOnly?: boolean }) {
-  const mode = useApp((s) => s.settings?.githubFeedback ?? "ask");
+  const mode = useApp((s) => s.settings?.githubFeedback ?? "off");
   const enabled = mode !== "off";
   const offline = useApp((s) => s.offline);
   const rawThreadId = threadTarget(threadId).threadId;

@@ -123,108 +123,30 @@ test("semver comparison and localStorage version helpers handle upgrades, equal 
   assert.equal(readLastSeenVersion(), "0.1.40");
 });
 
-test("WhatsNewDialog shows corner badge for newer running version, opens changelog modal, and persists seen version", async () => {
+test("WhatsNewDialog has no floating badge and opens the changelog only on request", async () => {
+  // A fresh install and an upgrade alike: nothing pops up over the composer.
   localStorage.setItem(WHATS_NEW_STORAGE_KEY, "0.1.40");
-  const seenEvents: string[] = [];
-
-  const view = await render(
-    h(WhatsNewDialog, {
-      runningVersion: "0.2.0",
-      release: RELEASE_020,
-      onMarkSeen: (version: string) => { seenEvents.push(version); },
-    }),
-  );
+  let open = false;
+  const props = () => ({ release: RELEASE_020, open, onOpenChange: (next: boolean) => { open = next; } });
+  const view = await render(h(WhatsNewDialog, props()));
   try {
-    const badge = view.container.querySelector("[data-whats-new-badge]");
-    assert.ok(badge, "corner badge renders when running version > last-seen");
-    assert.equal(badge.getAttribute("data-version"), "0.2.0");
-    assert.match(badge.textContent ?? "", /What's new/);
-    assert.match(badge.textContent ?? "", /v0\.2\.0/);
+    assert.equal(document.body.querySelector("[data-whats-new-badge]"), null, "no corner badge");
+    assert.equal(document.body.querySelector("[data-whats-new-modal]"), null);
 
-    const openBtn = badge.querySelector<HTMLButtonElement>("[data-whats-new-open]")!;
-    await act(async () => { openBtn.click(); });
-
-    // Modal portals into document.body
-    const modal = document.body.querySelector("[data-whats-new-modal]");
-    assert.ok(modal, "changelog modal opens on badge click");
+    // The account menu's What's new (or Settings → Updates) opens it.
+    open = true;
+    await view.rerender(h(WhatsNewDialog, props()));
     const dialog = document.body.querySelector("[role='dialog']");
     assert.ok(dialog);
     assert.match(dialog.textContent ?? "", /What's new in v0\.2\.0/);
-    assert.match(modal.textContent ?? "", /Context ring\./);
-    assert.match(modal.textContent ?? "", /Request receipts\./);
-    assert.equal(localStorage.getItem(WHATS_NEW_STORAGE_KEY), "0.2.0");
-    assert.deepEqual(seenEvents, ["0.2.0"]);
+    assert.match(document.body.querySelector("[data-whats-new-modal]")!.textContent ?? "", /Context ring\./);
 
-    const closeBtn = document.body.querySelector<HTMLButtonElement>("[data-whats-new-close]")!;
-    await act(async () => { closeBtn.click(); });
+    await act(async () => { document.body.querySelector<HTMLButtonElement>("[data-whats-new-close]")!.click(); });
+    assert.equal(open, false, "Got it closes it");
+    await view.rerender(h(WhatsNewDialog, props()));
     assert.equal(document.body.querySelector("[data-whats-new-modal]"), null);
-    assert.equal(view.container.querySelector("[data-whats-new-badge]"), null, "badge stays hidden once seen");
   } finally {
     await view.unmount();
-  }
-});
-
-test("WhatsNewDialog dismisses via corner × button without opening modal and hides on reload until next release", async () => {
-  localStorage.setItem(WHATS_NEW_STORAGE_KEY, "0.1.40");
-
-  const view = await render(
-    h(WhatsNewDialog, {
-      runningVersion: "0.2.0",
-      release: RELEASE_020,
-    }),
-  );
-  try {
-    const dismissBtn = view.container.querySelector<HTMLButtonElement>("[data-whats-new-dismiss]");
-    assert.ok(dismissBtn);
-    await act(async () => { dismissBtn.click(); });
-
-    assert.equal(view.container.querySelector("[data-whats-new-badge]"), null);
-    assert.equal(document.body.querySelector("[data-whats-new-modal]"), null);
-    assert.equal(localStorage.getItem(WHATS_NEW_STORAGE_KEY), "0.2.0");
-
-    // Re-rendering with a newer release shows the badge again.
-    await view.rerender(
-      h(WhatsNewDialog, {
-        runningVersion: "0.2.1",
-        release: { ...RELEASE_020, version: "0.2.1" },
-      }),
-    );
-    const nextBadge = view.container.querySelector("[data-whats-new-badge]");
-    assert.ok(nextBadge, "badge reappears on subsequent version bump");
-    assert.equal(nextBadge.getAttribute("data-version"), "0.2.1");
-  } finally {
-    await view.unmount();
-  }
-});
-
-test("WhatsNewDialog stays hidden when running version matches or is older than last-seen, or showOnFirstRun=false", async () => {
-  // First run with showOnFirstRun=false seeds localStorage silently
-  const first = await render(
-    h(WhatsNewDialog, {
-      runningVersion: "0.2.0",
-      release: RELEASE_020,
-      showOnFirstRun: false,
-    }),
-  );
-  try {
-    assert.equal(first.container.querySelector("[data-whats-new-badge]"), null);
-    assert.equal(localStorage.getItem(WHATS_NEW_STORAGE_KEY), "0.2.0");
-  } finally {
-    await first.unmount();
-  }
-
-  // Older running version (rollback) stays hidden
-  localStorage.setItem(WHATS_NEW_STORAGE_KEY, "0.3.0");
-  const rollback = await render(
-    h(WhatsNewDialog, {
-      runningVersion: "0.2.0",
-      release: RELEASE_020,
-    }),
-  );
-  try {
-    assert.equal(rollback.container.querySelector("[data-whats-new-badge]"), null);
-  } finally {
-    await rollback.unmount();
   }
 });
 

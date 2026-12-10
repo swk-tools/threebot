@@ -4,7 +4,7 @@ Threebot runs on your own computer and keeps your Bots, chats, files and Vault t
 
 ## Usage stats
 
-**Off by default.** Threebot asks once (new installs, and installs updating to the version that added stats). The box is unticked, and closing the question counts as no. Change it any time in **Settings → Usage stats**, which also shows the exact JSON of the next ping (**See what's sent**) and when the last one went out.
+**Off by default.** Threebot asks once: new installs on the last step of setup (the switch starts off), and other installs with a small card at the foot of the Bot list after a Bot first answers (**Share**, or × for no). Change it any time in **Settings → General → Privacy**, which also shows the exact JSON of the next ping (**See what's sent**) and when the last one went out.
 
 **Forced off** when the computer running Threebot sets `DO_NOT_TRACK=1` or `THREEBOT_TELEMETRY=0`, whatever the setting says.
 

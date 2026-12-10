@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, FolderGit2, Laptop, Pencil, Server, Sparkles } from "lucide-react";
 import { Avatar, useLegacyValidatorRevision } from "./Avatar";
 import { AvatarEditorDialog, AvatarPicker, type AvatarDraft } from "./AvatarEditor";
-import { TemplateStore } from "./TemplateStore";
+import { TemplateStoreDialog } from "./TemplateStore";
 import { Modal, Pill, Spinner } from "./ui";
 import { createBot, defaultModel, deleteBot, ensureBotSection, openDialog, releaseBot, toast, updateBot, useApp } from "../store";
 import { DEFAULT_AVATAR } from "../lib/character";
@@ -200,19 +200,10 @@ export function NewBotDialog() {
         </button>
       </div>
       {browsingTemplates && (
-        <Modal onClose={() => setBrowsingTemplates(false)} title="Browse Templates" className="template-store-modal h-[min(760px,90vh)] w-[min(920px,95vw)]">
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
-            <TemplateStore
-              onImportJson={async (file) => {
-                if (await importBundle(file)) {
-                  setBrowsingTemplates(false);
-                  setMore(true);
-                }
-              }}
-              onClose={() => { setBrowsingTemplates(false); close(); }}
-            />
-          </div>
-        </Modal>
+        <TemplateStoreDialog
+          onClose={() => setBrowsingTemplates(false)}
+          onImportJson={async (file) => { if (await importBundle(file)) { setBrowsingTemplates(false); setMore(true); } }}
+          onCreated={() => { setBrowsingTemplates(false); close(); }} />
       )}
       {importing && <BotImportPreview onClose={() => setImporting(false)} onComplete={close} />}
       {picker && <AvatarEditorDialog initial={avatar} onSave={async draft => { setAvatar(draft); }} onClose={() => setPicker(false)} />}

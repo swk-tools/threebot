@@ -10,7 +10,7 @@ import { Avatar } from "./Avatar";
 import { Menu, Modal, Pill, RoundButton, type MenuItem } from "./ui";
 import { useUsagePeak } from "./useUsagePeak";
 import { UpdatePopover, useUpdateNotice } from "./RemoteAccess";
-import { StarReminder } from "./StarReminder";
+import { SidebarReminders } from "./SidebarReminders";
 import { archiveThread, archivedInT3, unarchiveBotProject, ensureBotSection, forgetDeviceCopy, isSettled, setThreadDone, botMainThreadKey, botStatus, mainThread, markThreadRead, quietRoutinePass, markThreadUnread, openApps, openDialog, openProjects, prefetchBotThread, saveSettings, select, setSidebarCompact, toast, updateBot, useApp, useProjectsOn, type BotStatus, openBotMap, openWork } from "../store";
 import { followBoard, isOpenTask, useBoard } from "../lib/projects";
 import { copyText } from "../lib/t3";
@@ -40,7 +40,7 @@ const lastActivity = (bot: Bot, s = useApp.getState()) => {
 
 const BOT_DRAG = "application/x-threebot-bot";
 
-export function Sidebar({ wide = false }: { wide?: boolean }) {
+export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet?: boolean }) {
   const t = useT();
   const bots = useApp((s) => s.bots);
   const projects = useApp((s) => s.projects);
@@ -397,7 +397,7 @@ export function Sidebar({ wide = false }: { wide?: boolean }) {
         )}
       </div>
 
-      <StarReminder large={wide} />
+      <SidebarReminders large={wide} suppressed={quiet} />
       {wide ? <div className="mobile-home-toolbar flex shrink-0 items-center gap-3 px-4 py-3">
         <RoundButton className="size-11" onClick={openApps} aria-label={t("nav.apps")}><LayoutGrid size={21} /></RoundButton>
         <UpdateButton large className="me-auto" />
@@ -611,7 +611,7 @@ function AccountMenu({ x, y, onClose }: { x: number; y: number; onClose: () => v
         { label: t("nav.settings"), icon: <SettingsIcon size={14} />, onSelect: () => openDialog("settings") },
         "divider",
         {
-          label: t("common.logOut"),
+          label: t("common.signOut"),
           icon: <LogOut size={14} />,
           onSelect: async () => {
             const target = await signOutTarget();

@@ -39,34 +39,8 @@ export type ContextUtilization = {
   summaryLabel: string;
 };
 
-export type StartFreshPayload = {
-  threadId: string;
-  reference: string;
-  freshContext: true;
-};
-
 const safeNonNegative = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
-
-function escapeXmlAttr(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
-/**
- * Builds the `<continued-from thread="..." />` continuity marker attached when
- * starting a fresh conversation from an existing thread.
- */
-export function buildContinuationReference(threadId: string, options?: { title?: string }): string {
-  const cleanId = threadId.trim();
-  const title = options?.title?.trim();
-  const attrs = [`thread="${escapeXmlAttr(cleanId)}"`];
-  if (title) attrs.push(`title="${escapeXmlAttr(title)}"`);
-  return `<continued-from ${attrs.join(" ")} />`;
-}
 
 /**
  * Computes ring utilization, tone (`<60%` neutral, `60–80%` amber, `>80%` red),
@@ -111,25 +85,13 @@ const TONE_STROKE: Readonly<Record<ContextTone, string>> = {
   red: "var(--danger, #e5484d)",
 };
 
-const BREAKDOWN_LABELS: ReadonlyArray<readonly [keyof ContextBreakdown, string]> = [
-  ["system", "System"],
-  ["input", "Input"],
-  ["cached", "Cached"],
-  ["cacheWrite", "Cache write"],
-  ["output", "Output"],
-];
-
 export type ContextMeterProps = {
-  /** Thread ID embedded in `<continued-from thread="..." />` on Start fresh. */
-  threadId: string;
-  /** Current context window utilization and optional token breakdown. */
+  /** Current context window utilization. */
   usage: ContextUsage;
-  /** Optional thread title carried on the continuity tag when provided. */
-  threadTitle?: string;
-  /** Triggered by the 1-click Compact (`/compact`) action. */
+  /** Triggered by the Compact action. */
   onCompact?: () => void | Promise<void>;
-  /** Triggered by Start fresh, receiving the `<continued-from thread="..." />` reference. */
-  onStartFresh?: (payload: StartFreshPayload) => void | Promise<void>;
+  /** Triggered by Start fresh: the composer's next message starts a new session in this chat. */
+  onStartFresh?: () => void | Promise<void>;
   /** True while compaction is already in progress. */
   compacting?: boolean;
   /** Disables action buttons (e.g. offline or read-only conversation). */
@@ -141,13 +103,11 @@ export type ContextMeterProps = {
 
 /**
  * Header SVG circular progress ring showing context window utilization (`<60%` neutral,
- * `60–80%` amber, `>80%` red). Clicking opens a compact popover with exact token breakdown,
- * a 1-click `/compact` action, and Start fresh with `<continued-from thread="..." />`.
+ * `60–80%` amber, `>80%` red). Clicking opens a small popover with how full the context is
+ * and two plain actions: Compact, and Start fresh.
  */
 export function ContextMeter({
-  threadId,
   usage,
-  threadTitle,
   onCompact,
   onStartFresh,
   compacting = false,
@@ -166,22 +126,6 @@ export function ContextMeter({
   const metrics = useMemo(
     () => evaluateContextUsage(usage.usedTokens, usage.maxTokens),
     [usage.usedTokens, usage.maxTokens],
-  );
-
-  const breakdownRows = useMemo(() => {
-    const raw = usage.breakdown;
-    if (!raw) return [];
-    return BREAKDOWN_LABELS.flatMap(([key, label]) => {
-      const value = raw[key];
-      return typeof value === "number" && Number.isFinite(value) && value >= 0
-        ? [{ key, label, value: Math.round(value) }]
-        : [];
-    });
-  }, [usage.breakdown]);
-
-  const continuationRef = useMemo(
-    () => buildContinuationReference(threadId, threadTitle ? { title: threadTitle } : undefined),
-    [threadId, threadTitle],
   );
 
   useEffect(() => {
@@ -234,11 +178,7 @@ export function ContextMeter({
     setBusyAction("fresh");
     setError(null);
     try {
-      await onStartFresh({
-        threadId,
-        reference: continuationRef,
-        freshContext: true,
-      });
+      await onStartFresh();
       setOpen(false);
     } catch {
       setError("Couldn't start a fresh conversation. Try again.");
@@ -247,8 +187,6 @@ export function ContextMeter({
       setBusyAction(null);
     }
   };
-
-  const formatExact = (n: number) => n.toLocaleString("en-US");
 
   return (
     <div ref={rootRef} className={clsx("context-meter relative inline-flex items-center", className)}>
@@ -331,27 +269,9 @@ export function ContextMeter({
             />
           </div>
 
-          <div className="mt-2 flex items-baseline justify-between gap-2 text-[12px] tabular-nums">
-            <span className="font-medium text-fg">
-              {formatExact(metrics.usedTokens)} / {formatExact(metrics.maxTokens)} tokens
-            </span>
-            {metrics.maxTokens > 0 && (
-              <span className="text-muted">{formatExact(metrics.remainingTokens)} left</span>
-            )}
-          </div>
-
-          {breakdownRows.length > 0 && (
-            <dl className="mt-2.5 space-y-1 border-t border-line pt-2.5 text-[12px]">
-              {breakdownRows.map((row) => (
-                <div key={row.key} className="flex items-center justify-between gap-2">
-                  <dt className="text-muted">{row.label}</dt>
-                  <dd className="m-0 font-mono text-[11.5px] text-fg tabular-nums">
-                    {formatExact(row.value)}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
+          <p className="mt-2 text-[12px] text-muted tabular-nums">
+            {formatTokens(metrics.usedTokens)} of {formatTokens(metrics.maxTokens)} used
+          </p>
 
           {metrics.tone !== "neutral" && (
             <p className="mt-2.5 text-[11.5px] leading-4 text-muted">
@@ -367,13 +287,10 @@ export function ContextMeter({
               data-context-action="compact"
               disabled={actionsLocked || !onCompact}
               onClick={() => void runCompact()}
-              className="w-full justify-between px-3"
+              className="w-full justify-start px-3"
             >
-              <span className="inline-flex items-center gap-1.5">
-                {isCompacting ? <Spinner size={13} /> : <Shrink size={13} aria-hidden="true" />}
-                <span>{isCompacting ? "Compacting…" : "Compact"}</span>
-              </span>
-              <code className="font-mono text-[11px] text-muted">/compact</code>
+              {isCompacting ? <Spinner size={13} /> : <Shrink size={13} aria-hidden="true" />}
+              <span>{isCompacting ? "Compacting…" : "Compact"}</span>
             </Pill>
 
             <Pill
@@ -388,7 +305,7 @@ export function ContextMeter({
             </Pill>
 
             <p className="px-0.5 text-[11px] leading-4 text-faint">
-              Start fresh keeps continuity with <code className="font-mono text-muted">{continuationRef}</code>.
+              Compact summarizes the conversation so far. Start fresh begins a new session with your next message.
             </p>
           </div>
 

@@ -46,7 +46,8 @@ export function isGithubFeedbackMode(value: unknown): value is GithubFeedbackMod
 }
 
 export function normalizeGithubFeedbackMode(value: unknown): GithubFeedbackMode {
-  return isGithubFeedbackMode(value) ? value : "ask";
+  // Opt-in (Settings → Labs): ordinary chats get no bug-report suggestions unless the user asks for them.
+  return isGithubFeedbackMode(value) ? value : "off";
 }
 
 export function feedbackRepo(env = process.env): string {

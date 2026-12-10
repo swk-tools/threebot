@@ -1,6 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import clsx from "clsx";
-import { Sparkles, X } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { ReleaseNotesView, type ReleaseSummary } from "./ReleaseNotes";
 import { Modal, Pill } from "./ui";
 
@@ -133,178 +131,23 @@ export function WhatsNewModal({ release, fallbackSummary, onClose }: WhatsNewMod
   );
 }
 
-// ---------- WhatsNewBadge ----------
-
-export type WhatsNewBadgeProps = {
-  version: string;
-  onOpen: () => void;
-  onDismiss: () => void;
-  position?: "corner" | "inline";
-  className?: string;
-};
-
-/**
- * Subtle dismissible corner badge alerting the user to release notes for a newly installed version.
- */
-export function WhatsNewBadge({
-  version,
-  onOpen,
-  onDismiss,
-  position = "corner",
-  className,
-}: WhatsNewBadgeProps) {
-  const clean = normalizeVersion(version) ?? version.replace(/^v/, "");
-  return (
-    <div
-      role="region"
-      aria-label={`What's new in v${clean}`}
-      data-whats-new-badge=""
-      data-version={clean}
-      className={clsx(
-        "whats-new-badge pop-in inline-flex items-center gap-1 rounded-full border border-line-strong bg-elevated py-1 pr-1 pl-2.5 text-[12.5px] text-fg shadow-[var(--shadow-pop)]",
-        position === "corner" && "fixed right-4 bottom-4 z-40",
-        className,
-      )}
-    >
-      <button
-        type="button"
-        data-whats-new-open=""
-        onClick={onOpen}
-        className="inline-flex items-center gap-1.5 rounded-full py-0.5 pr-1 text-left transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-      >
-        <Sparkles size={13} aria-hidden="true" className="shrink-0 text-attention" />
-        <span className="font-medium">What's new</span>
-        <span className="rounded-full bg-pill-soft px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted">
-          v{clean}
-        </span>
-      </button>
-      <button
-        type="button"
-        data-whats-new-dismiss=""
-        aria-label="Dismiss what's new"
-        title="Dismiss"
-        onClick={onDismiss}
-        className="grid size-6 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-      >
-        <X size={13} aria-hidden="true" />
-      </button>
-    </div>
-  );
-}
-
 // ---------- WhatsNewDialog ----------
 
 export type WhatsNewDialogProps = {
-  /** Running application version (defaults to `release.version`). */
-  runningVersion?: string;
   /** Release notes metadata for the running version. */
   release: ReleaseSummary | null | undefined;
   /** Optional fallback text if `release.notes` is empty. */
   fallbackSummary?: string;
-  /** Badge layout: floating corner badge (default) or inline. */
-  position?: "corner" | "inline";
-  /** Whether to show the badge when no last-seen version is saved yet (default true). */
-  showOnFirstRun?: boolean;
-  /** Controlled modal visibility (lets Settings/Help reopen the changelog on demand). */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  /** Called whenever a version is marked seen (by opening or dismissing the badge). */
-  onMarkSeen?: (version: string) => void;
-  /** Optional storage override (defaults to `window.localStorage`). */
-  storage?: StorageLike | null;
-  storageKey?: string;
-  className?: string;
+  /** Opened on demand from the account menu (What's new) or Settings → Updates. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 };
 
 /**
- * Tracks last-seen app version in `localStorage`, renders a subtle dismissible corner badge
- * when the running version is newer than last-seen, and opens the changelog modal on click.
+ * The changelog modal, opened only on request. There is no floating badge: it covered the composer's
+ * Send button on phones and appeared on fresh installs.
  */
-export function WhatsNewDialog({
-  runningVersion,
-  release,
-  fallbackSummary,
-  position = "corner",
-  showOnFirstRun = true,
-  open: controlledOpen,
-  onOpenChange,
-  onMarkSeen,
-  storage,
-  storageKey = WHATS_NEW_STORAGE_KEY,
-  className,
-}: WhatsNewDialogProps) {
-  const resolvedStorage = storage === undefined ? defaultStorage() : storage;
-  const effectiveVersion = useMemo(
-    () => normalizeVersion(runningVersion ?? release?.version),
-    [runningVersion, release?.version],
-  );
-  const [lastSeen, setLastSeen] = useState<string | null>(() => readLastSeenVersion(resolvedStorage, storageKey));
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-
-  const modalOpen = controlledOpen ?? uncontrolledOpen;
-
-  // Keep local state in sync if storageKey or storage changes.
-  useEffect(() => {
-    setLastSeen(readLastSeenVersion(resolvedStorage, storageKey));
-  }, [resolvedStorage, storageKey]);
-
-  // When first-run display is suppressed, seed localStorage silently so subsequent upgrades show.
-  useEffect(() => {
-    if (!showOnFirstRun && lastSeen === null && effectiveVersion && effectiveVersion !== "0.0.0") {
-      writeLastSeenVersion(effectiveVersion, resolvedStorage, storageKey);
-      setLastSeen(effectiveVersion);
-    }
-  }, [showOnFirstRun, lastSeen, effectiveVersion, resolvedStorage, storageKey]);
-
-  if (!release || !effectiveVersion) return null;
-
-  const markSeen = () => {
-    writeLastSeenVersion(effectiveVersion, resolvedStorage, storageKey);
-    setLastSeen(effectiveVersion);
-    onMarkSeen?.(effectiveVersion);
-  };
-
-  const setOpen = (next: boolean) => {
-    if (controlledOpen === undefined) setUncontrolledOpen(next);
-    onOpenChange?.(next);
-  };
-
-  const handleOpenFromBadge = () => {
-    markSeen();
-    setOpen(true);
-  };
-
-  const handleDismiss = () => {
-    markSeen();
-  };
-
-  const handleCloseModal = () => {
-    if (isNewerVersion(effectiveVersion, lastSeen, { showOnFirstRun })) {
-      markSeen();
-    }
-    setOpen(false);
-  };
-
-  const showBadge = !modalOpen && isNewerVersion(effectiveVersion, lastSeen, { showOnFirstRun });
-
-  return (
-    <>
-      {showBadge && (
-        <WhatsNewBadge
-          version={effectiveVersion}
-          position={position}
-          onOpen={handleOpenFromBadge}
-          onDismiss={handleDismiss}
-          className={className}
-        />
-      )}
-      {modalOpen && (
-        <WhatsNewModal
-          release={release}
-          fallbackSummary={fallbackSummary}
-          onClose={handleCloseModal}
-        />
-      )}
-    </>
-  );
+export function WhatsNewDialog({ release, fallbackSummary, open, onOpenChange }: WhatsNewDialogProps) {
+  if (!release || !open) return null;
+  return <WhatsNewModal release={release} fallbackSummary={fallbackSummary} onClose={() => onOpenChange(false)} />;
 }

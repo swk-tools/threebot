@@ -23,6 +23,10 @@ const window = domWindow(new Window({ url: "http://settings.test", width: 390, h
 for (const key of ["window", "document", "navigator", "HTMLElement", "Element", "Node", "Event", "MouseEvent", "KeyboardEvent", "localStorage", "requestAnimationFrame", "cancelAnimationFrame", "ResizeObserver", "IntersectionObserver"]) Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// happy-dom can't evaluate a media query list ("a, b"); answer the phone-layout query by its first clause,
+// which this 390px window matches, so Settings shows its phone flow (overview home and Back).
+const matchMediaList = window.matchMedia.bind(window);
+window.matchMedia = (query: string) => matchMediaList(query.split(",")[0]);
 // Layout stand-in: visible elements have one 32×32 box (happy-dom does no layout).
 window.HTMLElement.prototype.getClientRects = function (this: HTMLElement) { return (this.hidden ? [] : [{ width: 32, height: 32 }]) as unknown as DOMRectList; };
 const src = fileURLToPath(new URL("../src/", import.meta.url));
@@ -88,7 +92,7 @@ const input = async (el, value) => act(async () => {
 });
 const select = async (label, value) => act(async () => { const el = labeled<HTMLSelectElement>(label); el.value = value; el.dispatchEvent(new window.Event("change", { bubbles: true })); });
 
-for (const [label, pane] of [["General", "general"], ["Computer", "computer"], ["Permissions", "permissions"], ["Notifications", "notifications"], ["Vault", "vault"], ["Updates", "updates"]]) test(`${label} opens its category and Back returns to overview`, async () => {
+for (const [label, pane] of [["General", "general"], ["Voice", "voice"], ["Permissions", "permissions"], ["Notifications", "notifications"], ["Vault", "vault"], ["Updates", "updates"]]) test(`${label} opens its category and Back returns to overview`, async () => {
   await render(); await click(button(label, document.querySelector("nav")));
   assert.equal(useApp.getState().settingsPane, pane); assert.ok(document.body.textContent.includes(label));
   await click(labeled("Back")); assert.equal(useApp.getState().settingsPane, "overview"); assert.ok([...document.querySelectorAll("button")].some((button) => button.textContent.startsWith("Appearance")));
@@ -239,10 +243,13 @@ test("General saves theme, accent, timezone and trimmed name through real PUTs",
   useApp.setState({ settingsPane: "general" }); await render();
   useApp.setState({ settingsPane: "appearance" }); await render(); await click(button("Dark")); await click(button("Black"));
   useApp.setState({ settingsPane: "general" }); await render(); await select("Timezone", "UTC");
+  assert.equal(labeled("Your name"), null, "the name lives in Account, not repeated in General");
+  useApp.setState({ settingsPane: "account" }); await render();
   const name = labeled<HTMLInputElement>("Your name"); await act(async () => name.focus()); await input(name, "  New person  "); await act(async () => name.blur());
   assert.equal(settings.theme, "dark"); assert.equal(settings.accent, "black"); assert.equal(settings.timezone, "UTC"); assert.equal(settings.userName, "New person");
   await act(async () => root.unmount()); root = createRoot(host); useApp.setState({ settings }); await render();
-  assert.equal(labeled<HTMLInputElement>("Your name").value, "New person"); assert.equal(useApp.getState().settings.theme, "dark"); assert.equal(labeled<HTMLSelectElement>("Timezone").value, "UTC");
+  assert.equal(labeled<HTMLInputElement>("Your name").value, "New person"); assert.equal(useApp.getState().settings.theme, "dark");
+  useApp.setState({ settingsPane: "general" }); await render(); assert.equal(labeled<HTMLSelectElement>("Timezone").value, "UTC");
   assert.equal(requests.filter((r) => r.method === "PUT").length, 4);
 });
 
@@ -367,11 +374,14 @@ test("Escape cancels the rule editor without closing Settings", async () => {
   assert.equal(document.querySelector(".settings-rule-editor textarea"), null); assert.equal(useApp.getState().dialog, "settings"); assert.equal(requests.length, 0);
 });
 
-test("Computer/Updates report metadata and retry a genuine failure", async () => {
+test("Machines → This computer and Updates report metadata and retry a genuine failure", async () => {
+  // An older link to the Computer pane lands on Machines, which now holds it.
   useApp.setState({ settingsPane: "computer", connection: "closed" }); handleRequest = async () => Response.json({ error: "Offline" }, { status: 503 }); await render();
+  assert.equal(document.querySelector('nav [aria-current="page"]')?.textContent, "Machines");
+  assert.match(document.body.textContent, /This computer/);
   assert.match(document.body.textContent, /Disconnected/); assert.match(document.body.textContent, /Couldn't load computer information/); assert.doesNotMatch(document.body.textContent, /Reconnecting|undefined/);
   handleRequest = async () => Response.json({ label: "Test computer", serverVersion: "1.2.3", orchestrationProtocolVersion: 2 }); await click(button("Retry"));
-  assert.match(document.body.textContent, /Test computer/); assert.match(document.body.textContent, /T3 Code 1.2.3/);
+  assert.match(document.body.textContent, /Test computer/); assert.doesNotMatch(document.body.textContent, /T3 Code 1.2.3/, "T3 Code's version shows once, under Updates");
   await click(button("Updates", document.querySelector("nav"))); assert.match(document.body.textContent, /Server 1.2.3 · protocol 2/);
 });
 
@@ -1440,7 +1450,7 @@ test("an empty overview says no provider reported anything", async (t) => {
   assert.equal(requests.some((request) => String(request.url).includes("/skills")), false);
 });
 
-test("Account and manual Time Zone open separate destinations, while automatic zone disables its picker", async () => {
+test("Account and General (language, time zone) open separate destinations from the phone's Settings home", async () => {
   await render();
   document.querySelector(".settings-content").scrollTop = 210;
   await click(button("PPersonAccount"));
@@ -1448,12 +1458,11 @@ test("Account and manual Time Zone open separate destinations, while automatic z
   assert.ok(labeled("Your name")); assert.equal(labeled("Timezone"), null);
   await click(labeled("Back"));
   assert.equal(document.querySelector(".settings-content").scrollTop, 210);
-  const timeZone = [...document.querySelectorAll("button")].find((button) => button.textContent.startsWith("Time Zone"));
-  assert.equal(timeZone.disabled, true);
-  await act(async () => { useApp.setState({ settings: { ...settings, timezone: "UTC" } }); });
-  await click([...document.querySelectorAll("button")].find((button) => button.textContent.startsWith("Time Zone")));
-  assert.equal(useApp.getState().settingsPane, "timezone");
-  await select("Time Zone", "Europe/Paris"); assert.equal(settings.timezone, "Europe/Paris");
+  await click([...document.querySelectorAll(".settings-home button")].find((button) => button.textContent.startsWith("General")));
+  assert.equal(useApp.getState().settingsPane, "general");
+  assert.ok(labeled("Language"), "Language is reachable on phones");
+  assert.equal(labeled<HTMLSelectElement>("Timezone").value, "", "empty follows the computer's zone");
+  await select("Timezone", "Europe/Paris"); assert.equal(settings.timezone, "Europe/Paris");
 });
 
 test("Always Ask and Allow without Asking use their distinct editor examples and Cancel closes them", async () => {
@@ -1469,10 +1478,10 @@ test("Always Ask and Allow without Asking use their distinct editor examples and
 test("Sign Out uses the real logout route, suppresses duplicate clicks and retains Settings on failure", async () => {
   let finish;
   handleRequest = (url) => { if (url === "/api/config") return Response.json({ botsRoot: "/bots" }); assert.equal(url, "/api/logout"); return new Promise((resolve) => { finish = resolve; }); };
-  await render(); const signOut = button("Sign Out"); await click(signOut); await click(signOut);
+  await render(); const signOut = button("Sign out"); await click(signOut); await click(signOut);
   assert.equal(requests.filter((request) => request.url === "/api/logout").length, 1); assert.equal(button("Signing out…").disabled, true);
   await act(async () => { finish(Response.json({ error: "Unavailable" }, { status: 503 })); });
-  assert.ok(button("Sign Out")); assert.equal(button("Sign Out").disabled, false); assert.equal(useApp.getState().settingsPane, "overview");
+  assert.ok(button("Sign out")); assert.equal(button("Sign out").disabled, false); assert.equal(useApp.getState().settingsPane, "overview");
 });
 
 
