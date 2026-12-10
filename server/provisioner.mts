@@ -294,7 +294,11 @@ export function startProvisioner({ t3Url, token, listBots, saveBot, getSettings,
     }
     await saveBot(bot.slug, { projectId });
     if (!bot.adopted) await syncBotProject(c, bot, { ...existing, id: projectId });
-    await launchMain(c, { ...bot, projectId }, settings, model, saveBot);
+    if (!bot.mainThreadId || (bot.projectId && !byId.has(bot.projectId))) {
+      await launchMain(c, { ...bot, projectId }, settings, model, saveBot);
+    } else if (owesBrief(bot)) {
+      await deliverBrief(c, { ...bot, projectId }, saveBot);
+    }
   }
 
   function runTick() {

@@ -6,6 +6,7 @@ import { createServer as createNetServer, type AddressInfo, type Server as NetSe
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isAvatarColor } from "../shared/avatar-color.mts";
 import { AVATAR_BODY_LIMIT, readAvatarImage } from "./avatar-images.mts";
 import { busyBotThreads } from "./auto-update.mts";
 import { createBotEnvironments } from "./bot-environments.mts";
@@ -20,11 +21,13 @@ import { createEnvironmentRouter, environmentPath } from "./environment-routes.m
 import { executorConfiguration } from "./executor-config.mts";
 import { landingPath } from "./exposure.mts";
 import { createFileSnapshots } from "./file-snapshots.mts";
+import { writeInside } from "./fs-safe.mts";
 import { createGatewayAuth, isHttps } from "./gateway-auth.mts";
 import { createGatewayCluster, createGatewayNodeSync } from "./gateway-cluster.mts";
 import { createStaticServer, readBody, readIfExists, readRaw, requireJson, send, sendBotImage } from "./gateway-http.mts";
 import { createGatewayMcpServices, createGatewayMonitors } from "./gateway-services.mts";
-import { saveInstructions } from "./instructions.mts";
+import { agentLabel, safeFileName } from "./importers.mts";
+import { INSTRUCTION_LIMITS, sanitizeInstructions, saveInstructions } from "./instructions.mts";
 import { pairedRoutesFile, readRoutes } from "./machines.mts";
 import { createMcpIcons } from "./mcp-icons.mts";
 import { createMcpServers } from "./mcp-servers.mts";
@@ -52,19 +55,23 @@ import { createDocsRoutes } from "./routes/docs.mts";
 import { createEventStream } from "./routes/events.mts";
 import { createExecutorRoutes } from "./routes/executor.mts";
 import { createFileSnapshotRoutes } from "./routes/files.mts";
+import { createImportRoutes } from "./routes/importers.mts";
 import { createClusterPeerRoutes, createMachineRoutes } from "./routes/machines.mts";
 import { createMcpRoutes } from "./routes/mcp.mts";
 import { createOAuthProxyRoutes } from "./routes/oauth-proxy.mts";
 import { createProfileRoutes } from "./routes/profiles.mts";
 import { createPushRoutes } from "./routes/push.mts";
+import { createReadAloudRoutes } from "./routes/read-aloud.mts";
 import { createGatewayRooms } from "./routes/rooms.mts";
 import { createRoutineProgressRoutes } from "./routes/routine-progress.mts";
 import type { HttpError } from "./routes/router.mts";
 import { codingWorkPatch, createSettingsRoutes, createSettingsStore } from "./routes/settings.mts";
 import { createSetupRoutes } from "./routes/setup.mts";
+import { createT3ExtensionRoutes } from "./routes/t3-extensions.mts";
 import { createTailscaleServiceRoutes } from "./routes/tailscale-service.mts";
 import { createThemeRoutes } from "./routes/themes.mts";
 import { createUpdateRoutes } from "./routes/updates.mts";
+import { createUsageDashboardRoutes } from "./routes/usage-dashboard.mts";
 import { createVaultRoutes } from "./routes/vault.mts";
 import { createVoiceRoutes } from "./routes/voice.mts";
 import { createWebhookRoutes } from "./routes/webhooks.mts";
@@ -72,6 +79,7 @@ import { sandboxConfig } from "./sandbox.mts";
 import { createGatewaySecretMasker, createServerRevealStore } from "./secret-mask.mts";
 import { createSiteIcons } from "./site-icons.mts";
 import { createT3Adapter } from "./t3-adapter.mts";
+import { createProviderAuthSessions, createT3ExtendedRpc } from "./t3-extended-rpc.mts";
 import { proxyT3, upgradeT3 } from "./t3-proxy.mts";
 import { createSharedT3Client, T3Client } from "./t3rpc.mts";
 import { createThreadLinkResolver } from "./thread-link.mts";
@@ -192,6 +200,33 @@ async function resolveEnvironment(environmentId: string | null | undefined) {
   return environmentRouter(environmentId);
 }
 const t3Adapter = createT3Adapter({ connect: t3rpc, descriptor: localDescriptor });
+async function t3Http(reqPath: string, init: RequestInit = {}): Promise<Response> {
+  requireLocalT3();
+  if (!reqPath.startsWith("/") || reqPath.startsWith("//")) {
+    throw Object.assign(new Error("Invalid T3 HTTP path"), { status: 400 });
+  }
+  if (checkProfileT3) await checkProfileT3();
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${localToken}`);
+  return fetch(cfg.t3Url + reqPath, {
+    ...init,
+    redirect: "error",
+    signal: init.signal ?? AbortSignal.timeout(30_000),
+    headers,
+  });
+}
+const t3Ext = createT3ExtendedRpc({
+  call: (tag, payload, timeoutMs) => t3Adapter.call(tag, payload, timeoutMs),
+  stream: (tag, payload, onItem) => t3Adapter.stream(tag, payload, onItem),
+  http: t3Http,
+  descriptor: async () => {
+    const desc = await localDescriptor().catch(() => null);
+    return desc && typeof desc === "object" && "capabilities" in desc && desc.capabilities && typeof desc.capabilities === "object"
+      ? (desc.capabilities as Record<string, unknown>)
+      : null;
+  },
+});
+const providerAuth = createProviderAuthSessions({ rpc: t3Ext });
 const environmentPool = createEnvironmentPool({ localConnect: t3rpc, localDescriptor, localId: localEnvironmentId, resolveEnvironment });
 
 const appUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
@@ -370,14 +405,15 @@ const tailscaleServiceRoutes = createTailscaleServiceRoutes({
   access: auth.remoteAccess, status: auth.accessStatus, send, readBody,
   blocked: () => (secondaryProfile ? "Remote access is only available for the Personal profile" : null),
 });
+const mcpServers = createMcpServers({
+  rpc: async (tag, payload) => withTimeout((await withTimeout(t3rpc(), 10_000, "T3 timed out")).call(tag, payload), 15_000, "T3 timed out"),
+  envRpc: (environmentId, tag, payload) => environmentPool.call(environmentId, tag, payload, 15_000),
+  mcpTool: (tool, args) => cluster.t3Mcp.call(tool, args),
+  directMachines: async () => (await cluster.machines.list()).machines,
+  resolveIcons: createMcpIcons({ siteIcons }),
+});
 const mcpRoutes = createMcpRoutes({
-  mcp: createMcpServers({
-    rpc: async (tag, payload) => withTimeout((await withTimeout(t3rpc(), 10_000, "T3 timed out")).call(tag, payload), 15_000, "T3 timed out"),
-    envRpc: (environmentId, tag, payload) => environmentPool.call(environmentId, tag, payload, 15_000),
-    mcpTool: (tool, args) => cluster.t3Mcp.call(tool, args),
-    directMachines: async () => (await cluster.machines.list()).machines,
-    resolveIcons: createMcpIcons({ siteIcons }),
-  }),
+  mcp: mcpServers,
   events, send, readBody, requireJson,
 });
 const profileRoutes = createProfileRoutes({
@@ -389,6 +425,134 @@ const profileRoutes = createProfileRoutes({
 });
 const voiceRoutes = createVoiceRoutes({
   vaultKeyFile: cfg.vaultKeyFile, authed: auth.authed, checkOrigin, send, readBody, readRaw, requireJson,
+});
+const readAloudRoutes = createReadAloudRoutes({
+  synthesize: t3Ext.synthesize,
+  supported: () => t3Ext.cache.get("readAloud") !== "unsupported",
+  send, readBody, requireJson,
+});
+const t3ExtensionRoutes = createT3ExtensionRoutes({
+  rpc: t3Ext,
+  auth: providerAuth,
+  send, readBody, requireJson,
+  providers: async () => {
+    const config = await t3Adapter.call<{ providers?: Array<{ instanceId?: unknown; driver?: unknown }> }>("server.getConfig", {}, 5_000).catch(() => null);
+    if (!Array.isArray(config?.providers)) return [];
+    return config.providers.flatMap((provider) =>
+      typeof provider?.instanceId === "string" && provider.instanceId
+        ? [{ instanceId: provider.instanceId, ...(typeof provider.driver === "string" ? { driver: provider.driver } : {}) }]
+        : [],
+    );
+  },
+});
+const importRoutes = createImportRoutes({
+  rpc: t3Ext,
+  mcpNames: async () => {
+    const listed = await mcpServers.list().catch(() => null);
+    return listed?.servers ? Object.keys(listed.servers) : [];
+  },
+  saveMcp: async (name, input) => {
+    const result = await mcpServers.save(name, input);
+    events.emit("mcp", { action: "changed", scope: "environment" });
+    return result;
+  },
+  adoptSession: async ({ threadId, title, agent }) => {
+    const proj = await t3Adapter.getThreadProjection(threadId).catch(() => null);
+    const projectId = typeof proj?.thread?.projectId === "string" && proj.thread.projectId ? proj.thread.projectId : null;
+    const botName = title.trim().slice(0, 60) || "Imported session";
+    const label = `Imported from ${agentLabel(agent)}`;
+    if (projectId) {
+      try {
+        const adopted = await botWorkspace.adoptProject({ projectId, threadId, name: botName, label });
+        if ("slug" in adopted && typeof adopted.slug === "string") {
+          events.emit("bots", { action: "adopted", slug: adopted.slug });
+          return { slug: adopted.slug };
+        }
+      } catch {
+        // Fall back to a dedicated Bot folder if the project is already a Bot, unavailable on disk, or in a worktree.
+      }
+    }
+    const created = await botWorkspace.withBotCreateLock(() =>
+      botWorkspace.createBotUnlocked(
+        { name: botName, label },
+        async (bot) => {
+          await botWorkspace.saveBot(bot.slug, { mainThreadId: threadId });
+        },
+      ),
+    );
+    events.emit("bots", { action: "created", slug: created.slug });
+    return { slug: created.slug };
+  },
+  workspace: {
+    createBot: async ({ name, instructions, color, source }) => {
+      const trimmed = sanitizeInstructions(instructions).trim();
+      const validColor = isAvatarColor(color) ? color : undefined;
+      const label = source === "openclaw" ? "Imported from OpenClaw" : "Imported from Kinbot";
+      const inlineInstructions = trimmed && trimmed.length <= INSTRUCTION_LIMITS.customChars ? trimmed : "";
+      let created;
+      if (inlineInstructions) {
+        try {
+          created = await botWorkspace.createBot({ name, label, ...(validColor ? { color: validColor } : {}), instructions: inlineInstructions });
+        } catch (error) {
+          if ((error as HttpError)?.status !== 400) throw error;
+          created = await botWorkspace.createBot({ name, label, ...(validColor ? { color: validColor } : {}) });
+          await writeInside(created.dataDir, "memory/notes/imported-instructions.md", `${trimmed}\n`);
+        }
+      } else {
+        created = await botWorkspace.createBot({ name, label, ...(validColor ? { color: validColor } : {}) });
+        if (trimmed) {
+          await writeInside(created.dataDir, "memory/notes/imported-instructions.md", `${trimmed}\n`);
+        }
+      }
+      events.emit("bots", { action: "created", slug: created.slug });
+      nodeSync.scheduleSync();
+      return { slug: created.slug };
+    },
+    writeMemory: async (slug, file) => {
+      const bot = await botWorkspace.getBot(slug);
+      if (!bot) throw Object.assign(new Error("Bot not found"), { status: 404 });
+      const safeName = safeFileName(file.name, ".md");
+      const isMain = safeName.toLowerCase() === "memory.md";
+      const noteFile = safeName.replace(/\.md$/i, "").replace(/\./g, "-") + ".md";
+      await writeInside(bot.dataDir, isMain ? "memory/MEMORY.md" : `memory/notes/${noteFile}`, file.text);
+      if (isMain) {
+        await botWorkspace.writeAgentsMd(bot, await settingsStore.settingsOrDefaults()).catch(() => {});
+      }
+      nodeSync.scheduleSync();
+    },
+    writeSkill: async (slug, skill) => {
+      const bot = await botWorkspace.getBot(slug);
+      if (!bot) throw Object.assign(new Error("Bot not found"), { status: 404 });
+      const safeName = safeFileName(skill.name, "");
+      await writeInside(bot.workspaceRoot, `.agents/skills/${safeName}/SKILL.md`, skill.text);
+      nodeSync.scheduleSync();
+    },
+  },
+  send, readBody, requireJson,
+});
+const usageDashboardRoutes = createUsageDashboardRoutes({
+  readUsageRows: (opts) => monitors.usagePass.rows(opts),
+  refreshUsage: () => monitors.usagePass.refresh(),
+  getLastUsagePassAt: () => monitors.usagePass.lastPassAt,
+  listBots: () => botWorkspace.mainBots.list(),
+  readProviderUsageLimits: async () => {
+    if (remoteOnly || !localToken) return null;
+    try {
+      const limits = await t3Ext.usageLimits();
+      if (limits.length > 0) return limits;
+    } catch {
+      // Older T3 Code lacks `server.getProviderUsageLimits`; fall back to `server.getConfig().providers`.
+    }
+    const client = await withTimeout(t3rpc(), 5_000, "T3 timed out");
+    return withTimeout(client.call("server.getConfig", {}, 5_000), 5_000, "T3 timed out");
+  },
+  readUsageSummary: async (params) => {
+    if (remoteOnly || !localToken) return null;
+    const client = await withTimeout(t3rpc(), 5_000, "T3 timed out");
+    return withTimeout(client.call("server.getUsageSummary", params, 5_000), 5_000, "T3 timed out") as Promise<{ buckets?: unknown } | null>;
+  },
+  getTimeZone: async () => (await settingsStore.settingsOrDefaults()).timezone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone,
+  send,
 });
 const projectRoutes = createProjectRoutes({
   projects, send, readBody, requireJson, enabled: settingsStore.projectsOn, log: (line) => console.log(line), checkOrigin,
@@ -496,6 +660,8 @@ function activateLocalT3(nextToken: string) {
   localToken = trimmed;
   projectsClient.token = trimmed;
   localIdentity = null;
+  t3Ext.cache.clear();
+  usageDashboardRoutes.clearCache();
   secretMasker.addSecret(trimmed);
   if (!remoteOnly) { provisioner?.stop(); provisioner = createLocalProvisioner(); }
   if (!remoteOnly && !pushNotifierStarted) { pushNotifierStarted = true; pushNotifier.start(); }
@@ -513,6 +679,7 @@ const setupRoutes = createSetupRoutes({
 const authenticatedHandlers = [
   machineRoutes.handle, tailscaleServiceRoutes.handle, mcpRoutes.handle, setupRoutes.handle,
   profileRoutes.handle, executorRoutes.handle, updateRoutes.handle, voiceRoutes.handle,
+  readAloudRoutes.handle, t3ExtensionRoutes.handle, importRoutes.handle, usageDashboardRoutes.handle,
   settingsRoutes.handle, vaultRoutes.handle, pushRoutes.handle, routineHistoryRoutes.handle,
   routineAlertRoutes.handle, routineProgressRoutes.handle, projectRoutes.handle, gatewayRooms.handle,
   catalogRoutes.handle, themeRoutes.handle, docsRoutes.handle, oauthProxyRoutes.handle,

@@ -1,11 +1,9 @@
-// Read aloud: POST /api/read-aloud { text, voice? }.
+// Read aloud: POST /api/read-aloud and POST /api/voice/read-aloud { text, voice? }.
 // Prefers T3 Code's own voices (`/api/voice/synthesis/audio`: ElevenLabs, xAI, OpenRouter) with paragraph
 // and word timings for highlighting. A T3 without synthesis answers `{ engine: "browser" }`, and the app
 // reads aloud with the browser's `speechSynthesis` instead. Never an error for a missing feature.
-//
-// Not wired yet: the gateway mounts `createReadAloudRoutes(...).handle` next to the other route modules.
 import type { IncomingMessage } from "node:http";
-import { createRouter, type SendFn } from "./router.mts";
+import { createRouter, type RouteContext, type SendFn } from "./router.mts";
 
 export const READ_ALOUD_MAX_CHARS = 20_000;
 
@@ -51,7 +49,7 @@ export function createReadAloudRoutes({ synthesize, supported, send, readBody, r
   requireJson: (req: IncomingMessage) => void;
 }) {
   const router = createRouter();
-  router.post("/api/read-aloud", async ({ req, res }) => {
+  const handleReadAloud = async ({ req, res }: RouteContext) => {
     try {
       requireJson(req);
       const value = await readBody(req, 128 * 1024);
@@ -68,6 +66,8 @@ export function createReadAloudRoutes({ synthesize, supported, send, readBody, r
       if (status !== 500) return send(res, status, { error: String((error as Error).message) });
       return send(res, 200, { engine: "browser", reason: "unavailable" } satisfies ReadAloudAnswer, { "cache-control": "no-store" });
     }
-  });
+  };
+  router.post("/api/read-aloud", handleReadAloud);
+  router.post("/api/voice/read-aloud", handleReadAloud);
   return { handle: router.handle };
 }

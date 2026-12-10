@@ -298,6 +298,9 @@ test("read aloud: T3's voice with timings when it has one, the browser's otherwi
   assert.equal(native.engine, "t3");
   assert.equal(native.audio, audio);
   assert.deepEqual(native.words.map((word: { text: string }) => word.text), ["Hello", "there"], "sorted, malformed timings dropped");
+  const voiceAlias = await (await post(base, "/api/voice/read-aloud", { text: "Hello there." })).json();
+  assert.equal(voiceAlias.engine, "t3");
+  assert.equal(voiceAlias.audio, audio);
   mode = "audio";
   const bare = await (await post(base, "/api/read-aloud", { text: "Hi" })).json();
   assert.deepEqual([bare.engine, bare.mimeType, bare.words], ["t3", "audio/mpeg", []]);
