@@ -1,0 +1,106 @@
+{
+  "desktop": {
+    "pane": {
+      "pageOverflowX": false,
+      "contentOverflowX": false,
+      "overflowing": [],
+      "modePickers": 1,
+      "colorPickers": 1,
+      "paletteTileGrids": 0,
+      "inlineTextareas": 0,
+      "ranges": 0,
+      "wallpaperMentions": false,
+      "groups": [
+        "This device",
+        "Typography",
+        "Advanced"
+      ]
+    },
+    "paneBottom": {
+      "pageOverflowX": false,
+      "contentOverflowX": false,
+      "overflowing": [],
+      "modePickers": 1,
+      "colorPickers": 1,
+      "paletteTileGrids": 0,
+      "inlineTextareas": 0,
+      "ranges": 0,
+      "wallpaperMentions": false,
+      "groups": [
+        "This device",
+        "Typography",
+        "Advanced"
+      ]
+    },
+    "library": {
+      "dialogs": 2,
+      "title": "Themes",
+      "withinViewport": true,
+      "scrollOverflowX": false,
+      "pageOverflowX": false
+    },
+    "customCss": {
+      "dialogs": 2,
+      "title": "Custom CSS",
+      "withinViewport": true,
+      "scrollOverflowX": false,
+      "pageOverflowX": false
+    }
+  },
+  "mobile": {
+    "pane": {
+      "pageOverflowX": false,
+      "contentOverflowX": false,
+      "overflowing": [],
+      "modePickers": 1,
+      "colorPickers": 1,
+      "paletteTileGrids": 0,
+      "inlineTextareas": 0,
+      "ranges": 0,
+      "wallpaperMentions": false,
+      "groups": [
+        "This device",
+        "Typography",
+        "Advanced"
+      ]
+    },
+    "paneBottom": {
+      "pageOverflowX": false,
+      "contentOverflowX": false,
+      "overflowing": [],
+      "modePickers": 1,
+      "colorPickers": 1,
+      "paletteTileGrids": 0,
+      "inlineTextareas": 0,
+      "ranges": 0,
+      "wallpaperMentions": false,
+      "groups": [
+        "This device",
+        "Typography",
+        "Advanced"
+      ]
+    },
+    "library": {
+      "dialogs": 2,
+      "title": "Themes",
+      "withinViewport": true,
+      "scrollOverflowX": false,
+      "pageOverflowX": false
+    },
+    "customCss": {
+      "dialogs": 2,
+      "title": "Custom CSS",
+      "withinViewport": true,
+      "scrollOverflowX": false,
+      "pageOverflowX": false
+    }
+  },
+  "consoleProblems": [
+    "log: Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:4791/api/bots/alpha/memory/pending",
+    "log: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:4791/api/t3/workflows?threadId=thread-alpha",
+    "log: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:4791/api/t3/speech-tuning",
+    "log: Failed to load resource: the server responded with a status of 404 (Not Found) http://127.0.0.1:4791/api/bots/alpha/memory/pending",
+    "log: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:4791/api/t3/workflows?threadId=thread-alpha",
+    "log: Failed to load resource: the server responded with a status of 500 (Internal Server Error) http://127.0.0.1:4791/api/t3/speech-tuning"
+  ]
+}
