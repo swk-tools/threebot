@@ -1411,6 +1411,12 @@ test('mcp: the gateway manages T3 MCP servers, keeps secrets write-only and read
     assert.equal((await call('/api/mcp/servers/Bad%20Name', 'PUT', { command: 'x' })).status, 404);
     const missing = await call('/api/mcp/servers/docs', 'PUT', { url: 'https://docs.example.invalid/mcp', headers: { Other: { stored: true } } });
     assert.equal(missing.status, 400); assert.match(missing.body.error, /No secret is stored for Other/);
+    // The gateway writes Alpha's own `bot` tools into its T3 project in the background (read, then replace the whole
+    // entry). Let that land first, or it can put back Alpha's servers as they were before the edits below.
+    for (let tries = 0; !(await inspect()).settings.projectSettingsOverrides?.['project-alpha']?.mcpServers?.bot; tries++) {
+      assert.ok(tries < 200, "the gateway never wrote Alpha's bot tools");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
     // Per Bot: switch a global server off for Alpha, give Alpha its own, then inherit again.
     assert.deepEqual((await call('/api/mcp/projects/project-alpha/servers/calendar', 'PUT', { enabled: false })).body.servers, { calendar: { enabled: false } });
     assert.equal((await call('/api/mcp/projects/project-alpha/servers/own', 'PUT', { command: 'own-mcp', env: { OWN_TOKEN: { secret: NEW_SECRET } } })).status, 200);
