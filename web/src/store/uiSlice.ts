@@ -68,6 +68,11 @@ export function openDialog(dialog: Dialog) {
   set({ dialog });
 }
 
+/** Settings → Apps: what Bots can use (MCP servers and hosted apps), from the sidebar, ⌘K or a link. */
+export function openApps() {
+  set({ settingsPane: "apps", dialog: "settings" });
+}
+
 export function toast(msg: string, link: ToastLink | null = null) {
   set({ toast: msg, toastLink: link });
   window.setTimeout(() => get().toast === msg && set({ toast: null, toastLink: null }), msg.length > 80 || link ? 12_000 : 3500);

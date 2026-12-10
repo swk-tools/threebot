@@ -154,5 +154,6 @@ export {
   openBotMap,
   openWork,
   openDialog,
+  openApps,
   toast,
 } from "./store/uiSlice";

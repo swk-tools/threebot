@@ -47,7 +47,7 @@ const bundle = await buildOnce({
     load: (id) => id === "\0fleet" ? `
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
-      export { McpServersPane } from ${JSON.stringify(`${src}components/McpServers.tsx`)};
+      export { AppsPane as McpServersPane } from ${JSON.stringify(`${src}components/AppsPane.tsx`)};
       export { RemoteAccessPane } from ${JSON.stringify(`${src}components/RemoteAccessPane.tsx`)};
       export { useApp, subscribeTasks, syncRemoteTasks, setTaskEnabled, runTaskNow, deleteTask } from ${JSON.stringify(`${src}store.ts`)};
       export { changeRoutineEnabled } from ${JSON.stringify(`${src}lib/routines.ts`)};
@@ -136,7 +136,10 @@ test("a second machine adds the switcher, and every change goes to the machine t
   await render(h(McpServersPane));
   const radios = () => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Machine"] [role="radio"]')];
   assert.deepEqual(radios().map((radio) => [radio.textContent, radio.getAttribute("aria-checked")]), [["Air M5 · this machine", "true"], ["NAS", "false"]], "only machines that can be changed from here");
-  assert.ok(byText("button", "Sync to 1 machine"));
+  // Sync sits in the footer's More menu.
+  await click(byText("button", "More"));
+  assert.ok(byText('[role="menuitem"]', "Sync to other machines (1)"));
+  await click(byText("button", "More"));
 
   await click(radios()[1]);
   assert.equal(radios()[1].getAttribute("aria-checked"), "true");
@@ -144,7 +147,7 @@ test("a second machine adds the switcher, and every change goes to the machine t
   assert.deepEqual(rows(), ["files", "mail", "wiki"]);
   assert.ok(document.body.textContent!.includes("Available to Bots on NAS"));
   assert.ok(document.body.textContent!.includes("Off for Away"), "only the Bots on that machine count as exceptions");
-  assert.equal(byText("button", "Sync to 1 machine"), undefined, "syncing pushes this machine's servers, so it stays with this machine");
+  assert.equal(byText("button", "More"), undefined, "syncing, importing and copying are this machine's, so the menu stays with it");
 
   // Switch one off there.
   await click(document.querySelectorAll('[role="switch"]')[1]);
@@ -153,7 +156,7 @@ test("a second machine adds the switcher, and every change goes to the machine t
   assert.equal(store.local.servers.docs.enabled, true);
 
   // Add one there.
-  await click(byText("button", "Add server"));
+  await click(byText("button", "Add custom MCP…"));
   assert.ok(document.body.textContent!.includes("Add an MCP server on NAS"));
   await type(document.querySelector<HTMLInputElement>('input[placeholder="work-docs"]')!, "notes");
   await type(document.querySelector<HTMLInputElement>('input[placeholder="https://example.com/mcp"]')!, "https://notes.invalid/mcp");

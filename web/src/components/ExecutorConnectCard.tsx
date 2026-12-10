@@ -6,7 +6,7 @@ import { openDialog, useApp } from "../store";
 
 type Summary = { text: string; action: string; confirmed: boolean; app: ExecutorApp | null };
 
-/** Historical cards re-read real state after management closes and on return. */
+/** A hosted app's Connect link in chat. Opens its sheet (ExecutorAppSheet); re-reads real state after it closes and on return. */
 export function ExecutorConnectCard({ url, name }: { url: string; name: string }) {
   const dialogOpen = useApp((state) => state.dialog !== null);
   const [summary, setSummary] = useState<Summary>({ text: "Checking connection…", action: "Open", confirmed: false, app: null });

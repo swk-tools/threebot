@@ -683,6 +683,7 @@ const settingsRoutes = createSettingsRoutes({
   settingsStore, auth, botsRoot: cfg.botsRoot, sandboxMode: sandbox.mode, remoteOnly,
   hasLocalToken: () => Boolean(localToken),
   executorPublicUrl: async () => (executorConfig.profile?.credential && (await executorLabOn()) ? executorConfig.profile.publicUrl : null),
+  executorConfigured: Boolean(executorConfig.profile),
   watchdogNotices: monitors.watchdogNotices, db, recordAudit, devServers, telemetry: monitors.telemetry,
   usagePass: monitors.usagePass, t3rpc, withTimeout, siteIcons, threadPreviews, threadMeta, secretMasker,
   onProjectsDisabled: () => projectRoutes.closeStreams(), onSettleBotsEnabled: settleBots,

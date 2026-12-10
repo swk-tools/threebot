@@ -9,7 +9,7 @@ import { useAutoUpdateNotice } from "./components/RemoteAccess";
 import { WorkRows, useWorkOverview } from "./components/useWorkOverview";
 import { ColumnDivider } from "./components/ColumnDivider";
 import { Modal, Pill, Spinner } from "./components/ui";
-import { boot, botMainThreadKey, botStatus, mainThread, machineOf, openDialog, openWork, refreshBots, saveSettings, select, setDetailsOpen, setMainBot, setSidebarCompact, updateBot, useApp, useExecutorOn, useProjectsOn, type MainBotIntent } from "./store";
+import { boot, botMainThreadKey, botStatus, mainThread, machineOf, openApps, openDialog, openWork, refreshBots, saveSettings, select, setDetailsOpen, setMainBot, setSidebarCompact, updateBot, useApp, useExecutorOn, useProjectsOn, type MainBotIntent } from "./store";
 import { t3 } from "./lib/t3";
 import { chatDraft } from "./lib/chatDrafts";
 import { firstRunDone } from "./lib/firstRun";
@@ -32,7 +32,7 @@ import type { ReleaseSummary } from "./components/ReleaseNotes";
 const BotMap = lazy(() => import("./components/BotMap").then((module) => ({ default: module.BotMap })));
 const ComputerOverlay = lazy(() => import("./components/ComputerOverlay").then((module) => ({ default: module.ComputerOverlay })));
 const ShareDialog = lazy(() => import("./components/ShareDialog").then((module) => ({ default: module.ShareDialog })));
-const ConnectApps = lazy(() => import("./components/ConnectApps").then((module) => ({ default: module.ConnectApps })));
+const ExecutorAppSheet = lazy(() => import("./components/ExecutorAppSheet").then((module) => ({ default: module.ExecutorAppSheet })));
 const DeleteBotDialog = lazy(() => import("./components/NewBotDialog").then((module) => ({ default: module.DeleteBotDialog })));
 const NewBotDialog = lazy(() => import("./components/NewBotDialog").then((module) => ({ default: module.NewBotDialog })));
 const RenameBotDialog = lazy(() => import("./components/NewBotDialog").then((module) => ({ default: module.RenameBotDialog })));
@@ -392,9 +392,11 @@ function useNarrow() {
 }
 
 function Dialogs() {
-  // Connect apps is Executor's, a Labs feature: off, its dialog (and a link that opens it) shows nothing.
+  // A hosted app's link from chat opens its sheet only while Executor is on; off, it shows nothing.
   const executorOn = useExecutorOn();
   const dialog = useApp((s) => s.dialog);
+  // "connect-apps" was its own dialog before Settings → Apps: an old link or history entry lands there now.
+  useEffect(() => { if (dialog === "connect-apps") openApps(); }, [dialog]);
   const toastMsg = useApp((s) => s.toast);
   const toastLink = useApp((s) => s.toastLink);
   useAutoUpdateNotice();
@@ -417,8 +419,7 @@ function Dialogs() {
         {dialog === "search" && <SearchDialog />}
         {dialog === "mobile" && <MobileDialog />}
         {typeof dialog === "object" && dialog?.kind === "share" && <ShareDialog shareId={dialog.id} />}
-        {executorOn && dialog === "connect-apps" && <ConnectApps />}
-        {executorOn && typeof dialog === "object" && dialog?.kind === "connect-apps" && <ConnectApps initialUrl={dialog.url} />}
+        {executorOn && typeof dialog === "object" && dialog?.kind === "connect-apps" && <ExecutorAppSheet initialUrl={dialog.url} onClose={() => openDialog(null)} />}
         {typeof dialog === "object" && dialog?.kind === "rename-bot" && <RenameBotDialog slug={dialog.slug} />}
         {typeof dialog === "object" && dialog?.kind === "room" && <RoomDialog roomId={dialog.id} />}
         {typeof dialog === "object" && dialog?.kind === "delete-bot" && (bots[dialog.slug]?.primary && Object.keys(bots).length > 1

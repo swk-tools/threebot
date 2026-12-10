@@ -133,7 +133,7 @@ ${executor?.kind === 'cloud' ? cloudInstructions(userName, executor) : executor 
   3. Register it with \`oauthClients.register\` (the issuer from oauthSetup, the client ID and secret, audience the whole organization). Never paste the secret in chat.
   4. Only now create the connection (\`appAccounts.userConnect\`) and send its link.
 - Put that link on its own line in your message, like \`[Connect Gmail](https://…)\`. The app shows it as a Connect card. Wait for ${userName} to finish signing in, then check the account works before using it.
-- If the Executor Admin tools aren't available, send ${userName} to ${executor.publicUrl} → Apps to connect it there instead.` : `- ${userName}'s apps are connected as MCP servers, added in Threebot's Settings → MCP servers; their tools are already in your tool list. When ${userName} asks to connect an app, point them there (it lists suggested connectors to add with one click). An app with no MCP server: use the browser, and API tokens from the Vault (see "Vault").`}
+- If the Executor Admin tools aren't available, send ${userName} to ${executor.publicUrl} → Apps to connect it there instead.` : `- ${userName}'s apps are connected as MCP servers, added in Threebot's Settings → Apps; their tools are already in your tool list. When ${userName} asks to connect an app, point them there (its Browse tab connects one with one click). An app with no MCP server: use the browser, and API tokens from the Vault (see "Vault").`}
 
 ## Computer
 - You share one computer (this server) and its browser with ${userName}'s other Bots. Sign-ins made in that browser are shared too, so check whether a site is already signed in before asking.

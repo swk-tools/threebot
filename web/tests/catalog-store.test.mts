@@ -51,7 +51,6 @@ const bundle = await buildOnce({
           ? `
         export { createElement, act } from "react";
         export { createRoot } from "react-dom/client";
-        export { CatalogStore } from ${JSON.stringify(join(src, "components/CatalogStore.tsx"))};
         export { TemplateStore } from ${JSON.stringify(join(src, "components/TemplateStore.tsx"))};
         export { offlineCatalogResponse, getBundledCatalogFallback } from ${JSON.stringify(join(src, "lib/catalog.ts"))};
       `
@@ -64,7 +63,7 @@ const bundle = await buildOnce({
 const directory = await mkdtemp(join(tmpdir(), "catalog-store-"));
 const bundleFile = join(directory, "bundle.mjs");
 await writeFile(bundleFile, entryChunk(bundle).code);
-const { createElement: h, act, createRoot, CatalogStore, TemplateStore, offlineCatalogResponse } = await import(
+const { createElement: h, act, createRoot, TemplateStore, offlineCatalogResponse } = await import(
   pathToFileURL(bundleFile).href
 );
 
@@ -92,99 +91,6 @@ const setInputValue = async (el: HTMLInputElement | HTMLTextAreaElement | null |
     el.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
 };
-
-test("CatalogStore falls back offline, connects official OAuth connectors, and gates stdio connectors behind an explicit Security Review Modal", async () => {
-  const previousFetch = globalThis.fetch;
-  globalThis.fetch = (async () => {
-    throw new Error("offline");
-  }) as typeof fetch;
-
-  const installedCalls: Array<{ id: string; input: any }> = [];
-  const root = createRoot(document.body);
-  try {
-    await act(async () =>
-      root.render(
-        h(CatalogStore, {
-          onInstallConnector: async (connector, input) => {
-            installedCalls.push({ id: connector.id, input });
-          },
-        }),
-      ),
-    );
-
-    // Offline indicator and both trust tiers rendered
-    assert.ok(document.querySelector('[data-catalog-offline="true"]'), "shows offline snapshot badge");
-    assert.ok(document.querySelector('[data-connector-id="tuyo"] [data-badge="official-http-oauth"]'));
-    assert.ok(document.querySelector('[data-connector-id="postgres-readonly"] [data-badge="community-stdio"]'));
-
-    // Brand logos: every card shows its catalog icon (no referrer, lazy), and a broken one falls back to the glyph.
-    const githubLogo = document.querySelector<HTMLImageElement>('[data-connector-id="github"] [data-connector-logo="image"] img');
-    assert.ok(githubLogo, "github card renders its brand icon");
-    assert.equal(githubLogo.getAttribute("src"), "https://raw.githubusercontent.com/swk-tools/threebot-catalog/main/v1/icons/github.svg");
-    assert.equal(githubLogo.getAttribute("referrerpolicy"), "no-referrer");
-    assert.equal(githubLogo.getAttribute("loading"), "lazy");
-    assert.equal(document.querySelectorAll('[data-connector-logo="image"]').length, document.querySelectorAll("[data-connector-id]").length);
-    await act(async () => { githubLogo.dispatchEvent(new window.Event("error")); });
-    assert.ok(document.querySelector('[data-connector-id="github"] [data-connector-logo="fallback"] [data-mcp-icon="url"]'), "broken icon falls back to the globe glyph");
-    assert.ok(document.querySelector('[data-connector-id="slack"] [data-connector-logo="image"]'), "other logos are unaffected");
-
-    // 1. Official HTTP OAuth connector installs cleanly on click
-    const tuyoBtn = document.querySelector<HTMLButtonElement>('[aria-label="Connect Tuyo"]');
-    await click(tuyoBtn);
-    assert.equal(installedCalls.length, 1);
-    assert.equal(installedCalls[0].id, "tuyo");
-    assert.deepEqual(installedCalls[0].input, { enabled: true, url: "https://mcp.tuyo.com/mcp" });
-
-    // 2. Community stdio connector MUST NOT auto-save; must open explicit Security Review Modal
-    const pgBtn = document.querySelector<HTMLButtonElement>('[aria-label="Review and install PostgreSQL (Read-Only)"]');
-    await click(pgBtn);
-    assert.equal(installedCalls.length, 1, "stdio connector must never save before explicit review");
-
-    const modal = document.querySelector(".stdio-review-modal");
-    assert.ok(modal, "Security Review Modal is open");
-    assert.equal(modal.querySelector("[data-review-command]")?.textContent?.trim(), "npx");
-
-    const approveBtn = modal.querySelector<HTMLButtonElement>('[aria-label="Approve and install PostgreSQL (Read-Only)"]');
-    assert.ok(approveBtn, "Approve & Install button exists");
-    assert.equal(approveBtn.disabled, true, "disabled before required env & explicit review checkbox");
-
-    // Fill required POSTGRES_URL secret
-    const pgInput = modal.querySelector<HTMLInputElement>('input[aria-label="POSTGRES_URL"]');
-    assert.equal(pgInput?.type, "password", "secret env var uses password input");
-    await setInputValue(pgInput, "postgresql://readonly@db.example.com:5432/analytics");
-    assert.equal(approveBtn.disabled, true, "still disabled until explicit review checkbox is checked");
-
-    // Check explicit review checkbox
-    const reviewCheckbox = modal.querySelector<HTMLInputElement>(
-      'input[aria-label="I have reviewed the command, arguments, and environment variables"]',
-    );
-    await click(reviewCheckbox);
-    assert.equal(approveBtn.disabled, false, "enabled after required env & explicit review acknowledgment");
-
-    // Reject shell injection if user pastes unsafe args
-    const argsTextarea = modal.querySelector<HTMLTextAreaElement>('textarea[aria-label="Command arguments"]');
-    await setInputValue(argsTextarea, "-y\n@modelcontextprotocol/server-postgres; rm -rf /");
-    assert.equal(approveBtn.disabled, true, "disabled when args contain shell metacharacters");
-
-    // Restore clean args and confirm
-    await setInputValue(argsTextarea, "-y\n@modelcontextprotocol/server-postgres");
-    assert.equal(approveBtn.disabled, false);
-    await click(approveBtn);
-
-    assert.equal(installedCalls.length, 2, "stdio connector saves only after explicit confirmation");
-    assert.equal(installedCalls[1].id, "postgres-readonly");
-    assert.deepEqual(installedCalls[1].input, {
-      enabled: true,
-      command: "npx",
-      args: ["-y", "@modelcontextprotocol/server-postgres"],
-      env: { POSTGRES_URL: { secret: "postgresql://readonly@db.example.com:5432/analytics" } },
-    });
-  } finally {
-    globalThis.fetch = previousFetch;
-    await act(async () => root.unmount());
-    document.body.replaceChildren();
-  }
-});
 
 test("TemplateStore filters categories, previews v2 detail sheet with zero-token gate scripts, creates Bots, and exports .threebot.json with PR URL", async () => {
   const previousFetch = globalThis.fetch;

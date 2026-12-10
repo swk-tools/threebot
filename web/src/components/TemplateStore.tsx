@@ -23,7 +23,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Avatar } from "./Avatar";
-import { StdioSecurityReviewModal } from "./CatalogStore";
+import { StdioSecurityReviewModal } from "./StdioSecurityReviewModal";
 import { Modal, Pill, Spinner } from "./ui";
 import { botColor } from "../lib/character";
 import { mcpApi, type McpServerInput } from "../lib/mcp";

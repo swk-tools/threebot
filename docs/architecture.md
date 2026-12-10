@@ -18,7 +18,7 @@ browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bear
 | `web/` | React 19 + Vite + Tailwind v4 single-page app. Sidebar, chat, details pane, settings, dialogs. Talks only to the gateway. |
 | `server/` (gateway) | Node 22.18+ gateway with built-in SQLite (`node:sqlite`, WAL mode) for Projects, Rooms, Routine History, and the Audit Log while Bots stay plain folders. Serves `web/dist` (brotli/gzip), password/Access/Tailscale auth, `/api/*` routes (including offline `/api/docs`), and `/mcp/bot`. Proxies `/t3/ws` and `/t3/api/*` to T3 Code (adding the bearer and handling tickets). |
 | T3 Code | Agent runtime. Projects, threads, runs, approvals, questions, subagents, scheduled tasks, secrets, headless browser, models. |
-| Connected apps | T3 Code's own MCP servers are the default: Settings → MCP servers reads and writes T3's settings, the agents sign in themselves (see [mcp.md](mcp.md)). |
+| Connected apps | T3 Code's own MCP servers are the default: Settings → Apps reads and writes T3's settings, the agents sign in themselves (see [mcp.md](mcp.md)). |
 | Executor (Labs) | Optional, for people who already run it: connected apps with Executor's OAuth, credentials and tool policies, reached over MCP and run as its own container. Off unless Settings → Labs → Executor connected apps is on (see "Executor (Labs)" below). |
 
 ## Mapping
@@ -55,10 +55,10 @@ browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bear
 
 ## Executor (Labs)
 
-T3 Code's MCP servers are the default way to connect apps. Executor is a Labs feature: experimental and opt-in, for people who already run it.
+T3 Code's MCP servers are the default way to connect apps. Executor is opt-in, for people who already run it; its hosted apps merge into Settings → Apps.
 
-- **The switch** (`server/beta.mts`): Settings → Labs → Executor connected apps saves `beta.executor` in `settings.json` (the key stays `beta` for older settings). It is settled once: an install that already had Executor configured (`EXECUTOR_URL`, or `EXECUTOR_CLOUD_ORG` for Cloud) starts with it on, so existing users keep their apps; every other install starts with it off. Configuring Executor later doesn't switch it on by itself.
-- **Off:** no Bot gets the `executor` MCP server (it is removed from each Bot's `.mcp.json`, `.pi/mcp.json`, `.codex/config.toml` and T3 project override when the switch changes), AGENTS.md says nothing about Executor, `/api/config` has no `executorUrl` (so Executor links in chat stay ordinary links and Details has no app approval switch), `GET /api/executor` answers not configured, every other `/api/executor/*` route answers 404, and the app hides Connect apps (sidebar, Settings, search's Apps filter and action).
+- **The switch** (`server/beta.mts`): the **Hosted apps (Executor)** switch at the end of Settings → Apps → Browse (shown only when Executor is configured, `/api/config`'s `executorConfigured`) saves `beta.executor` in `settings.json` (the key stays `beta` for older settings). It is settled once: an install that already had Executor configured (`EXECUTOR_URL`, or `EXECUTOR_CLOUD_ORG` for Cloud) starts with it on, so existing users keep their apps; every other install starts with it off. Configuring Executor later doesn't switch it on by itself.
+- **Off:** no Bot gets the `executor` MCP server (it is removed from each Bot's `.mcp.json`, `.pi/mcp.json`, `.codex/config.toml` and T3 project override when the switch changes), AGENTS.md says nothing about Executor, `/api/config` has no `executorUrl` (so Executor links in chat stay ordinary links and Details has no app approval switch), `GET /api/executor` answers not configured, every other `/api/executor/*` route answers 404, and Settings → Apps shows MCP servers only (plus that one switch).
 - **On:** everything below works as it did before Labs. If settings.json can't be read, the gateway keeps Executor as configured rather than dropping it for a passing error.
 
 ## Security

@@ -88,7 +88,7 @@ export async function fetchCatalog(options: { refresh?: boolean; signal?: AbortS
     }
     const body = raw as Partial<CatalogResponse>;
     const parsed = safeParseCatalogIndex(body.index);
-    if (!parsed.ok) {
+    if (parsed.ok === false) {
       return offlineCatalogResponse(`Invalid catalog index (${parsed.error}); using offline catalog.`);
     }
     return {

@@ -144,12 +144,6 @@
 }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
-  .bot-modal-backdrop > .connect-apps-sheet { background: #131122; }
-  .connect-apps-sheet .apps-search { box-shadow: 0 0 0 8px #131122; }
-  .connect-apps-sheet .bot-modal-header { padding-inline: 18px; }
-  .connect-apps-sheet .bot-modal-header .bot-modal-title { white-space: nowrap; font-size: 16px; }
-  .apps-filters { padding-top: 12px; padding-inline: 20px; }
-  .apps-catalog { padding-inline: 20px; }
   .new-bot-sheet .new-bot-preview { padding-top: clamp(16px, 7vh, 68px); padding-inline: 16px; }
   .new-bot-sheet .new-bot-name { margin-top: 28px; }
   .new-bot-sheet .avatar-shapes { gap: 8px 10px; }
@@ -182,7 +176,6 @@
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
   .dark .bot-modal-backdrop > [data-bot-modal] { background: var(--bg-details); }
-  .dark .bot-modal-backdrop > [data-bot-modal].connect-apps-sheet { background: var(--bg-chat); }
 }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
@@ -247,8 +240,6 @@
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
   .bot-modal-header, .settings-modal .bot-modal-header { min-height: 76px; padding-block: 16px; }
   .settings-modal .settings-content { padding-top: 13px; }
-  .connect-apps-sheet .apps-filters { padding-top: 22px; }
-  .apps-search { bottom: max(36px, env(safe-area-inset-bottom)); }
   .vault-toolbar { bottom: max(36px, env(safe-area-inset-bottom)); }
   .new-bot-sheet .new-bot-preview { padding-top: clamp(16px, 6.1vh, 68px); }
   .new-bot-sheet .avatar-picker { padding-top: 33.143px; }
@@ -259,7 +250,6 @@
 }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
-  .dark .bot-modal-backdrop > [data-bot-modal].connect-app-detail { background: var(--bg-details); }
   .dark .bot-modal-backdrop > [data-bot-modal].settings-appearance,
   .dark .bot-modal-backdrop > [data-bot-modal].workspace-document-sheet { background: var(--bg-chat); }
   /* One swipeable row on a phone; the 3px inset keeps a focused filter's ring inside the scroller. */
@@ -270,23 +260,6 @@
   @media (prefers-reduced-motion: no-preference) {
     .bot-modal-backdrop > [data-bot-modal] { animation: bot-sheet-rise 220ms ease-out; }
   }
-}
-
-@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
-  .dark .bot-modal-backdrop > [data-bot-modal].connect-apps-sheet:not(.connect-app-detail) { background: var(--bg-app); }
-  .connect-apps-sheet .bot-modal-header .bot-modal-title { font-size: 18px; font-weight: 400; }
-  .connect-apps-sheet .bot-modal-header > button:first-child svg { width: 22px; height: 22px; }
-  .connect-apps-sheet .apps-row-copy > span { font-size: 18px; }
-  .connect-apps-sheet .apps-row-copy small { font-size: 14px; line-height: 20px; }
-  .connect-apps-sheet .apps-row > button:last-child { font-size: 14px; }
-  .connect-apps-sheet .apps-search { bottom: max(24px, env(safe-area-inset-bottom)); }
-  .connect-apps-sheet .apps-search input { font-size: 18px; }
-  .connect-apps-sheet .apps-detail > p { text-align: left; font-size: 16px; line-height: 24px; }
-  .connect-apps-sheet .apps-empty { font-size: 18px; line-height: 25px; }
-}
-
-@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
-  .connect-apps-sheet .apps-search input { font-size: 18px !important; }
 }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {

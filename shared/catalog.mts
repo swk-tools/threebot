@@ -344,7 +344,7 @@ function parseVariableDeclList(raw: unknown, field: string): CatalogVariableDecl
       description: item.description.trim(),
       required: item.required,
       secret: item.secret,
-      ...(item.placeholder !== undefined ? { placeholder: item.placeholder } : {}),
+      ...(typeof item.placeholder === "string" ? { placeholder: item.placeholder } : {}),
     };
   });
 }

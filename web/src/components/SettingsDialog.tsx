@@ -1,13 +1,12 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { Activity, Bell, Blocks, Bot as BotIcon, ChevronRight, Download, FlaskConical, FolderGit2, Globe, Monitor, Network, Pencil, Plug, Settings as Gear, Shield, Trash2, Upload, Vault, Palette } from "lucide-react";
+import { Activity, Bell, Bot as BotIcon, ChevronRight, Download, FlaskConical, FolderGit2, Globe, LayoutGrid, Monitor, Network, Pencil, Settings as Gear, Shield, Trash2, Upload, Vault, Palette } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { UsagePanel } from "./UsagePanel";
 import { useUsagePeak } from "./useUsagePeak";
 import { SkillsDialog } from "./SkillsDialog";
 import { ModelPicker } from "./ModelPicker";
 import { VaultPane } from "./Vault";
-import { ConnectApps } from "./ConnectApps";
 import { IconButton, Modal, Pill, Spinner, Switch } from "./ui";
 import { Group, Row, Select } from "./SettingsParts";
 import { UpdatesPane, useUpdateNotice } from "./RemoteAccess";
@@ -15,7 +14,7 @@ import { RemoteAccessPane } from "./RemoteAccessPane";
 import { UsageStatsPane } from "./UsageStats";
 import { MachinesPane } from "./MachinesPane";
 import { BotImportPreview } from "./BotArchive";
-import { McpServersPane } from "./McpServers";
+import { AppsPane } from "./AppsPane";
 import { ThemeCustomizer } from "./ThemeCustomizer";
 import { ProviderUsageLimits } from "./ProviderUsageLimits";
 import { SpeechTuningPanel } from "./SpeechTuningPanel";
@@ -27,7 +26,7 @@ import { BUILTIN_PALETTE_IDS, type ThemePreferences } from "../../../shared/them
 import { LOCALE_LIST, useLocale, useT, type MessageKey } from "../i18n";
 import { fullscreenSupported, fullscreenWanted, setFullscreen } from "../lib/fullscreen";
 import { fastDrawingModel } from "../lib/avatarDrawing";
-import { defaultModel, forgetDeviceCopy, openDialog, saveFallbackModel, saveSettings, toast, useApp, useExecutorOn } from "../store";
+import { defaultModel, forgetDeviceCopy, openDialog, saveFallbackModel, saveSettings, toast, useApp } from "../store";
 import { api, signOutTarget } from "../lib/api";
 import { disablePushNotifications, enablePushNotifications, pushDeviceStatus, type PushDeviceStatus } from "../lib/push";
 import { t3http } from "../lib/t3";
@@ -42,7 +41,7 @@ const PANES: Array<{ id: string; labelKey: MessageKey; icon: React.ReactNode }> 
   { id: "appearance", labelKey: "settings.pane.appearance", icon: <Palette size={16} /> },
   { id: "computer", labelKey: "settings.pane.computer", icon: <Monitor size={16} /> },
   { id: "machines", labelKey: "settings.pane.machines", icon: <Network size={16} /> },
-  { id: "mcp", labelKey: "settings.pane.mcp", icon: <Blocks size={16} /> },
+  { id: "apps", labelKey: "settings.pane.apps", icon: <LayoutGrid size={16} /> },
   { id: "permissions", labelKey: "settings.pane.permissions", icon: <Shield size={16} /> },
   { id: "notifications", labelKey: "settings.pane.notifications", icon: <Bell size={16} /> },
   { id: "vault", labelKey: "settings.pane.vault", icon: <Vault size={16} /> },
@@ -57,17 +56,15 @@ const SettingsSave = createContext<SaveSettings>(async () => false);
 
 export function SettingsDialog() {
   const t = useT();
-  const pane = useApp((s) => s.settingsPane);
+  // "mcp" was this pane's name before it became Apps: old links and actions still land here.
+  const pane = useApp((s) => s.settingsPane === "mcp" ? "apps" : s.settingsPane);
   const settings = useApp((s) => s.settings);
   const content = useRef<HTMLDivElement>(null);
   const overviewScroll = useRef(0);
   const previousPane = useRef(pane);
   const navigatePane = (settingsPane: string) => { if (pane === "overview") overviewScroll.current = content.current?.scrollTop ?? 0; useApp.setState({ settingsPane }); };
   useLayoutEffect(() => { if (pane === "overview" && previousPane.current !== "overview" && content.current) content.current.scrollTop = overviewScroll.current; previousPane.current = pane; }, [pane]);
-  const [apps, setApps] = useState(false);
   const [skills, setSkills] = useState(false);
-  // Connect apps is Executor's: a Labs feature (Settings → Labs), off unless switched on.
-  const executorOn = useExecutorOn();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const save: SaveSettings = async (patch) => {
@@ -104,14 +101,13 @@ export function SettingsDialog() {
                 <span className="text-muted">{p.icon}</span>{t(p.labelKey)}
               </button>
             ))}
-            {executorOn && <button onClick={() => setApps(true)} className="flex h-9 items-center gap-2.5 rounded-[10px] px-2.5 text-[14px] hover:bg-hover sm:w-full"><Plug size={16} className="text-muted" />{t("nav.connectApps")}</button>}
           </nav>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {pending && <div role="status" className="shrink-0 px-4 py-2 text-[13px] text-muted">{t("common.saving")}</div>}
             {error && <div role="alert" className="shrink-0 px-4 py-2 text-[13px] text-danger">{t("settings.saveErrorInline", { error })}</div>}
             <div ref={content} key={pane} className="settings-content scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6">
               {!settings ? <div role="status" className="grid h-32 place-items-center"><Spinner /></div> : <fieldset disabled={pending} className="min-w-0">
-                {pane === "overview" && <SettingsHome s={settings} onPane={navigatePane} onApps={executorOn ? () => setApps(true) : undefined} onSkills={() => setSkills(true)} />}
+                {pane === "overview" && <SettingsHome s={settings} onPane={navigatePane} onSkills={() => setSkills(true)} />}
                 {pane === "general" && <General s={settings} />}
                 {pane === "account" && <General s={settings} accountOnly />}
                 {pane === "timezone" && <TimeZoneSettings s={settings} />}
@@ -119,7 +115,7 @@ export function SettingsDialog() {
                 {pane === "computer" && <Computer s={settings} />}
                 {pane === "bots" && <BotsPane />}
                 {pane === "machines" && <MachinesPane save={save} />}
-                {pane === "mcp" && <McpServersPane />}
+                {pane === "apps" && <AppsPane />}
                 {pane === "permissions" && <Permissions s={settings} />}
                 {pane === "notifications" && <NotificationsPane />}
                 {pane === "vault" && <VaultPane />}
@@ -135,12 +131,11 @@ export function SettingsDialog() {
         </div>
       </Modal>
       {skills && <SkillsDialog onClose={() => setSkills(false)} />}
-      {apps && executorOn && <ConnectApps onClose={() => setApps(false)} onBack={() => setApps(false)} />}
     </SettingsSave.Provider>
   );
 }
 
-function SettingsHome({ s, onApps, onSkills, onPane: pane }: { s: Settings; onApps?: () => void; onSkills: () => void; onPane: (pane: string) => void }) {
+function SettingsHome({ s, onSkills, onPane: pane }: { s: Settings; onSkills: () => void; onPane: (pane: string) => void }) {
   const t = useT();
   const save = useContext(SettingsSave);
   const timezone = s.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -161,7 +156,6 @@ function SettingsHome({ s, onApps, onSkills, onPane: pane }: { s: Settings; onAp
       <SettingsHomeLink title={t("settings.pane.usage")} detail={usagePeak === null ? undefined : `${usagePeak}%`} onClick={() => pane("usage")} />
       <SettingsHomeLink title={t("settings.pane.vault")} description={t("settings.vault.desc")} onClick={() => pane("vault")} />
     </Group>
-    {onApps && <Group><SettingsHomeLink title={t("nav.connectApps")} description="Search plugins" onClick={onApps} /></Group>}
     <Group title="Bot">
       <SettingsHomeLink title={t("settings.pane.permissions")} description={`${s.autoReview !== false ? t("settings.permissions.autoReview") : t("settings.permissions.fullAccess")} · ${rules} rules`} onClick={() => pane("permissions")} />
       <Row title={t("settings.timezone.auto")} desc={t("settings.timezone.autoDesc")}><Switch checked={!s.timezone} onChange={(auto) => save({ timezone: auto ? "" : timezone })} label={t("settings.timezone.auto")} /></Row>
@@ -170,7 +164,7 @@ function SettingsHome({ s, onApps, onSkills, onPane: pane }: { s: Settings; onAp
       <SettingsHomeLink title={t("settings.pane.bots")} description={t("settings.bots.desc")} onClick={() => pane("bots")} />
       <SettingsHomeLink title="Bot Computer" onClick={() => pane("computer")} />
       <SettingsHomeLink title={t("settings.pane.machines")} description={t("settings.machines.desc")} onClick={() => pane("machines")} />
-      <SettingsHomeLink title={t("settings.pane.mcp")} description={t("settings.mcp.desc")} onClick={() => pane("mcp")} />
+      <SettingsHomeLink title={t("settings.pane.apps")} description={t("settings.apps.desc")} onClick={() => pane("apps")} />
     </Group>
     <Group title={t("settings.voice.sectionTitle")}>
       <Row title={t("settings.voice.languageTitle")} desc={t("settings.voice.languageDesc")}>
@@ -609,7 +603,6 @@ function Permissions({ s }: { s: Settings }) {
 const BETA_FEATURES = [
   { key: "projects", title: "Projects board", desc: "A live board of your projects, to-dos, machines and what runs where, kept up to date by you and your Bots." },
   { key: "settleBotThreads", title: "Settle Bot threads in T3 Code", desc: "Keeps T3 Code's sidebar for your own threads. Bot threads, their subagents and their routines are settled once they go quiet; a new message wakes one as usual. Threebot still shows every Bot." },
-  { key: "executor", title: "Executor connected apps", desc: "For people who already run Executor. Adds Connect apps and gives your Bots your Executor's apps. MCP servers stay the default way to connect apps. Off removes Executor from your Bots' next sessions; nothing in Executor is deleted." },
   { key: "profiles", title: "User profiles", desc: "Separate profiles on this computer, each with its own Bots, rooms, settings and Vault and its own T3 Code environment. Adds a profile switcher to the sidebar. Profiles open only on this device." },
 ] as const;
 /** The other profiles answer at <id>.threebot.localhost; only the default profile turns profiles on or off. */

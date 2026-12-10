@@ -1,5 +1,5 @@
-// A one-click "Enable T3 MCP Gateway" banner for Connectors. With the gateway on, T3 signs in to each HTTP
-// MCP server once and every harness (Claude, Codex, Cursor, …) uses that sign-in. A T3 Code without the
+// A one-click "Enable T3 MCP Gateway" banner for Settings → Apps. With the gateway on, T3 signs in to each
+// HTTP app once and every Bot uses that sign-in, whatever runs it. A T3 Code without the
 // gateway shows `fallback` instead (per-thread sign-in through `provider.mcpSignIn.*`), or nothing.
 import { useEffect, useState, type ReactNode } from "react";
 import clsx from "clsx";
@@ -35,7 +35,7 @@ export function McpGatewayBanner({ fallback = null, onEnabled, className }: { fa
       <ShieldCheck size={18} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="text-[13.5px] font-medium">Sign in once for every agent</p>
-        <p className="text-[12.5px] text-muted">Turn on T3's MCP Gateway and each connector's sign-in works in Claude, Codex, Cursor and every other harness.</p>
+        <p className="text-[12.5px] text-muted">Turn on T3's MCP Gateway and each app's sign-in works for every Bot.</p>
         {error && <p className="mt-1 text-[12.5px] text-danger" role="alert">{error}</p>}
       </div>
       <Pill disabled={busy} onClick={() => void enable()}>{busy ? "Turning on…" : "Enable T3 MCP Gateway"}</Pill>

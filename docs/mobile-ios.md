@@ -57,7 +57,7 @@ Install Threebot on your iPhone or iPad as a Home Screen PWA with iOS 16.4+ Web 
 
 When a Claude or Codex Bot connects to an OAuth-protected MCP server, the agent starts an OAuth 2.0 + PKCE flow bound to a `http://127.0.0.1:<port>/...` callback on the computer running T3 Code. On an iPhone or iPad, that localhost callback cannot reach your host computer directly:
 
-1. Tap **Sign in** on the MCP sign-in notice in chat or in **Settings → MCP servers**.
+1. Tap **Sign in** on the MCP sign-in notice in chat or in **Settings → Apps**.
 2. Approve the sign-in in the browser window that opens.
 3. After approval, the browser redirects to `http://127.0.0.1:...` and shows **"Safari cannot open the page because it could not connect to the server"** — this is expected.
 4. Tap the address bar, copy the **entire failed callback URL** (including `?code=...&state=...`).

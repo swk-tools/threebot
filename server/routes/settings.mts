@@ -278,6 +278,7 @@ export function createSettingsRoutes({
   remoteOnly,
   hasLocalToken,
   executorPublicUrl,
+  executorConfigured = false,
   watchdogNotices,
   db,
   recordAudit,
@@ -307,6 +308,8 @@ export function createSettingsRoutes({
   remoteOnly: boolean;
   hasLocalToken: () => boolean;
   executorPublicUrl: () => Promise<string | null>;
+  /** Whether this gateway has an Executor at all, on or off: Settings → Apps offers its switch only then. */
+  executorConfigured?: boolean;
   watchdogNotices: Map<string, WatchdogSignal>;
   db: ThreebotDb;
   recordAudit: (entry: AuditInput) => void;
@@ -349,6 +352,7 @@ export function createSettingsRoutes({
       botsRoot,
       accessLogout: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN) && !onTailnet(req, auth.exposure),
       executorUrl: await executorPublicUrl(),
+      executorConfigured,
       sandbox: sandboxMode,
       needsT3Setup: !remoteOnly && !hasLocalToken(),
     });

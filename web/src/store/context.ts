@@ -80,6 +80,8 @@ export type State = {
   announcement: string;
   botsRoot: string;
   executorUrl: string | null;
+  /** This gateway has an Executor, on or off (Settings → Apps offers its switch only then). */
+  executorConfigured: boolean;
   /** True when this gateway started without a local T3 Code connection and is waiting for first-run setup. */
   needsT3Setup: boolean;
   /** Keeps the guided setup wizard mounted seamlessly right after Step 1 finishes until providers are confirmed. */
@@ -161,6 +163,7 @@ export const useApp = create<State>(() => ({
   announcement: "",
   botsRoot: "",
   executorUrl: null,
+  executorConfigured: false,
   needsT3Setup: false,
   setupFlowActive: false,
   settings: null,

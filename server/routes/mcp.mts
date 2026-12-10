@@ -72,7 +72,6 @@ export function createMcpRoutes({ mcp, events, send, readBody, requireJson }: {
   }));
   router.get("/api/mcp/gateway", safe(({ url }) => mcp.gatewayServers(envOf(url))));
   router.get("/api/mcp/icons", safe(({ url }) => mcp.icons(envOf(url))));
-  router.get("/api/mcp/suggested/icons", safe(() => mcp.suggestedIcons()));
   router.post(/^\/api\/mcp\/gateway\/(start|complete|sign-out)$/, safe(async ({ req, url, match }) => {
     const step = match![1] === "sign-out" ? "signOut" : match![1] as "start" | "complete";
     const result = await mcp.gatewaySignIn(step, { ...(await body(req)), environmentId: envOf(url) });

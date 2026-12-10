@@ -22,7 +22,7 @@ const bundle = await buildOnce({
     load: (id) => id === "\0connected-apps-tests" ? `
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
-      export { ConnectedAppsSection } from ${JSON.stringify(`${src}components/Details.tsx`)};
+      export { AppApprovalRow as ConnectedAppsSection } from ${JSON.stringify(`${src}components/McpServers.tsx`)};
       export { useApp } from ${JSON.stringify(`${src}store.ts`)};` : undefined }],
   ssr: { noExternal: true }, build: { ssr: "virtual:connected-apps-tests", write: false },
 });

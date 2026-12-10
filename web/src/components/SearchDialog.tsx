@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import clsx from "clsx";
-import { Brain, BriefcaseBusiness, ChevronLeft, Clock, CornerUpLeft, FileText, FolderKanban, Grid2x2Plus, Info, Library, Link2, Map as MapIcon, MessageCircle, MessageSquareText, Moon, PanelLeft, PanelRight, Play, Plus, Search, Settings, ShieldCheck, Sparkles, Sun, Users, Vault, X } from "lucide-react";
+import { Brain, BriefcaseBusiness, ChevronLeft, Clock, CornerUpLeft, FileText, FolderKanban, Info, LayoutGrid, Library, Link2, Map as MapIcon, MessageCircle, MessageSquareText, Moon, PanelLeft, PanelRight, Play, Plus, Search, Settings, ShieldCheck, Sparkles, Sun, Users, Vault, X } from "lucide-react";
 import { Avatar, GroupAvatar } from "./Avatar";
 import { Modal } from "./ui";
-import { botMainThreadKey, botReferenceKey, navigateSearchHit, openBotMap, openDialog, openProjects, openWork, saveSettings, selectThread, setBotModel, setDetailsOpen, setSidebarCompact, showRoom, startSideChat, toast, useApp, useExecutorOn, useProjectsOn, type SearchFilter } from "../store";
+import { botMainThreadKey, botReferenceKey, navigateSearchHit, openApps, openBotMap, openDialog, openProjects, openWork, saveSettings, selectThread, setBotModel, setDetailsOpen, setSidebarCompact, showRoom, startSideChat, toast, useApp, useExecutorOn, useProjectsOn, type SearchFilter } from "../store";
 import { copyText, t3, threadKey } from "../lib/t3";
 import { executorApi, type ExecutorApp } from "../lib/executor";
 import { cycleFilter, parseQuery, scoreMatch, shortcutLabel, type Searchable } from "../lib/commandPalette";
@@ -201,7 +201,7 @@ export function SearchDialog() {
     add("new-room", { title: t("nav.newRoom"), detail: t("nav.newRoomDetail"), icon: Users, keywords: "create add group", run: () => openDialog({ kind: "room" }) });
     add("settings", { title: t("nav.commandPalette.actionOpenSettings"), detail: t("settings.title"), icon: Settings, shortcut: "mod+,", keywords: "preferences options", quick: true, run: () => openDialog("settings") });
     add("vault", { title: t("nav.commandPalette.actionOpenVault"), detail: "Settings · Logins and contact info", icon: Vault, keywords: "passwords logins secrets", run: () => useApp.setState({ dialog: "settings", settingsPane: "vault" }) });
-    if (executorOn) add("connect-apps", { title: "Connect Apps", detail: t("nav.connectAppsDesc"), icon: Grid2x2Plus, keywords: "integrations executor", run: () => openDialog("connect-apps") });
+    add("apps", { title: t("nav.apps"), detail: t("nav.appsDesc"), icon: LayoutGrid, keywords: "integrations connect connectors mcp servers executor plugins", run: openApps });
     add("map", { title: t("nav.commandPalette.actionOpenBotMap"), detail: t("nav.botMapDesc"), icon: MapIcon, keywords: "graph", run: openBotMap });
     if (projectsOn) add("projects", { title: t("nav.commandPalette.actionOpenProjects"), detail: "Projects board", icon: FolderKanban, keywords: "board kanban", run: () => openProjects() });
     if (!(typeof matchMedia === "function" && matchMedia(MOBILE_LAYOUT_QUERY).matches)) add("sidebar", { title: t("nav.commandPalette.actionToggleSidebar"), detail: sidebarCompact ? t("nav.commandPalette.actionShowFullSidebar") : t("nav.commandPalette.actionNarrowSidebar"), icon: PanelLeft, shortcut: "mod+b", keywords: "hide show expand", quick: true, run: () => { close(); setSidebarCompact(!sidebarCompact); } });
@@ -302,7 +302,7 @@ export function SearchDialog() {
     }
     if (result.kind === "work") { selectThread(result.bot, result.threadId, true); return; }
     if (result.kind === "file") { setResource(result); return; }
-    if (result.kind === "app") { openDialog("connect-apps"); return; }
+    if (result.kind === "app") { openApps(); return; }
     if (result.kind === "room") { showRoom(result.room.id); return; }
     if (result.kind === "message") void navigateSearchHit(result.bot, { threadId: result.threadId, messageId: result.messageId, query: needle }).catch((error: Error) => toast(error.message));
     else if (result.bot.mainThreadId) { selectThread(result.bot, result.bot.mainThreadId, true); if (result.kind === "routine") useApp.setState({ detailsOpen: true, detailsTab: "details" }); }
@@ -396,7 +396,7 @@ function ResultIcon({ result: r }: { result: Result }) {
   if (r.kind === "action") return <span className={tile}><r.icon size={16} /></span>;
   if (r.kind === "model") return <span className={tile}><Sparkles size={16} /></span>;
   if (r.kind === "file") return <span className={tile}><FileText size={16} /></span>;
-  if (r.kind === "app") return <span className={tile}><Grid2x2Plus size={16} /></span>;
+  if (r.kind === "app") return <span className={tile}><LayoutGrid size={16} /></span>;
   if (r.kind === "routine") return <span className={tile}><Clock size={16} /></span>;
   return <Avatar shape={r.bot.shape} color={r.bot.color} picture={r.bot.avatarImage} petdex={r.bot.avatarPetdex} size={30} />;
 }

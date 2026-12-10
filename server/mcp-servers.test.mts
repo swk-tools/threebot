@@ -364,3 +364,17 @@ test("an icons request never waits long on a T3 that doesn't answer", async () =
   assert.deepEqual(await mcp.icons(), { icons: {} });
   assert.ok(Date.now() - started < 6000, `answered in ${Date.now() - started} ms`);
 });
+
+test("a Bot's own list never shows the bot or executor servers Threebot writes for it", async () => {
+  const t3 = fakeT3({ projectSettingsOverrides: { 'project-main': { mcpServers: {
+    bot: { enabled: true, transport: { type: 'http', url: 'http://127.0.0.1:3000/mcp/bot', headers: [] } },
+    executor: { enabled: true, transport: { type: 'http', url: 'https://app.executor.sh/mcp', headers: [] } },
+    docs: { enabled: true, transport: { type: 'http', url: 'https://docs.test/mcp', headers: [] } },
+  } } } });
+  const mcp = createMcpServers({ rpc: t3.rpc, mcpTool: async () => ({}) });
+  const list = await mcp.list();
+  assert.deepEqual(Object.keys(list.projects['project-main']), ['docs']);
+  // Saving another server for the Bot keeps both of Threebot's own entries in T3.
+  await mcp.saveProject('project-main', 'work', { url: 'https://work.test/mcp' });
+  assert.deepEqual(Object.keys(t3.settings.projectSettingsOverrides['project-main'].mcpServers).sort(), ['bot', 'docs', 'executor', 'work']);
+});

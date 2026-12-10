@@ -83,7 +83,6 @@ export function DetailsOverviewTab({
           </button>
         </div>
       )}
-      {!showRoutines && !archived && <ConnectedAppsSection bot={bot} />}
       {!showRoutines && !archived && threadId === bot.mainThreadId && <BotMcpSection bot={bot} />}
       {!showRoutines && !archived && (threadId === bot.mainThreadId || threadId === botMainThreadKey(bot)) && <BotMachineSection bot={bot} />}
       {!showRoutines && !archived && threadId === bot.mainThreadId && <CodingWorkSection bot={bot} />}
@@ -103,38 +102,6 @@ export function DetailsOverviewTab({
       )}
     </>
   );
-}
-
-/** Executor's own approval, not a T3 permission mode: it decides whether app writes wait for the Bot. */
-export function ConnectedAppsSection({ bot }: { bot: Bot }) {
-  const t = useT();
-  const executorUrl = useApp((s) => s.executorUrl);
-  const [busy, setBusy] = useState(false);
-  if (!executorUrl) return null;
-  const automatic = bot.executorApproval === "automatic";
-  const titleId = `connected-apps-title-${bot.slug}`;
-  const noteId = `${titleId}-note`;
-  const change = async (on: boolean) => {
-    if (busy) return;
-    setBusy(true);
-    try { await updateBot(bot.slug, { executorApproval: on ? "automatic" : "ask" }); }
-    catch (error) { toast(error instanceof Error ? error.message : "Couldn't change app approval"); }
-    finally { setBusy(false); }
-  };
-  return <div className="details-connected-apps"><DetailsSection title={t("bots.details.connectedAppsTitle")}>
-    <div className="rounded-2xl bg-card px-3.5 py-3">
-      <div className="flex items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <div id={titleId} className="text-[17px]">{t("bots.details.autoAppApprovalTitle")}</div>
-          <p id={noteId} className="mt-1 text-[12px] leading-relaxed text-muted">{t("bots.details.autoAppApprovalNote")}</p>
-        </div>
-        <Switch checked={automatic} onChange={(on) => void change(on)} labelledBy={titleId} describedBy={noteId} busy={busy} disabled={busy} />
-      </div>
-      <p className={`mt-3 text-[13px] leading-relaxed ${automatic ? "text-attention" : "text-muted"}`}>{automatic
-        ? t("bots.details.autoAppApprovalOn", { bot: bot.name })
-        : t("bots.details.autoAppApprovalOff", { bot: bot.name })}</p>
-    </div>
-  </DetailsSection></div>;
 }
 
 /** Which model answers here. Lives with the Bot's other settings rather than in the writing row. */

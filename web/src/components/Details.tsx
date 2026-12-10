@@ -11,7 +11,7 @@ import { ComputerScreen, DesktopCard, useBotTabs, useDesktop } from "./Computer"
 import type { Bot } from "../lib/types";
 import { chatDraft } from "../lib/chatDrafts";
 import { taskForBot } from "../lib/routineAlerts";
-import { AvatarDialog, ConnectedAppsSection, DetailsOverviewTab } from "./details/DetailsOverviewTab";
+import { AvatarDialog, DetailsOverviewTab } from "./details/DetailsOverviewTab";
 import { RoutineDetail, RoutineRow } from "./details/DetailsRoutinesTab";
 import { DetailsMemoryTab } from "./details/DetailsMemoryTab";
 import { DetailsInstructionsTab } from "./details/DetailsInstructionsTab";
@@ -19,7 +19,7 @@ import { DetailsLibraryTab } from "./details/DetailsLibraryTab";
 import { useT } from "../i18n";
 
 export { scheduleText } from "../lib/routines";
-export { AvatarDialog, ConnectedAppsSection, RoutineDetail, RoutineRow };
+export { AvatarDialog, RoutineDetail, RoutineRow };
 
 /**
  * The five sections of the Details panel. At narrow panel widths the inactive tabs show only

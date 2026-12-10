@@ -532,7 +532,7 @@ async function persistSettings(patch: Partial<Settings>) {
   }
   set({ settings: next });
   // Settings → Labs → Executor decides whether the gateway hands out Executor's address (chat Connect cards, app approval).
-  if ((next.beta?.executor === true) !== executorBefore) void api.config().then((config) => set({ executorUrl: config.executorUrl ?? null }), () => {});
+  if ((next.beta?.executor === true) !== executorBefore) void api.config().then((config) => set({ executorUrl: config.executorUrl ?? null, executorConfigured: config.executorConfigured === true }), () => {});
   if ("autoReview" in patch) {
     const mode = runtimeMode();
     await Promise.all(

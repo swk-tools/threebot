@@ -79,7 +79,7 @@ Installing the app and receiving notifications on a phone need HTTPS.
 
 ## Connected apps
 
-Connect apps with MCP servers in **Settings → MCP servers**: add any server, or pick a suggested connector (Tuyo, GitHub, Notion) and sign in with your own account. T3 Code keeps the server and the agents hold the sign-in ([mcp.md](mcp.md)). Bots can also use the browser and tokens from the Vault.
+Connect apps in **Settings → Apps**: pick one in Browse (Notion, GitHub, Linear and more) and sign in with your own account, or **Add custom MCP…**. T3 Code keeps the server and the agents hold the sign-in ([mcp.md](mcp.md)). Bots can also use the browser and tokens from the Vault.
 
 [Executor](https://executor.sh) is a Labs feature for people who already run it. Set the `EXECUTOR_*` values in `.env` (self-hosted or cloud), then switch on **Settings → Labs → Executor connected apps**. Bots then also reach your apps through Executor, which holds those credentials. An install that had Executor configured before it moved to Labs keeps it on.
 

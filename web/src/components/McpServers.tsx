@@ -1,25 +1,21 @@
-// MCP servers: Settings → MCP servers (every Bot, on this machine or any paired one), a Bot's own list in
-// Details, the add/edit sheet and T3's sign-ins. Secrets are write-only: a stored one shows as "Stored"
+// MCP servers, the pieces Settings → Apps (components/AppsPane.tsx) is built from: one machine's list, a Bot's
+// own list in Details (Apps), the add/edit sheet and T3's sign-ins. Secrets are write-only: a stored one shows as "Stored"
 // with Replace, never its value.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Copy, Download, ExternalLink, KeyRound, Lock, Plus, RefreshCw, Store, Trash2, TriangleAlert } from "lucide-react";
+import { Copy, ExternalLink, KeyRound, Lock, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { Group } from "./SettingsParts";
 import { McpServerIcon, useMcpIcons } from "./McpServerIcon";
-import { McpGatewayBanner } from "./McpGatewayBanner";
-import { ImportWorkspaceDialog } from "./ImportWorkspaceDialog";
-import { CatalogStore } from "./CatalogStore";
 import { Modal, Pill, Spinner, Switch } from "./ui";
-import { loadMachines, toast, useApp } from "../store";
+import { loadMachines, toast, updateBot, useApp } from "../store";
+import { useT } from "../i18n";
 import type { Bot, Machine, TurnItem } from "../lib/types";
-import { asInput, botsOnMachine, gatewaySignIn, markSignedIn, mcpApi, notifyMcpChange, onMcpChange, serverSummary, signInNotices, withoutSecrets, type McpEffective, type McpList, type McpServer, type McpServerInput, type McpSignInNotice, type McpValueInput } from "../lib/mcp";
-import { SUGGESTED_MCP_SERVERS, freeName, savedAs, type SuggestedMcpServer } from "../../../shared/suggested-mcp-servers.mts";
-import { safeMcpIcon } from "../../../shared/mcp-icon.mts";
-import { ANTIGRAVITY_SIGN_IN_NOTE, PI_BOT_EMPTY, PI_BOT_NOTE, PI_PANE_HINT, PI_PANE_NOTE, botHarness, botsOnPi, canSignInThroughT3, readsOwnMcpFile } from "../lib/mcpCompatibility";
+import { asInput, gatewaySignIn, markSignedIn, mcpApi, notifyMcpChange, onMcpChange, serverSummary, signInNotices, withoutSecrets, type McpEffective, type McpList, type McpServer, type McpServerInput, type McpSignInNotice, type McpValueInput } from "../lib/mcp";
+import { ANTIGRAVITY_SIGN_IN_NOTE, PI_BOT_EMPTY, PI_BOT_NOTE, botHarness, canSignInThroughT3, readsOwnMcpFile } from "../lib/mcpCompatibility";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
 
 /** One machine's servers: this machine's, or a paired machine's by `environmentId`. */
-function useMcpList(environmentId?: string) {
+export function useMcpList(environmentId?: string) {
   const [state, setState] = useState<{ environmentId?: string; list: McpList | null; error: string }>({ list: null, error: "" });
   const latest = useRef(0);
   // Only the newest answer counts: reloads can overlap and finish out of order.
@@ -35,7 +31,7 @@ function useMcpList(environmentId?: string) {
 }
 
 /** The machines whose servers can be changed from here: this one, and every online machine paired directly. */
-function useMcpMachines(): Machine[] {
+export function useMcpMachines(): Machine[] {
   const machines = useApp((s) => s.machines);
   useEffect(() => { if (!machines) void loadMachines(); }, [machines]);
   return useMemo(() => (machines ?? []).filter((machine) => machine.local || (machine.route === "direct" && machine.status === "online")), [machines]);
@@ -49,7 +45,7 @@ function useLocalEnvironmentId(): string | undefined {
 }
 
 /** Sign-in notices in the given threads' loaded items, newest per server, minus the ones signed in since. */
-function useSignInNotices(threadIds: (string | null)[]) {
+export function useSignInNotices(threadIds: (string | null)[]) {
   const threadData = useApp((s) => s.threadData);
   const [signedIn, setSignedIn] = useState(0);
   useEffect(() => onMcpChange(() => setSignedIn((n) => n + 1)), []);
@@ -61,151 +57,8 @@ function useSignInNotices(threadIds: (string | null)[]) {
   return { notices };
 }
 
-// ---------- Settings → MCP servers ----------
-export function McpServersPane() {
-  const bots = useApp((s) => s.bots);
-  const connection = useApp((s) => s.connection);
-  const machines = useMcpMachines();
-  const [picked, setPicked] = useState<string | null>(null);
-  // A picked machine that went offline or was unpaired falls back to this one.
-  const remote = machines.find((machine) => !machine.local && machine.environmentId === picked);
-  const environmentId = remote?.environmentId;
-  const { list, error, reload } = useMcpList(environmentId);
-  const foundIcons = useMcpIcons(environmentId);
-  // Sign-in notices come from this machine's conversations.
-  const { notices: ownNotices } = useSignInNotices(Object.values(bots).map((bot) => bot.mainThreadId));
-  const notices = remote ? [] : ownNotices;
-  const [editing, setEditing] = useState<{ name: string | null; copy?: { name: string; server: McpServer }; note?: string } | null>(null);
-  const [importingAgents, setImportingAgents] = useState(false);
-  const [view, setView] = useState<"installed" | "catalog">("installed");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [signingIn, setSigningIn] = useState<string | null>(null);
-  const localId = machines.find((machine) => machine.local)?.environmentId;
-  const targets = useMemo(() => botsOnMachine(Object.values(bots), environmentId, localId), [bots, environmentId, localId]);
-  const providers = useApp((s) => s.providers);
-  const threads = useApp((s) => s.threads);
-  const projects = useApp((s) => s.projects);
-  // Only this machine's provider list is readable here, so a Bot on another machine can't be confirmed on Pi.
-  const piBots = useMemo(() => (remote ? [] : botsOnPi(targets, providers, localId, { threads, projects })), [remote, targets, providers, localId, threads, projects]);
-  const noticeHarness = (notice: McpSignInNotice) => {
-    const owner = Object.values(bots).find((bot) => bot.mainThreadId === notice.threadId);
-    if (!owner) return undefined;
-    const resolved = botHarness(owner, { providers, localId, threads, projects });
-    return resolved.known ? resolved.driver : undefined;
-  };
-  // An open sheet belongs to the machine it was opened for, whether it was switched away from or went offline.
-  useEffect(() => { setEditing(null); setSigningIn(null); }, [environmentId]);
-  const switcher = machines.length > 1 && <MachineSwitcher machines={machines} selected={environmentId} onSelect={setPicked} />;
-  if (!list) return <>{switcher}{error ? <p role="alert" className="px-1 text-[13px] text-danger">{error}</p> : <div role="status" className="grid h-32 place-items-center"><Spinner /></div>}</>;
-  if (!list.supported) return <>{switcher}<Unsupported machine={remote?.label} /></>;
-  const names = Object.keys(list.servers).sort();
-  // T3's own icon for a server wins over one the gateway found on its site.
-  const icons = { ...foundIcons, ...list.icons };
-  const directPeers = machines.filter((machine) => !machine.local);
-  const toggle = async (name: string, on: boolean) => {
-    setBusy(name);
-    try { await mcpApi.save(name, asInput(list.servers[name], on), environmentId); await reload(); }
-    catch (e) { toast(errorText(e, "Couldn't change the server")); }
-    finally { setBusy(null); }
-  };
-  const signOut = async (name: string) => {
-    setBusy(name);
-    try { await mcpApi.gatewaySignOut(name, environmentId); toast(`Signed out of ${name}`); await reload(); }
-    catch (e) { toast(errorText(e, "Couldn't sign out")); }
-    finally { setBusy(null); }
-  };
-  const syncFleet = async () => {
-    setSyncing(true);
-    try {
-      const { results } = await mcpApi.sync();
-      const ok = results.filter((r) => !r.error);
-      const missing = ok.flatMap((r) => r.needsSecrets.map((s) => `${s} on ${r.label}`));
-      toast(missing.length
-        ? `Synced MCP servers to ${ok.length} machine${ok.length === 1 ? "" : "s"}. Enter secrets for: ${missing.join(", ")}.`
-        : `Synced MCP servers to ${ok.length} machine${ok.length === 1 ? "" : "s"}.`);
-    } catch (e) {
-      toast(errorText(e, "Couldn't sync MCP servers"));
-    } finally {
-      setSyncing(false);
-    }
-  };
-  return <>
-    {switcher}
-    <div role="tablist" aria-label="MCP servers views" className="mb-4 inline-flex items-center gap-1 rounded-full bg-card p-1 text-[13px]">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={view === "installed"}
-        onClick={() => setView("installed")}
-        className={`h-8 rounded-full px-3.5 font-medium transition-colors ${view === "installed" ? "bg-elevated text-fg shadow-xs" : "text-muted hover:text-fg"}`}
-      >
-        Installed ({names.length})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={view === "catalog"}
-        onClick={() => setView("catalog")}
-        className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 font-medium transition-colors ${view === "catalog" ? "bg-elevated text-fg shadow-xs" : "text-muted hover:text-fg"}`}
-      >
-        <Store size={13} aria-hidden="true" /> Browse Catalog
-      </button>
-    </div>
-    {view === "catalog" ? (
-      <CatalogStore
-        compact
-        installedServerNames={names}
-        environmentId={environmentId}
-        onInstallConnector={async (connector, input) => {
-          const serverName = freeName(connector.id, names);
-          await mcpApi.save(serverName, input, environmentId);
-          notifyMcpChange();
-          await reload();
-        }}
-      />
-    ) : <>
-    {!remote && connection === "open" && <McpGatewayBanner className="mb-3" onEnabled={() => void reload()} />}
-    <SignInBanners notices={notices} icons={icons} harness={noticeHarness} />
-    <Group title={remote ? `Available to Bots on ${remote.label}` : "Available to Bots"}>
-      {names.length === 0 && <p className="px-4 py-3.5 text-[13px] text-muted">{remote ? `No MCP servers on ${remote.label} yet.` : "No MCP servers yet. Add one to give your Bots its tools."}</p>}
-      {names.map((name) => {
-        const gateway = gatewaySignIn(list, name);
-        return <ServerRow key={name} name={name} icon={icons[name]} command={list.servers[name].command !== undefined} summary={serverSummary(list.servers[name])} tag={[exceptions(list, name, targets), gateway ? (gateway === "signed-in" ? "MCP Gateway · signed in" : "MCP Gateway") : undefined].filter(Boolean).join(" · ") || undefined} enabled={list.servers[name].enabled} busy={busy === name}
-          needsSignIn={notices.some((notice) => notice.server === name)} onOpen={() => setEditing({ name })} onToggle={(on) => void toggle(name, on)}>
-          {gateway === "signed-out" && <Pill variant="soft" disabled={busy === name} onClick={() => setSigningIn(name)} aria-label={`Sign in to ${name}`}>Sign in</Pill>}
-          {gateway === "signed-in" && <button type="button" disabled={busy === name} onClick={() => void signOut(name)} aria-label={`Sign out of ${name}`}
-            className="flex min-h-9 shrink-0 items-center px-1 text-[12.5px] text-muted underline-offset-2 hover:text-fg hover:underline disabled:opacity-40">Sign out</button>}
-        </ServerRow>;
-      })}
-    </Group>
-    {piBots.length > 0 && <p className="mt-3 mb-3 px-1 text-[13px] leading-5 text-fg">{PI_PANE_NOTE}</p>}
-    <div className="flex flex-wrap items-center gap-2">
-      <Pill onClick={() => setEditing({ name: null })}><Plus size={14} /> Add server</Pill>
-      <Pill variant="soft" onClick={() => setView("catalog")}><Store size={13} /> Browse Catalog</Pill>
-      {!remote && (
-        <Pill variant="soft" onClick={() => setImportingAgents(true)}><Download size={13} /> Import from agents</Pill>
-      )}
-      {!remote && directPeers.length > 0 && names.length > 0 && (
-        <Pill variant="soft" disabled={syncing} onClick={() => void syncFleet()} title="Push these MCP server definitions to all online paired machines via T3 settings">
-          <RefreshCw size={13} /> {syncing ? "Syncing…" : `Sync to ${directPeers.length} machine${directPeers.length === 1 ? "" : "s"}`}
-        </Pill>
-      )}
-    </div>
-    <p className="mt-4 px-1 text-[12.5px] leading-5 text-muted">{remote ? `Bots on ${remote.label} get changes when their next session starts.` : piBots.length ? PI_PANE_HINT : "Bots get changes when their next session starts. Open a server to choose which Bots get it."}</p>
-    <SuggestedConnectors servers={list.servers} machine={remote?.label} onAdd={(entry) => setEditing({ name: null, copy: { name: freeName(entry.name, names), server: { enabled: true, url: entry.url } }, note: entry.note })} />
-    {!remote && <CopyFromMachine taken={names} onCopy={(copy) => setEditing({ name: null, copy })} />}
-    </>}
-    {editing && <ServerEditor note={editing.note} name={editing.name} icon={editing.name ? icons[editing.name] : undefined} initialName={editing.copy?.name} server={editing.name ? list.servers[editing.name] : editing.copy?.server} taken={names}
-      environmentId={environmentId} machine={remote?.label} targets={targets}
-      list={editing.name ? list : undefined} reload={reload} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
-    {signingIn && <GatewaySignInDialog key={`${environmentId ?? ""}:${signingIn}`} server={signingIn} icon={icons[signingIn]} environmentId={environmentId} onClose={() => setSigningIn(null)} />}
-    {importingAgents && <ImportWorkspaceDialog initialTab="mcp" onClose={() => { setImportingAgents(false); void reload(); }} />}
-  </>;
-}
-
 /** Whose servers the pane shows. Only there once a second machine can be managed. */
-function MachineSwitcher({ machines, selected, onSelect }: { machines: Machine[]; selected: string | undefined; onSelect: (environmentId: string | null) => void }) {
+export function MachineSwitcher({ machines, selected, onSelect }: { machines: Machine[]; selected: string | undefined; onSelect: (environmentId: string | null) => void }) {
   return <div role="radiogroup" aria-label="Machine" className="mb-4 flex gap-1 overflow-x-auto rounded-full bg-card p-1 text-[13px]">
     {machines.map((machine) => {
       const on = machine.local ? !selected : machine.environmentId === selected;
@@ -217,66 +70,19 @@ function MachineSwitcher({ machines, selected, onSelect }: { machines: Machine[]
   </div>;
 }
 
-type BotTarget = { bot: Bot; projectId: string };
+export type BotTarget = { bot: Bot; projectId: string };
 
 /** "Off for Beta" or "On for 2 Bots": the Bots on this machine that differ from the server's own switch. */
-function exceptions(list: McpList, name: string, targets: BotTarget[]) {
+export function exceptions(list: McpList, name: string, targets: BotTarget[]) {
   const on = list.servers[name].enabled;
   const differ = targets.filter(({ projectId }) => (list.projects[projectId]?.[name]?.enabled ?? on) !== on);
   if (!differ.length) return undefined;
   return `${on ? "Off" : "On"} for ${differ.length === 1 ? differ[0].bot.name : `${differ.length} Bots`}`;
 }
 
-// ---------- Suggested connectors ----------
-/**
- * Official remote MCP servers offered as a one-click Add (shared/suggested-mcp-servers.mts). Add only fills in
- * the add-server form with a name and URL; nothing is saved until Verify & save, and sign-in is the user's own.
- * One already saved under any name shows as added instead.
- */
-function SuggestedConnectors({ servers, machine, onAdd }: { servers: Record<string, McpServer>; machine?: string; onAdd: (entry: SuggestedMcpServer) => void }) {
-  const icons = useSuggestedIcons();
-  return <div className="mt-6"><Group title="Suggested connectors">
-    {SUGGESTED_MCP_SERVERS.map((entry) => {
-      const saved = savedAs(entry, servers);
-      return <div key={entry.name} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 last:border-0">
-        <McpServerIcon icon={icons[entry.name]} />
-        <span className="min-w-0 flex-1 basis-40">
-          <span className="block text-[13.5px]">{entry.title}</span>
-          <span className="block text-[12.5px] leading-5 text-muted">{entry.description}</span>
-          <span className="block truncate font-mono text-[12px] text-muted">{entry.url}</span>
-        </span>
-        {saved
-          ? <span className="ml-auto shrink-0 text-[12.5px] text-muted">{saved === entry.name ? "Added" : `Added as ${saved}`}</span>
-          : <Pill variant="soft" className="ml-auto" onClick={() => onAdd(entry)} aria-label={`Add ${entry.title}${machine ? ` on ${machine}` : ""}`}><Plus size={13} /> Add</Pill>}
-      </div>;
-    })}
-  </Group>
-  <p className="mt-2 px-1 text-[12.5px] leading-5 text-muted">Nothing here is added until you save it. Each one asks you to sign in with your own account.</p></div>;
-}
-
-/** The suggested connectors' logos, checked again here. Read once per page: they don't depend on the machine. */
-let suggestedIcons: Promise<Record<string, string>> | null = null;
-function loadSuggestedIcons(): Promise<Record<string, string>> {
-  return suggestedIcons ??= mcpApi.suggestedIcons().then(
-    ({ icons }) => Object.fromEntries(Object.entries(icons ?? {}).flatMap(([name, icon]) => { const safe = safeMcpIcon(icon); return safe ? [[name, safe]] : []; })),
-    // A failed read is asked again the next time the list shows.
-    () => { suggestedIcons = null; return {}; });
-}
-
-/** The suggested connectors' logos by name; `{}` until the gateway answers. */
-function useSuggestedIcons(): Record<string, string> {
-  const [icons, setIcons] = useState<Record<string, string>>({});
-  useEffect(() => {
-    let live = true;
-    void loadSuggestedIcons().then((found) => { if (live) setIcons(found); });
-    return () => { live = false; };
-  }, []);
-  return icons;
-}
-
 // ---------- Copy a server from a linked machine ----------
 /** Another machine's servers through T3's link. Only the definition comes over; secrets are entered again here. */
-function CopyFromMachine({ taken, onCopy }: { taken: string[]; onCopy: (copy: { name: string; server: McpServer }) => void }) {
+export function CopyFromMachine({ taken, onCopy }: { taken: string[]; onCopy: (copy: { name: string; server: McpServer }) => void }) {
   const machines = useApp((s) => s.machines);
   const [open, setOpen] = useState<string | null>(null);
   const [servers, setServers] = useState<Record<string, McpServer> | null | "unsupported">(null);
@@ -296,7 +102,7 @@ function CopyFromMachine({ taken, onCopy }: { taken: string[]; onCopy: (copy: { 
   const linked = (machines ?? []).filter((machine) => !machine.local && machine.route !== "none");
   if (!linked.length) return null;
   const show = (environmentId: string) => setOpen(open === environmentId ? null : environmentId);
-  return <div className="mt-6"><Group title="Copy from another machine">
+  return <div><Group>
     {linked.map((machine) => <div key={machine.environmentId} className="border-b border-line last:border-0">
       <button type="button" onClick={() => show(machine.environmentId)} aria-expanded={open === machine.environmentId} className="flex w-full items-center px-4 py-3 text-left text-[13.5px]">
         <span className="flex-1">{machine.label}</span><span className="text-[12.5px] text-muted">{open === machine.environmentId ? "Hide" : "Show servers"}</span>
@@ -317,12 +123,12 @@ function CopyFromMachine({ taken, onCopy }: { taken: string[]; onCopy: (copy: { 
   </Group></div>;
 }
 
-function Unsupported({ machine }: { machine?: string }) {
+export function Unsupported({ machine }: { machine?: string }) {
   return <p className="px-1 text-[13px] leading-5 text-muted">{machine ? `T3 Code on ${machine} can't manage MCP servers. Update it there to add servers.` : "This T3 Code can't manage MCP servers. Update T3 Code to add servers here."}</p>;
 }
 
 /** `children` sit between the server and its switch: the gateway's Sign in or Sign out. */
-function ServerRow({ name, icon, command, summary, tag, enabled, busy, needsSignIn, onOpen, onToggle, children }: {
+export function ServerRow({ name, icon, command, summary, tag, enabled, busy, needsSignIn, onOpen, onToggle, children }: {
   name: string; icon?: string; command?: boolean; summary: string; tag?: string; enabled: boolean; busy?: boolean; needsSignIn?: boolean; onOpen?: () => void; onToggle: (on: boolean) => void; children?: React.ReactNode;
 }) {
   const labelId = useId();
@@ -374,7 +180,8 @@ export function BotMcpSection({ bot }: { bot: Bot }) {
     mcpApi.effective(projectId).then((value) => { if (live) setEffective({ list, projectId, servers: value.servers }); }, () => {});
     return () => { live = false; };
   }, [projectId, list]);
-  if (!projectId || (list && !list.supported)) return null;
+  const approval = <AppApprovalRow bot={bot} />;
+  if (!projectId || (list && !list.supported)) return <AppsCard>{approval}</AppsCard>;
   const own = list?.projects[projectId] ?? {};
   const rows = list ? [...new Set([...Object.keys(list.servers), ...Object.keys(own)])].sort().flatMap((name) => {
     const local = own[name], global = list.servers[name];
@@ -396,21 +203,64 @@ export function BotMcpSection({ bot }: { bot: Bot }) {
     finally { setBusy(null); }
   };
   return <div className="details-mcp mb-5">
-    <div className="mb-1.5 flex items-center px-1 text-[12.5px] text-muted">MCP servers
-      <button onClick={() => setEditing({ name: null })} disabled={!list} aria-label={`Add an MCP server for ${bot.name}`} className="ml-auto flex min-h-9 items-center gap-1 text-fg disabled:opacity-40"><Plus size={14} /> Add</button>
+    <div className="mb-1.5 flex items-center px-1 text-[12.5px] text-muted"><AppsTitle />
+      <button onClick={() => setEditing({ name: null })} disabled={!list} aria-label={`Add a custom MCP server for ${bot.name}`} className="ml-auto flex min-h-9 items-center gap-1 text-fg disabled:opacity-40"><Plus size={14} /> Add</button>
     </div>
     {pi && <p className="mb-2.5 px-1 text-[12.5px] leading-5 text-fg"><TriangleAlert size={13} className="mr-1.5 inline-block align-[-2px] text-attention" aria-hidden="true" />{PI_BOT_NOTE}</p>}
     {!harness.known && <p className="mb-2.5 px-1 text-[12.5px] leading-5 text-muted">{harness.note}</p>}
     <SignInBanners notices={notices} icons={icons} harness={harness.known ? () => harness.driver : undefined} />
     <div className="overflow-hidden rounded-2xl bg-card">
       {!list && (error ? <p role="alert" className="px-3.5 py-3 text-[13px] text-danger">{error}</p> : <div role="status" className="grid h-16 place-items-center"><Spinner /></div>)}
-      {list && rows.length === 0 && <p className="px-3.5 py-3 text-[13px] text-muted">{pi ? PI_BOT_EMPTY : `No MCP servers. Add one for ${bot.name}, or for every Bot in Settings.`}</p>}
+      {list && rows.length === 0 && <p className="px-3.5 py-3 text-[13px] text-muted">{pi ? PI_BOT_EMPTY : `No apps yet. Add a custom MCP server for ${bot.name}, or connect apps for every Bot in Settings → Apps.`}</p>}
       {rows.map((row) => <ServerRow key={row.name} name={row.name} icon={icons[row.name]} command={row.server.command !== undefined} summary={serverSummary(row.server)} tag={row.ownServer ? `${bot.name} only` : undefined}
         enabled={row.enabled} busy={busy === row.name} needsSignIn={notices.some((notice) => notice.server === row.name)}
         onOpen={row.ownServer ? () => setEditing({ name: row.name }) : undefined} onToggle={(on) => void change(row, on)} />)}
+      {approval}
     </div>
     {editing && <ServerEditor projectId={projectId} botName={bot.name} name={editing.name} icon={editing.name ? icons[editing.name] : undefined} server={editing.name ? own[editing.name] : undefined}
       taken={rows.map((row) => row.name)} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
+  </div>;
+}
+
+function AppsTitle() { const t = useT(); return <>{t("bots.details.appsTitle")}</>; }
+
+/** A Bot's Apps card with nothing but the approval row: no MCP servers can be read for it here. */
+function AppsCard({ children }: { children: React.ReactNode }) {
+  const executorUrl = useApp((s) => s.executorUrl);
+  if (!executorUrl) return null;
+  return <div className="details-mcp mb-5"><div className="mb-1.5 px-1 text-[12.5px] text-muted"><AppsTitle /></div><div className="overflow-hidden rounded-2xl bg-card">{children}</div></div>;
+}
+
+/**
+ * Executor's own approval, not a T3 permission mode: whether hosted-app writes wait for the Bot. The last row
+ * of a Bot's Apps card, there only while Executor is on.
+ */
+export function AppApprovalRow({ bot }: { bot: Bot }) {
+  const t = useT();
+  const executorUrl = useApp((s) => s.executorUrl);
+  const [busy, setBusy] = useState(false);
+  const titleId = useId();
+  if (!executorUrl) return null;
+  const automatic = bot.executorApproval === "automatic";
+  const noteId = `${titleId}-note`;
+  const change = async (on: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try { await updateBot(bot.slug, { executorApproval: on ? "automatic" : "ask" }); }
+    catch (error) { toast(error instanceof Error ? error.message : "Couldn't change app approval"); }
+    finally { setBusy(false); }
+  };
+  return <div className="details-app-approval px-4 py-3">
+    <div className="flex items-center gap-3">
+      <div className="min-w-0 flex-1">
+        <div id={titleId} className="text-[13.5px]">{t("bots.details.autoAppApprovalTitle")}</div>
+        <p id={noteId} className="mt-0.5 text-[12px] leading-relaxed text-muted">{t("bots.details.autoAppApprovalNote")}</p>
+      </div>
+      <Switch checked={automatic} onChange={(on) => void change(on)} labelledBy={titleId} describedBy={noteId} busy={busy} disabled={busy} />
+    </div>
+    <p className={`mt-2 text-[12.5px] leading-relaxed ${automatic ? "text-attention" : "text-muted"}`}>{automatic
+      ? t("bots.details.autoAppApprovalOn", { bot: bot.name })
+      : t("bots.details.autoAppApprovalOff", { bot: bot.name })}</p>
   </div>;
 }
 
@@ -426,7 +276,7 @@ function variablesOf(values: McpServer["env"] = {}): Variable[] {
 }
 
 /** `environmentId` and `machine` name a paired machine whose T3 takes the server; `targets` are the Bots it can be switched for. */
-function ServerEditor({ name: existing, icon, initialName, server, taken, list, reload, projectId, botName, environmentId, machine, targets, note, onClose, onSaved }: {
+export function ServerEditor({ name: existing, icon, initialName, server, taken, list, reload, projectId, botName, environmentId, machine, targets, note, onClose, onSaved }: {
   name: string | null; icon?: string; initialName?: string; note?: string; server?: McpServer; taken: string[]; list?: McpList; reload?: () => Promise<void>; projectId?: string; botName?: string;
   environmentId?: string; machine?: string; targets?: BotTarget[]; onClose: () => void; onSaved: () => void;
 }) {
@@ -519,7 +369,7 @@ function ServerEditor({ name: existing, icon, initialName, server, taken, list, 
   return <Modal onClose={() => { if (!busy && !checking) onClose(); }} title={existing ? <ServerTitle icon={icon} command={server?.command !== undefined}>{machine ? `${existing} on ${machine}` : existing}</ServerTitle> : projectId ? `Add a server for ${botName}` : machine ? `Add an MCP server on ${machine}` : "Add an MCP server"} className="w-[min(560px,94vw)]">
     <form className="dialog-body flex flex-1 flex-col gap-4 p-4 sm:p-5" onSubmit={(e) => { e.preventDefault(); if (ready && !busy && !checking) void save(); }}>
       <fieldset disabled={busy || checking} className="contents">
-      {!existing && <Field label="Name" hint={nameError || "Agents see its tools as mcp__name__tool."} error={Boolean(nameError)}>
+      {!existing && <Field label="Name" hint={nameError || "The name your Bots know it by."} error={Boolean(nameError)}>
         <input autoFocus value={name} onChange={(e) => setName(e.target.value.trim())} placeholder="work-docs" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="settings-input w-full" />
       </Field>}
       <div role="radiogroup" aria-label="Server type" className="flex gap-1 rounded-full bg-card p-1 text-[13px]">
@@ -635,7 +485,7 @@ function ServerTitle({ icon, command, children }: { icon?: string; command?: boo
 
 // ---------- Sign-in ----------
 /** `harness` resolves a notice's owning Bot harness when known: Antigravity's session can't take T3's sign-in. */
-function SignInBanners({ notices, icons, harness }: { notices: McpSignInNotice[]; icons: Record<string, string>; harness?: (notice: McpSignInNotice) => string | undefined }) {
+export function SignInBanners({ notices, icons, harness }: { notices: McpSignInNotice[]; icons: Record<string, string>; harness?: (notice: McpSignInNotice) => string | undefined }) {
   const [open, setOpen] = useState<McpSignInNotice | null>(null);
   if (!notices.length && !open) return null;
   return <div className="mb-4 flex flex-col gap-2">
@@ -742,7 +592,7 @@ export function McpSignInDialog({ notice, icon, onClose }: { notice: McpSignInNo
 }
 
 /** T3's Labs MCP Gateway: one sign-in per server and machine, which every session there then uses. */
-function GatewaySignInDialog({ server, icon, environmentId, onClose }: { server: string; icon?: string; environmentId?: string; onClose: () => void }) {
+export function GatewaySignInDialog({ server, icon, environmentId, onClose }: { server: string; icon?: string; environmentId?: string; onClose: () => void }) {
   const flow: SignInFlow = {
     start: () => mcpApi.gatewaySignInStart(server, environmentId),
     check: () => mcpApi.gateway(environmentId).then((gateway) => gatewaySignIn({ gateway }, server) === "signed-in"),

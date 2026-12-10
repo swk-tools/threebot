@@ -24,7 +24,7 @@ const bundle = await buildOnce({
     load: (id) => id === '\0mcp-verify-tests' ? `
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
-      export { McpServersPane } from ${JSON.stringify(`${src}components/McpServers.tsx`)};
+      export { AppsPane as McpServersPane } from ${JSON.stringify(`${src}components/AppsPane.tsx`)};
       export { useApp } from ${JSON.stringify(`${src}store.ts`)};` : undefined }],
   ssr: { noExternal: true }, build: { ssr: 'virtual:mcp-verify-tests', write: false },
 });

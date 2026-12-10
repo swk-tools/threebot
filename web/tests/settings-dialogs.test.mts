@@ -94,33 +94,59 @@ for (const [label, pane] of [["General", "general"], ["Computer", "computer"], [
   await click(labeled("Back")); assert.equal(useApp.getState().settingsPane, "overview"); assert.ok([...document.querySelectorAll("button")].some((button) => button.textContent.startsWith("Appearance")));
 });
 
-test("Executor's Connect apps is a Labs feature: hidden while off, back once Settings → Labs turns it on", async (t) => {
-  // The Labs pane reads the page's host (other profiles answer elsewhere).
+/** Settings → Apps' reads: no MCP servers here, the bundled catalog, and Executor as `executor` answers. */
+const appsRequests = (executor: (url: string, init) => Response | Promise<Response>) => async (url, init) => {
+  if (url === "/api/mcp") return Response.json({ supported: true, servers: {}, projects: {}, icons: {} });
+  if (url === "/api/mcp/icons") return Response.json({ icons: {} });
+  if (url.startsWith("/api/catalog")) return new Response("offline", { status: 503 });
+  if (url.startsWith("/api/executor")) return executor(url, init);
+  if (url === "/api/settings") { if (init.method === "PUT") settings = { ...settings, ...JSON.parse(init.body) }; return Response.json(settings); }
+  if (url === "/api/config") return Response.json({ botsRoot: "/example/bots", executorUrl: settings.beta.executor ? "https://executor.example" : null, executorConfigured: true });
+  return new Response("not here", { status: 404 });
+};
+const settleApps = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
+const openApps = async () => { useApp.setState({ settingsPane: "apps", machines: [] }); await render(); await settleApps(); };
+const tab = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((element) => element.textContent!.startsWith(name));
+
+test("Apps is one Settings category; old mcp links land on it; Labs no longer carries Executor", async (t) => {
   Object.defineProperty(globalThis, "location", { configurable: true, value: window.location });
   t.after(() => { delete (globalThis as { location?: unknown }).location; });
-  settings = { ...settings, beta: { projects: false } };
-  useApp.setState({ settings, executorUrl: null });
-  const route = handleRequest;
-  handleRequest = async (url, init) => url === "/api/config" ? Response.json({ botsRoot: "/example/bots", executorUrl: settings.beta.executor ? "https://executor.example" : null }) : route(url, init);
+  handleRequest = appsRequests(() => { throw new Error("Executor is not read while it isn't configured"); });
+  useApp.setState({ executorConfigured: false, machines: [] });
   await render();
-  assert.equal(button("Connect appsSearch plugins"), undefined, "no Connect apps link on the overview");
-  assert.ok(!document.querySelector("nav")!.textContent!.includes("Connect apps"), "nor in the categories");
+  assert.ok(button("AppsWhat your Bots can use, and their sign-ins"), "one Apps row on the overview");
+  assert.equal(button("Connect appsSearch plugins"), undefined);
+  assert.ok(button("Apps", document.querySelector("nav")));
+  assert.ok(!document.querySelector("nav")!.textContent!.includes("Connect apps"));
+  assert.ok(!document.querySelector("nav")!.textContent!.includes("MCP servers"));
   await click(button("Labs", document.querySelector("nav")));
-  const toggle = labeled("Executor connected apps");
-  assert.equal(toggle?.getAttribute("aria-checked"), "false");
-  await click(toggle);
-  await act(async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
-  assert.equal(settings.beta.executor, true, "the switch is saved on the server");
-  assert.equal(useApp.getState().settings.beta.executor, true);
-  assert.ok(document.querySelector("nav")!.textContent!.includes("Connect apps"));
-  assert.equal(useApp.getState().executorUrl, "https://executor.example", "the gateway's Executor address is read again, so chat Connect cards work without a reload");
+  assert.equal(labeled("Executor connected apps"), null, "Executor's switch left Labs");
+  await act(async () => useApp.setState({ settingsPane: "mcp" })); await settleApps();
+  assert.ok(tab("Connected (0)"), "an old Settings → MCP servers link opens Apps");
+  assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "no stacked sheet");
+  await click(tab("Browse")); await settleApps();
+  assert.ok(document.querySelector('[data-app="notion"]'), "the bundled catalog fills Browse offline");
+  assert.equal(labeled("Hosted apps (Executor)"), null, "nothing about Executor where it isn't configured");
+  assert.equal(document.body.textContent!.includes("Official Verified"), false, "no trust badges");
 });
 
-test("Connect apps is nested and Back preserves the Settings overview", async () => {
-  await render(); await click(button("Connect appsSearch plugins"));
-  assert.equal(document.querySelectorAll('[role="dialog"]').length, 2); assert.match(document.body.textContent, /Apps aren't set up yet/);
-  await click(labeled("Back", [...document.querySelectorAll('[role="dialog"]')].at(-1)));
-  assert.equal(document.querySelectorAll('[role="dialog"]').length, 1); assert.equal(useApp.getState().settingsPane, "overview");
+test("a configured Executor that is off is one switch at the end of Browse", async () => {
+  const route = appsRequests(() => Response.json({ configured: true, hasToken: true, connections: [] }));
+  handleRequest = (url, init) => url.startsWith("/api/executor/catalog") ? Response.json({ entries: [{ id: "gmail", name: "Gmail", description: "Mail", icon: null, auth: ["oauth"] }] }) : route(url, init);
+  settings = { ...settings, beta: { projects: false } };
+  useApp.setState({ settings, executorConfigured: true, executorUrl: null });
+  await openApps();
+  assert.ok(!requests.some((request) => request.url.startsWith("/api/executor")), "off: Executor isn't read");
+  assert.doesNotMatch(document.body.textContent!, /hosted|Executor/);
+  await click(tab("Browse")); await settleApps();
+  const toggle = labeled("Hosted apps (Executor)")!;
+  assert.equal(toggle.getAttribute("aria-checked"), "false");
+  assert.equal(document.querySelector('[data-app="gmail"]'), null);
+  await click(toggle); await settleApps();
+  assert.equal(settings.beta.executor, true, "the switch is saved on the server");
+  assert.equal(useApp.getState().executorUrl, "https://executor.example", "chat Connect cards work without a reload");
+  assert.equal(labeled("Hosted apps (Executor)")!.getAttribute("aria-checked"), "true");
+  assert.ok(document.querySelector('[data-app="gmail"][data-source="executor"]'), "hosted apps join Browse once on");
 });
 
 test("Settings → Bots imports a ZIP through the shared dialog and returns focus to the row", async () => {
@@ -1124,44 +1150,68 @@ test("computed dialog/grid constraints fit phone and landscape widths", async ()
   } finally { style.remove(); window.happyDOM.setWindowSize({ width: 390, height: 844 }); }
 });
 
-test("Connect apps distinguishes request failure from unconfigured state", async () => {
-  handleRequest = async () => Response.json({ error: "Service unavailable" }, { status: 503 });
-  await render(); await click(button("Connect appsSearch plugins"));
-  assert.match(document.body.textContent, /Couldn't load apps/);
-  assert.doesNotMatch(document.body.textContent, /Apps aren't set up yet/);
-  handleRequest = async () => Response.json({ configured: false });
-  await click(button("Retry")); assert.match(document.body.textContent, /Apps aren't set up yet/);
+test("Executor on without its token is one quiet notice in Connected, and a failed read can be retried", async () => {
+  let answer: () => Response = () => Response.json({ error: "Service unavailable" }, { status: 503 });
+  handleRequest = appsRequests(() => answer());
+  useApp.setState({ executorConfigured: true });
+  await openApps();
+  assert.match(document.body.textContent!, /Couldn't complete the apps request/);
+  answer = () => Response.json({ configured: true, hasToken: false });
+  await click(button("Retry")); await settleApps();
+  assert.match(document.body.textContent!, /Hosted apps are on, but Executor isn't signed in on this computer yet/);
+  assert.doesNotMatch(document.body.textContent!, /Apps aren't set up yet|Couldn't complete/);
+  assert.ok(tab("Connected (0)"));
 });
 
-test("app search keeps the current filter when the complete catalog arrives", async () => {
-  let resolveCatalog;
-  handleRequest = async (url) => {
-    if (url === "/api/executor") return Response.json({ configured: true, hasToken: true, connections: [] });
-    if (url.endsWith("search=")) return new Promise((resolve) => { resolveCatalog = resolve; });
+test("hosted apps merge into Connected and Browse, one card per app, with the local twin only behind its sheet", async () => {
+  const gmail = { id: "app_gmail", slug: "gmail", name: "Gmail", status: "connected", requirements: [{ id: "google", scope: "user", name: "Google account", cardinality: "one", accounts: [{ id: "me", name: "person@example.test", linked: true, signIn: "saved" }] }] };
+  const slack = { id: "app_slack", slug: "slack", name: "Slack", status: "needs-connection", requirements: [{ id: "slack", scope: "user", name: "Slack workspace", cardinality: "one", accounts: [] }] };
+  handleRequest = appsRequests((url, init) => {
+    if (url === "/api/executor") return Response.json({ configured: true, hasToken: true, connections: [gmail] });
+    if (url.startsWith("/api/executor/catalog")) return Response.json({ entries: [{ id: "gmail", name: "Gmail", description: "Mail", icon: null, auth: ["oauth"] }, { id: "slack", name: "Slack", description: "Team chat", icon: null, auth: ["oauth"] }] });
+    if (url === "/api/executor/install" && init.method === "POST") return Response.json({ app: slack });
+    if (url === "/api/executor/apps/app_slack") return Response.json({ app: slack });
+    if (url === "/api/executor/apps/app_gmail") return Response.json({ app: gmail });
     throw new Error(`Unexpected request: ${url}`);
-  };
-  await render(); await click(button("Connect appsSearch plugins"));
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 220)));
-  assert.equal(typeof resolveCatalog, "function");
-  await input(labeled("Search apps"), "new");
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 220)));
-  await act(async () => resolveCatalog(Response.json({ entries: [
-    { id: "old", name: "Old result", description: "Other app", icon: null, auth: [] },
-    { id: "new", name: "New result", description: "Current search", icon: null, auth: [] },
-  ] })));
-  assert.match(document.body.textContent, /New result/); assert.doesNotMatch(document.body.textContent, /Old result/);
+  });
+  useApp.setState({ executorConfigured: true });
+  await openApps();
+  const row = document.querySelector('[data-hosted-app="app_gmail"]')!;
+  assert.match(row.textContent!, /person@example\.test · hosted/);
+  assert.equal(row.querySelector('[role="switch"]'), null, "a hosted app has no switch");
+  assert.ok(labeled("Manage Gmail"));
+  assert.ok(tab("Connected (1)"));
+
+  await click(tab("Browse")); await settleApps();
+  assert.equal(document.querySelectorAll('[data-app="slack"]').length, 1, "one Slack, not the hosted one and the local one");
+  assert.equal(document.querySelector('[data-app="slack"]')!.getAttribute("data-source"), "executor");
+  assert.equal(document.querySelectorAll('[data-app="gmail"]').length, 1);
+  assert.equal(labeled("Manage Gmail")!.textContent, "Connected");
+  assert.equal(document.querySelector('[data-app="github"]')!.getAttribute("data-source"), "mcp", "official MCP servers stay MCP");
+  assert.doesNotMatch(document.body.textContent!, /api\.githubcopilot\.com/, "no address lines on cards");
+
+  await click(labeled("Connect Slack")); await settleApps();
+  assert.equal(requests.filter((request) => request.url === "/api/executor/install").length, 1);
+  const sheet = [...document.querySelectorAll('[role="dialog"]')].at(-1)!;
+  assert.match(sheet.textContent!, /Slack workspace/);
+  await click(button("Use local MCP instead", sheet)); await settleApps();
+  assert.match([...document.querySelectorAll('[role="dialog"]')].at(-1)!.textContent!, /Security Review · Slack/, "the local twin is reviewed before anything is saved");
+  assert.equal(requests.filter((request) => request.url.startsWith("/api/mcp/servers")).length, 0);
 });
 
-test("catalog failures offer Retry search without claiming no matches", async () => {
-  handleRequest = async (url) => url === "/api/executor" ? Response.json({ configured: true, hasToken: true, connections: [] }) : Response.json({ error: "Catalog unavailable" }, { status: 503 });
-  await render(); await click(button("Connect appsSearch plugins"));
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 220)));
-  assert.match(document.body.textContent, /Couldn't search apps/); assert.doesNotMatch(document.body.textContent, /No results match/);
-  handleRequest = async () => Response.json({ entries: [] }); await click(button("Retry search"));
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 220)));
-  assert.match(document.body.textContent, /No apps are available right now/); assert.doesNotMatch(document.body.textContent, /Couldn't search apps/);
-  await input(labeled("Search apps"), "sample");
-  assert.match(document.body.textContent, /No results match/);
+test("a T3 Code that can't manage MCP servers still shows its hosted apps", async () => {
+  const gmail = { id: "app_gmail", slug: "gmail", name: "Gmail", status: "connected", requirements: [] };
+  const hosted = appsRequests((url) => url === "/api/executor" ? Response.json({ configured: true, hasToken: true, connections: [gmail] })
+    : url.startsWith("/api/executor/catalog") ? Response.json({ entries: [{ id: "gmail", name: "Gmail", description: "Mail", icon: null, auth: ["oauth"] }] })
+    : Response.json({ app: gmail }));
+  handleRequest = (url, init) => url === "/api/mcp" ? Response.json({ supported: false, servers: {}, projects: {} }) : hosted(url, init);
+  useApp.setState({ executorConfigured: true });
+  await openApps();
+  assert.ok(document.querySelector('[data-hosted-app="app_gmail"]'), "the hosted app is listed");
+  assert.match(document.body.textContent!, /can't manage MCP servers/);
+  assert.equal(button("Add custom MCP…"), undefined);
+  await click(tab("Browse")); await settleApps();
+  assert.deepEqual([...document.querySelectorAll("[data-app]")].map((card) => card.getAttribute("data-app")), ["gmail"], "only hosted apps can be connected here");
 });
 
 test("Vault token toggle edits the form without submitting it", async () => {

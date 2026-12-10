@@ -6,7 +6,7 @@ Extend your Bots safely with curated MCP servers from `swk-tools/threebot-catalo
 
 Browse every connector and template on the web at **[threebot.dev/catalog](https://threebot.dev/catalog/)**: copy an MCP config, download a template's JSON, or use **[Submit to Catalog](https://threebot.dev/catalog/#submit)** to open a pull request or issue on `swk-tools/threebot-catalog`.
 
-In the app, open **Settings → MCP servers → Browse Catalog** to install MCP servers from the open-source **`swk-tools/threebot-catalog`** registry. Every entry displays its verified icon, transport type, harness compatibility (Claude Code, Codex, Grok Build, OpenCode, Pi, Antigravity), and required credentials.
+In the app, open **Settings → Apps → Browse** to connect apps from the open-source **`swk-tools/threebot-catalog`** registry: one card per app with its icon and a one-line description; local commands are tagged **Runs locally** ([mcp.md](mcp.md#settings--apps) has how cards merge and connect).
 
 ### Two Trust Tiers
 
@@ -19,7 +19,7 @@ Before activating any new enabled server, Threebot runs a **staged check** (`POS
 
 ## 2. T3 Labs MCP Gateway
 
-When your T3 Code instance exposes **T3 Labs MCP Gateway** (`mcpGateway.*`), Threebot surfaces it directly in **Settings → MCP servers**:
+When your T3 Code instance exposes **T3 Labs MCP Gateway** (`mcpGateway.*`), Threebot surfaces it directly in **Settings → Apps**:
 
 - **Managed connector catalog:** Lists gateway-managed servers with live icons (`GET /api/mcp/gateway`, `GET /api/mcp/icons`).
 - **One-click OAuth lifecycle:** Sign in or sign out through `/api/mcp/gateway/start`, `/api/mcp/gateway/complete`, and `/api/mcp/gateway/sign-out` — credentials stay inside T3 Code's secret store and never leak into browser storage or Bot chats.

@@ -131,5 +131,4 @@
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
   .dark .bot-modal-backdrop > [data-bot-modal] { background: var(--bg-details); }
-  .dark .bot-modal-backdrop > [data-bot-modal].connect-apps-sheet:not(.connect-app-detail) { background: var(--bg-chat); }
 }

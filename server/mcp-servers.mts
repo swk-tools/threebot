@@ -5,7 +5,6 @@
 
 import { McpVerifyError, verifyMcpServer as probeMcpServer, type VerifyServer, type VerifyValue } from "./mcp-verify.mts";
 import { safeMcpIcon } from "../shared/mcp-icon.mts";
-import { SUGGESTED_MCP_SERVERS } from "../shared/suggested-mcp-servers.mts";
 
 /** A value as the app sees it: plain text, or a secret it can only know is there. */
 export type McpValue = string | { stored: boolean };
@@ -233,8 +232,10 @@ export function createMcpServers({ rpc, envRpc, mcpTool, directMachines, resolve
   // T3 Code before MCP server settings (late 2026) has no `mcpServers`; the app then shows nothing to manage.
   const supported = (value: any) => Boolean(value && typeof value.mcpServers === "object" && value.mcpServers);
 
+/** The servers Threebot writes for each Bot itself: its own `bot` tools, and Executor's hosted apps (shown as Apps, never as an editable MCP row). */
 const isInternalBotMcp = (name: string, entry: T3Entry | undefined) =>
-  name === "bot" && entry?.transport?.type === "http" && typeof entry.transport.url === "string" && entry.transport.url.endsWith("/mcp/bot");
+  (name === "bot" && entry?.transport?.type === "http" && typeof entry.transport.url === "string" && entry.transport.url.endsWith("/mcp/bot"))
+  || (name === "executor" && entry?.transport?.type === "http");
 const viewProjectServers = (servers: T3Servers = {}) =>
   viewServers(Object.fromEntries(Object.entries(servers).filter(([name, entry]) => !isInternalBotMcp(name, entry))));
 
@@ -358,13 +359,6 @@ const viewProjectServers = (servers: T3Servers = {}) =>
     const missing = Object.fromEntries(Object.entries(httpAddresses(value)).filter(([name]) => !fromT3[name]));
     const local = resolveIcons && Object.keys(missing).length ? await resolveIcons(missing).catch(() => ({})) : {};
     return { icons: { ...viewServerIcons({ icons: local }), ...fromT3 } };
-  }
-
-  /** Logos for Settings → MCP servers' suggested connectors (shared/suggested-mcp-servers.mts), by name, found from each URL. */
-  async function suggestedIcons(): Promise<{ icons: Record<string, string> }> {
-    if (!resolveIcons) return { icons: {} };
-    const found = await resolveIcons(Object.fromEntries(SUGGESTED_MCP_SERVERS.map((entry) => [entry.name, entry.url]))).catch(() => ({}));
-    return { icons: viewServerIcons({ icons: found }) };
   }
 
   /** Sign in or out of an HTTP MCP server centrally through T3 Code's Labs MCP Gateway. */
@@ -525,6 +519,6 @@ const viewProjectServers = (servers: T3Servers = {}) =>
     }
   }
 
-  return { list, save, saveProject, verify, effective, linked, signIn, gatewayServers, icons, suggestedIcons, gatewaySignIn, syncToFleet };
+  return { list, save, saveProject, verify, effective, linked, signIn, gatewayServers, icons, gatewaySignIn, syncToFleet };
 }
 export type McpServers = ReturnType<typeof createMcpServers>;

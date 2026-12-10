@@ -26,7 +26,7 @@ const bundle = await buildOnce({
     load: (id) => id === '\0mcp-harness-tests' ? `
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
-      export { BotMcpSection, McpServersPane } from ${JSON.stringify(`${src}components/McpServers.tsx`)};
+      export { BotMcpSection } from ${JSON.stringify(`${src}components/McpServers.tsx`)}; export { AppsPane as McpServersPane } from ${JSON.stringify(`${src}components/AppsPane.tsx`)};
       export { useApp } from ${JSON.stringify(`${src}store.ts`)};` : undefined }],
   ssr: { noExternal: true }, build: { ssr: 'virtual:mcp-harness-tests', write: false },
 });

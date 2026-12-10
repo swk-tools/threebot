@@ -4,24 +4,18 @@ Threebot manages the MCP servers T3 Code gives its agents. It reads and writes T
 
 ## Connected apps: T3 Code's MCP servers by default
 
-Decided 9 December 2026: T3 Code's own MCP servers are **the** way to connect apps in Threebot. Today, connections are handled by T3's MCP servers: a server added in Settings → MCP servers is saved in T3 Code's settings, every Bot's agent gets it when its next session starts, and the agent signs in with the user's own account. Threebot keeps no copy and no tokens.
+Decided 9 December 2026: T3 Code's own MCP servers are **the** way to connect apps in Threebot. Today, connections are handled by T3's MCP servers: a server added in Settings → Apps is saved in T3 Code's settings, every Bot's agent gets it when its next session starts, and the agent signs in with the user's own account. Threebot keeps no copy and no tokens.
 
-[Executor](https://executor.sh) is a Labs feature, off by default: experimental and opt-in, for people who already run it (Settings → Labs → Executor connected apps; [architecture.md](architecture.md#executor-labs) has what the switch changes). An install that already had Executor configured keeps it on. Nothing on this page goes through Executor, and the suggested connectors below are never routed through it, hidden or marked because Executor covers the same app: both can be on at once, as two separate MCP servers.
+[Executor](https://executor.sh) is opt-in, for people who already run it: its hosted apps (one-click sign-in for Gmail, Calendar, Drive, X) join the same Apps screen once it is configured and switched on ([architecture.md](architecture.md#executor-labs) has what the switch changes).
 
-## Suggested connectors
+## Settings → Apps
 
-Settings → MCP servers lists a few official remote MCP servers under **Suggested connectors**. The list is static data in [`shared/suggested-mcp-servers.mts`](../shared/suggested-mcp-servers.mts), easy to edit:
+One screen for everything a Bot can use, whichever way it connects ([`web/src/components/AppsPane.tsx`](../web/src/components/AppsPane.tsx), merge rules in [`web/src/lib/apps.ts`](../web/src/lib/apps.ts)):
 
-| Connector | URL | Sign-in |
-|---|---|---|
-| Tuyo | `https://mcp.tuyo.com/mcp` | OAuth through `api.tuyo.com`, scope `account:read` (its `/.well-known/oauth-protected-resource` names it "Tuyo MCP"). |
-| GitHub | `https://api.githubcopilot.com/mcp/` | OAuth through `github.com/login/oauth`. GitHub has no client registration, so sign-in needs a GitHub OAuth app's client ID in the form's OAuth client, or a token header; the form says so. |
-| Notion | `https://mcp.notion.com/mcp` | OAuth through `mcp.notion.com`, which registers the client itself. |
-
-- Nothing is installed or enabled by default. **Add** opens the usual add-server form with only the name and URL filled in: no keys, no headers. The user saves it with **Verify & save**; a server that answers 401 shows **Needs sign-in** with **Save anyway**, and the agent's own sign-in flow (below) follows.
-- A suggestion whose URL is already saved, under any name, shows as added instead of offering Add again. A taken name gets a number (`tuyo-2`), so Add never replaces a saved server.
-- Logos come from `GET /api/mcp/suggested/icons`, which looks each URL up the same way as a saved server's (see Server icons).
-- Only public, customer-facing endpoints go in the list, each checked by hand first: a POST without a token must answer 401 with a `WWW-Authenticate` that points at the service's `oauth-protected-resource`. Linear's (`mcp.linear.app`) isn't listed yet: it couldn't be checked when the list was made.
+- **Connected** is one list by name: each MCP server (on/off switch, MCP Gateway sign-in; tap to edit) and each hosted Executor app (account status, Manage or Sign in). **Add custom MCP…** opens the server form; **More** has Import from agents, Copy from another machine and Sync to other machines. With a paired machine picked, only that machine's MCP servers show.
+- **Browse** is one grid from the catalog ([catalog-templates.md](catalog-templates.md)) and, when Executor is on, its hosted apps, one card per app. Apps match by name (lowercased, letters and digits only) or id, and a saved server matches its catalog entry by URL under any name (`savedAs` in [`shared/suggested-mcp-servers.mts`](../shared/suggested-mcp-servers.mts)). The card connects with, in order: the source already connected; the official MCP server (HTTP OAuth); the hosted Executor app; the local command, tagged **Runs locally** and reviewed before it is saved. A hosted app's sheet offers the MCP twin as **Use local MCP instead** while it has no account.
+- **Connect** on an HTTP app saves it at once (a taken name gets a number, so it never replaces a saved server) and starts its MCP Gateway sign-in when the gateway is on; an app that needs its own OAuth client, like GitHub, opens the form with a note instead. Nothing is added by default.
+- When Executor is configured but off, Browse ends with one **Hosted apps (Executor)** switch; on without its token, Connected shows one notice.
 
 ## Where servers live
 
@@ -61,7 +55,7 @@ The sign-in belongs to the agent, not to T3's settings.
 
 ## Checking a server before saving
 
-Settings → MCP servers checks a proposed entry with a real, bounded handshake before saving it: `initialize`, `notifications/initialized`, then `tools/list`, followed by cleanup. A disabled server is saved without a handshake. The check runs in a staging copy, so a failed edit never replaces a working saved server.
+Settings → Apps checks a proposed entry with a real, bounded handshake before saving it: `initialize`, `notifications/initialized`, then `tools/list`, followed by cleanup. A disabled server is saved without a handshake. The check runs in a staging copy, so a failed edit never replaces a working saved server.
 
 - **Command:** the command is started with the proposed arguments and environment. Stored secrets are write-only in T3, so Threebot cannot read their values; a kept `{ stored: true }` is left out of the check. If the check fails, the UI shows the error with **Save anyway**, so an offline or not-yet-running server can still be saved.
 - **URL:** the proposed URL and headers are used. `401`/`403` (or OAuth's `-32001`) means the server is reachable but needs a sign-in: the UI says **Needs sign-in** and offers **Save anyway**, since the sign-in itself needs the server saved first. An unreachable URL, a redirect, a non-200 answer or malformed JSON-RPC is a check failure.
@@ -109,14 +103,13 @@ The `bot` server exposes:
 ## T3 Labs MCP Gateway & Curated MCP Store
 
 - **T3 Labs MCP Gateway:** When T3 Code enables `mcpGateway.*`, Threebot lists managed gateway connectors (`GET /api/mcp/gateway`) and runs their OAuth lifecycle through `POST /api/mcp/gateway/{start,complete,sign-out}` without ever exposing credentials to the browser.
-- **Curated MCP Store (`swk-tools/threebot-catalog`):** Browse **Official Verified** HTTP OAuth servers and **Reviewed Community** `stdio` servers directly inside **Settings → MCP servers**. See [MCP Store, Bot Templates & T3 Labs MCP Gateway](catalog-templates.md).
+- **Curated MCP Store (`swk-tools/threebot-catalog`):** Browse **Official Verified** HTTP OAuth servers and **Reviewed Community** `stdio` servers directly inside **Settings → Apps → Browse**. See [MCP Store, Bot Templates & T3 Labs MCP Gateway](catalog-templates.md).
 
 ## Gateway routes
 
 | Route | Does |
 |---|---|
 | `GET /api/mcp` | `{ supported, servers, projects, icons, gateway? }` for this machine. `icons` are the ones T3's gateway list carried. |
-| `GET /api/mcp/suggested/icons` | `{ icons }`: the suggested connectors' logos by name, found from each one's URL. |
 | `GET /api/mcp/icons` | `{ icons }`: each server's icon by name, T3's (`mcpGateway.serverIcons`) else one the gateway found from the server's address. |
 | `GET /api/mcp/gateway` | Lists servers from T3 Labs MCP Gateway (`mcpGateway.*`). |
 | `POST /api/mcp/gateway/start` / `complete` / `sign-out` | OAuth sign-in and sign-out lifecycle for T3 Labs MCP Gateway servers. |
