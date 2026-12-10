@@ -17,6 +17,9 @@ export async function proxyT3(req: IncomingMessage, res: ServerResponse, t3Path:
   delete headers.connection;
   headers.authorization = `Bearer ${target.token}`;
   delete headers["cf-access-jwt-assertion"];
+  // Node 22's fetch decodes gzip, deflate and br, not zstd; since we strip content-encoding below,
+  // forwarding a browser's zstd would stream raw compressed bytes to the web app.
+  headers["accept-encoding"] = "gzip, deflate, br";
   const controller = new AbortController();
   let clientAborted = false;
   let upstreamFailed = false;

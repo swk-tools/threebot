@@ -6,6 +6,7 @@ import path from "node:path";
 import { generateVAPIDKeys, WebPushError } from "web-push";
 import { createPushNotifier, createPushStore, pushTopic, usableSubject, type PushPreview } from "./push.mts";
 import { isSilentRoutinePass } from "../shared/routine-pass.mts";
+import { latestPreview } from "./thread-meta.mts";
 
 const keys = generateVAPIDKeys();
 /** Pushes render their Bot's embedded icon first, so wait for them rather than for one tick. */
@@ -811,5 +812,46 @@ test("a routine with only its waiting alert on still hears about a run that ende
   });
   const waiting = await finish("own", "completed");
   assert.deepEqual([waiting?.title, waiting?.kind, waiting?.tag], ["Alpha · Own check", "waiting", "waiting:alpha:own"]);
+  notifier.stop();
+});
+
+test("long routine runs past the projection message window preserve routine attribution, (pass) suppression, and failure alerts", async () => {
+  const colonTask = "scheduled-task:command:mcp:550e8400-e29b-41d4-a716-446655440000:schedule-task:nightly";
+  const tasks = [
+    { id: colonTask, title: "Nightly sweep", projectId: "project", threadId: "main", threadMode: "fresh_session" },
+  ];
+  let projection: Parameters<typeof latestPreview>[0] = null;
+  const { notifier, finish } = await routineNotifier({
+    tasks,
+    records: { [colonTask]: { alerts: { finished: true, failed: true } } },
+    preview: async () => latestPreview(projection),
+  });
+
+  // 1. Long run (>75 items) whose triggering message dropped out of projection.messages still tags the routine push.
+  projection = {
+    turnItems: [{ ordinal: 120, type: "assistant_message", text: "Found 2 items.", completedAt: "2026-11-10T09:59:30.000Z" }],
+    messages: [],
+    runs: [{ id: "run-1", userMessageId: `scheduled-task-message:${colonTask}:1733800000000:scheduled`, requestedAt: "2026-11-10T09:59:00.000Z" }],
+  };
+  const finished = await finish("main", "completed");
+  assert.deepEqual([finished?.title, finished?.body, finished?.tag], ["Alpha · Nightly sweep", "Found 2 items.", `routine:${colonTask}`]);
+
+  // 2. Long run ending in (pass) stays suppressed instead of falling back to the Bot's plain push.
+  projection = {
+    turnItems: [{ ordinal: 125, type: "assistant_message", text: "All quiet.\n(pass)", completedAt: "2026-11-10T09:59:30.000Z" }],
+    messages: [],
+    runs: [{ id: "run-2", userMessageId: `scheduled-task-message:${colonTask}:1733800000000:manual`, requestedAt: "2026-11-10T09:59:00.000Z" }],
+  };
+  assert.equal(await finish("main", "completed"), undefined, "a long (pass) run must not fall back to the Bot's plain push");
+
+  // 3. Long failed run still fires the routine's failed alert.
+  projection = {
+    turnItems: [{ ordinal: 130, type: "assistant_message", text: "Working...", completedAt: "2026-11-10T09:59:20.000Z" }],
+    messages: [],
+    runs: [{ id: "run-3", userMessageId: `scheduled-task-message:${colonTask}:webhook:delivery:relay:abc-123`, requestedAt: "2026-11-10T09:59:00.000Z" }],
+  };
+  const failed = await finish("main", "failed");
+  assert.deepEqual([failed?.title, failed?.body, failed?.kind, failed?.tag], ["Alpha · Nightly sweep", "The run failed", "failed", `routine:${colonTask}`]);
+
   notifier.stop();
 });

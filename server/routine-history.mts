@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ThreebotDb } from './db.mts';
 import { isSilentRoutinePass } from '../shared/routine-pass.mts';
+import { scheduledTaskIdFromMessageId } from './thread-meta.mts';
 
 /** A scheduled task from T3's `scheduledTasks.subscribe`, as far as this file reads it. */
 export type RoutineTask = { id: string; projectId?: string | null; threadId?: string | null; lastRunAt?: string | null; lastRunStatus?: string | null; runCount?: number };
@@ -153,7 +154,7 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
       merge(rows); await persist();
     }); },
     consumeProjection(projection: RoutineProjection, taskIds: ReadonlySet<string>) { return serial(async () => {
-      const messages = new Map((projection.messages ?? []).filter((m) => id(m.id) && taskIds.has(m.scheduledTaskId as string)).map((m) => [m.id, m]));
+      const allMessages = new Map((projection.messages ?? []).filter((m) => id(m.id)).map((m) => [m.id, m]));
       // The last assistant reply of each run, only to classify a quiet pass. Nothing is stored from it.
       const replies = new Map<string, string>();
       for (const item of projection.turnItems ?? []) {
@@ -161,15 +162,18 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
       }
       const rows: RoutineHistoryRow[] = [];
       for (const run of projection.runs ?? []) {
-        const message = messages.get(run.userMessageId);
-        if (!message || !id(run.id) || !id(run.threadId) || !stamp(run.requestedAt) || typeof run.status !== 'string') continue;
-        // Kept above only when it is one of taskIds.
-        const taskId = message.scheduledTaskId as string;
+        if (!id(run.id) || !id(run.threadId) || !stamp(run.requestedAt) || typeof run.status !== 'string') continue;
+        const message = allMessages.get(run.userMessageId);
+        // Trust `scheduledTaskId` when the triggering message is in the projection; fall back to
+        // `run.userMessageId` only when T3 trimmed the triggering message out of a long run.
+        const rawTaskId = message ? message.scheduledTaskId : scheduledTaskIdFromMessageId(run.userMessageId);
+        if (typeof rawTaskId !== 'string' || !taskIds.has(rawTaskId)) continue;
+        const taskId = rawTaskId;
         // No assistant text, title, errors or user-supplied data goes in this file. A reply is read
         // only to tell a quiet (pass) apart; the row keeps the classification, not the words.
         const observed = TERMINAL.has(run.status) || ['queued','preparing','starting','running','waiting'].includes(run.status) ? run.status : 'unknown';
         const status = run.status === 'completed' && isSilentRoutinePass(replies.get(run.id) ?? '') ? 'passed' : observed;
-        rows.push({ id: `execution:${run.threadId}:${run.id}`, taskId, at: stamp(run.startedAt) ?? run.requestedAt, status, trigger: triggerFromMessage(message.id, taskId), threadId: run.threadId, runId: run.id, source: 'execution' });
+        rows.push({ id: `execution:${run.threadId}:${run.id}`, taskId, at: stamp(run.startedAt) ?? run.requestedAt, status, trigger: triggerFromMessage(message?.id ?? run.userMessageId, taskId), threadId: run.threadId, runId: run.id, source: 'execution' });
       }
       merge(rows); if (rows.length) await persist();
     }); },

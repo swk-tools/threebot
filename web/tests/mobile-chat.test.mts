@@ -189,12 +189,14 @@ test("mobile attachment actions render distinct native library, camera and file 
   assert.doesNotMatch(files, /accept=|capture=/);
 });
 
-test("closing the attachment menu leaves all native inputs mounted for picker results", () => {
+test("closing the attachment menu leaves all native inputs mounted for picker results without display:none", () => {
   const markup = picker(true);
   assert.doesNotMatch(markup, /role="menu"/);
   assert.match(markup, /aria-expanded="false"/);
   for (const label of ["Photo library", "Take photo", "Files"]) {
-    assert.match(input(markup, label), /hidden=""/);
+    const element = input(markup, label);
+    assert.match(element, /class="[^"]*\bsr-only\b[^"]*"/);
+    assert.doesNotMatch(element, /(?:^|\s)hidden(?:=|\s|\/?>)/);
   }
 });
 

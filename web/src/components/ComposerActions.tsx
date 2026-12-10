@@ -11,6 +11,8 @@ export type ComposerAction = {
   onSelect: () => void;
 };
 
+type PickerKind = "file" | "camera" | "library";
+
 /**
  * The composer's `+`: attach files (and, on a phone, take a photo or pick one), plus the screen's
  * own actions. The file inputs stay mounted while the menu closes so a picker's result still
@@ -31,6 +33,7 @@ export function ComposerActions({ mobile, onFiles, actions = [], triggerRef, res
   resetKey?: string | null;
 }) {
   const [open, setOpen] = useState(false);
+  const [inputKeys, setInputKeys] = useState({ file: 0, camera: 0, library: 0 });
   const localTrigger = useRef<HTMLButtonElement>(null);
   const trigger = triggerRef ?? localTrigger;
   const menu = useRef<HTMLDivElement>(null);
@@ -38,7 +41,25 @@ export function ComposerActions({ mobile, onFiles, actions = [], triggerRef, res
   const cameraInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const selectionOwners = useRef(new WeakMap<HTMLInputElement, typeof onFiles>());
+  const remount = (kind: PickerKind) => setInputKeys((current) => ({ ...current, [kind]: current[kind] + 1 }));
   useEffect(() => { setOpen(false); }, [resetKey]);
+  useEffect(() => {
+    const entries: Array<[PickerKind, HTMLInputElement | null]> = [
+      ["file", fileInput.current],
+      ["camera", cameraInput.current],
+      ["library", libraryInput.current],
+    ];
+    const cleanups = entries.flatMap(([kind, input]) => {
+      if (!input) return [];
+      const onCancel = () => {
+        selectionOwners.current.delete(input);
+        remount(kind);
+      };
+      input.addEventListener("cancel", onCancel);
+      return [() => input.removeEventListener("cancel", onCancel)];
+    });
+    return () => { for (const cleanup of cleanups) cleanup(); };
+  }, [mobile, inputKeys.file, inputKeys.camera, inputKeys.library]);
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
   const close = (focusTrigger = false) => {
     setOpen(false);
@@ -46,14 +67,15 @@ export function ComposerActions({ mobile, onFiles, actions = [], triggerRef, res
   };
   const choose = (input: HTMLInputElement | null) => {
     if (input) selectionOwners.current.set(input, onFiles);
-    close();
-    // Stay in this explicit user gesture; never ask for camera access on mount.
+    // Stay in this explicit user gesture and invoke click() before closing/unmounting the menu.
     input?.click();
+    close();
   };
-  const selected = (input: HTMLInputElement) => {
+  const selected = (kind: PickerKind, input: HTMLInputElement) => {
     const files = takeAttachmentFiles(input);
     const receive = selectionOwners.current.get(input) ?? onFiles;
     selectionOwners.current.delete(input);
+    remount(kind);
     if (files.length) receive(files);
   };
   useEffect(() => {
@@ -114,12 +136,13 @@ export function ComposerActions({ mobile, onFiles, actions = [], triggerRef, res
           </div>
         </>
       )}
-      {/* Keep the inputs mounted while the menu closes so picker results still arrive. */}
+      {/* Keep the inputs mounted while the menu closes so picker results still arrive; use sr-only
+          instead of hidden (display: none) and remount after change/cancel for Android WebAPKs. */}
       {mobile && <>
-        <input ref={libraryInput} aria-label="Photo library" type="file" accept="image/*,video/*" multiple hidden onChange={(e) => selected(e.currentTarget)} />
-        <input ref={cameraInput} aria-label="Take photo" type="file" accept="image/*" capture="environment" hidden onChange={(e) => selected(e.currentTarget)} />
+        <input key={`library-${inputKeys.library}`} ref={libraryInput} aria-label="Photo library" type="file" accept="image/*,video/*" multiple tabIndex={-1} className="sr-only" onChange={(e) => selected("library", e.currentTarget)} />
+        <input key={`camera-${inputKeys.camera}`} ref={cameraInput} aria-label="Take photo" type="file" accept="image/*" capture="environment" tabIndex={-1} className="sr-only" onChange={(e) => selected("camera", e.currentTarget)} />
       </>}
-      <input ref={fileInput} aria-label="Files" type="file" multiple hidden onChange={(e) => selected(e.currentTarget)} />
+      <input key={`file-${inputKeys.file}`} ref={fileInput} aria-label="Files" type="file" multiple tabIndex={-1} className="sr-only" onChange={(e) => selected("file", e.currentTarget)} />
     </div>
   );
 }

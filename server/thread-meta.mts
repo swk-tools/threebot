@@ -6,6 +6,7 @@ import { isSilentRoutinePass } from "../shared/routine-pass.mts";
 
 const THREAD_ID = /^[\w:%.-]{1,300}$/;
 const ITEM_ID = /^[\w:%.-]{1,600}$/;
+const SCHEDULED_TASK_MESSAGE_PREFIX = "scheduled-task-message:";
 const EMOJI = /^(?=.*[\p{Extended_Pictographic}\p{Regional_Indicator}])[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Component}‍️]{1,16}$/u;
 const MAX_STAMPS = 200;
 
@@ -83,13 +84,38 @@ export function previewText(value: unknown): string {
     .slice(0, 200);
 }
 
+/**
+ * Fallback task-id extraction from `run.userMessageId` when T3's ~75-item projection window has
+ * dropped the triggering message. Anchors on the tail because `<taskId>` itself can contain colons
+ * (e.g. `scheduled-task:command:mcp:<uuid>:schedule-task:<name>`):
+ * - `scheduled-task-message:<taskId>:<ts>:scheduled`
+ * - `scheduled-task-message:<taskId>:<ts>:manual`
+ * - `scheduled-task-message:<taskId>:webhook:delivery:relay:<uuid>`
+ */
+export function scheduledTaskIdFromMessageId(messageId: unknown): string | null {
+  if (typeof messageId !== "string" || !messageId.startsWith(SCHEDULED_TASK_MESSAGE_PREFIX)) return null;
+  const body = messageId.slice(SCHEDULED_TASK_MESSAGE_PREFIX.length);
+  const timed = /^(.+):\d+:(?:scheduled|manual)$/.exec(body);
+  const taskId = timed?.[1] ?? /^(.+):webhook:.+$/.exec(body)?.[1] ?? null;
+  if (!taskId || taskId.startsWith(":") || taskId.endsWith(":") || !ITEM_ID.test(taskId)) return null;
+  return taskId;
+}
+
 function routineForRun(projection: ThreadProjection | null | undefined, run: ProjectionRun | undefined) {
   if (typeof run?.id !== "string" || !run.id) return null;
-  const message = (projection?.messages ?? []).find((item) => item &&
+  const messages = projection?.messages ?? [];
+  const message = messages.find((item) => item &&
     (item.runId === run.id || (typeof run.userMessageId === "string" && item.id === run.userMessageId)) &&
     typeof item.scheduledTaskId === "string" && item.scheduledTaskId,
   );
-  return typeof message?.scheduledTaskId === "string" ? { taskId: message.scheduledTaskId, runId: run.id } : null;
+  if (typeof message?.scheduledTaskId === "string") return { taskId: message.scheduledTaskId, runId: run.id };
+  // If the triggering message is still in the projection without `scheduledTaskId`, trust it over the id shape.
+  const triggerPresent = typeof run.userMessageId === "string" && run.userMessageId
+    ? messages.some((item) => item && item.id === run.userMessageId)
+    : false;
+  if (triggerPresent) return null;
+  const taskId = scheduledTaskIdFromMessageId(run.userMessageId);
+  return taskId ? { taskId, runId: run.id } : null;
 }
 
 /** Item types T3 Code's contract knows; a `*_request` outside it is newer than this gateway. */

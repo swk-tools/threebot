@@ -336,3 +336,26 @@ test('the history route keeps its fields and reports the same count as the list'
   assert.equal(read.consecutiveFailures, 4, 'the history card and the list use one calculation');
   assert.ok(!JSON.stringify(read).includes('PRIVATE'));
 });
+
+test('long runs whose triggering message fell out of projection.messages still record executions from userMessageId', async (t) => {
+  const { history } = await fixture(t);
+  const colonTask = 'scheduled-task:command:mcp:550e8400-e29b-41d4-a716-446655440000:schedule-task:nightly';
+  await history.consumeProjection({
+    messages: [],
+    runs: [
+      { id: 'run-sched', threadId: 'thread', userMessageId: `scheduled-task-message:${colonTask}:1733800000000:scheduled`, requestedAt: '2026-12-10T01:00:00Z', startedAt: '2026-12-10T01:00:01Z', status: 'completed' },
+      { id: 'run-hook', threadId: 'thread', userMessageId: `scheduled-task-message:${colonTask}:webhook:delivery:relay:abc-123`, requestedAt: '2026-12-10T02:00:00Z', startedAt: '2026-12-10T02:00:01Z', status: 'completed' },
+      { id: 'run-manual-user', threadId: 'thread', userMessageId: 'plain-user-msg', requestedAt: '2026-12-10T03:00:00Z', startedAt: '2026-12-10T03:00:01Z', status: 'completed' },
+    ],
+    turnItems: [
+      { type: 'assistant_message', runId: 'run-sched', text: 'Nothing to do. (pass)' },
+      { type: 'assistant_message', runId: 'run-hook', text: 'Handled event.' },
+    ],
+  }, new Set([colonTask]));
+  const rows = (await history.get(colonTask)).rows;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => [r.runId, r.trigger, r.status]), [
+    ['run-hook', 'webhook', 'completed'],
+    ['run-sched', 'scheduled', 'passed'],
+  ]);
+});

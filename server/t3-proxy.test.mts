@@ -4,6 +4,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import { Writable } from "node:stream";
+import { gzipSync } from "node:zlib";
 import { proxyT3 } from "./t3-proxy.mts";
 
 function fakeReq(method = "GET", headers: Record<string, string> = {}): IncomingMessage {
@@ -136,4 +137,53 @@ test("proxyT3 cancels upstream reading when the downstream response closes early
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(upstreamClosed, true, `expected upstream to close after downstream abort (sent ${upstreamChunks} chunks)`);
+});
+
+test("proxyT3 restricts forwarded accept-encoding to gzip, deflate, br so zstd is never requested", async (t) => {
+  const seenAcceptEncoding: Array<string | undefined> = [];
+  const html = "<!doctype html><html><body><p>Bot page</p></body></html>";
+
+  const upstream = http.createServer((req, res) => {
+    seenAcceptEncoding.push(req.headers["accept-encoding"]);
+    if ((req.headers["accept-encoding"] ?? "").includes("zstd")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-encoding": "zstd" });
+      res.end(Buffer.from([0x28, 0xb5, 0x2f, 0xfd]));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-encoding": "gzip" });
+    res.end(gzipSync(Buffer.from(html)));
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+
+  const baseUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+  for (const browserAcceptEncoding of ["gzip, deflate, br, zstd", "zstd"]) {
+    const chunks: Buffer[] = [];
+    let status = 0;
+    let outHeaders: Record<string, string> = {};
+    const downstream = new Writable({
+      write(data: Buffer, _encoding, callback) {
+        chunks.push(Buffer.from(data));
+        callback();
+      },
+    }) as Writable & { writeHead: (code: number, headers?: Record<string, string>) => unknown };
+    downstream.writeHead = (code: number, headers: Record<string, string> = {}) => {
+      status = code;
+      outHeaders = headers;
+      return downstream;
+    };
+
+    const req = fakeReq("GET", { "accept-encoding": browserAcceptEncoding });
+    await proxyT3(req, downstream as unknown as ServerResponse, "/api/assets/page.html", { baseUrl, token: "secret" });
+
+    assert.equal(status, 200);
+    assert.equal(outHeaders["content-type"], "text/html; charset=utf-8");
+    assert.equal(outHeaders["content-encoding"], undefined);
+    assert.equal(Buffer.concat(chunks).toString("utf8"), html);
+    assert.equal(req.headers["accept-encoding"], browserAcceptEncoding);
+  }
+
+  assert.deepEqual(seenAcceptEncoding, ["gzip, deflate, br", "gzip, deflate, br"]);
 });

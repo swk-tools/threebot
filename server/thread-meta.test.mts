@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createThreadMeta, createThreadPreviews, latestPreview, previewText, type TurnItem } from "./thread-meta.mts";
+import { createThreadMeta, createThreadPreviews, latestPreview, previewText, scheduledTaskIdFromMessageId, type TurnItem } from "./thread-meta.mts";
 
 const message = (ordinal: number, type: string, fields?: Partial<TurnItem>): TurnItem => ({ ordinal, type, startedAt: `2026-10-30T10:00:0${ordinal}.000Z`, ...fields });
 
@@ -125,4 +125,74 @@ test("a preview carries the card still waiting on the user, asked in this thread
   assert.equal(preview("thread-1", card(1, "handoff_request", { handoffStatus: "declined" })), undefined);
   assert.equal(preview("thread-2", card(1, "handoff_request", { handoffStatus: "pending" })), undefined, "a fork's inherited card is answered where it was asked");
   assert.equal(preview("thread-1", card(1, "user_input_request", { status: "waiting" })), undefined, "T3's shell already flags its own requests");
+});
+
+test("long routine runs whose triggering message fell out of projection.messages still recover routine from userMessageId", () => {
+  const colonTask = "scheduled-task:command:mcp:550e8400-e29b-41d4-a716-446655440000:schedule-task:nightly-check";
+  const webhookNamedTask = "scheduled-task:command:mcp:550e8400-e29b-41d4-a716-446655440000:schedule-task:webhook";
+
+  // Direct parser coverage across scheduled, manual, webhook, colon-containing taskIds, and non-routine IDs.
+  assert.equal(scheduledTaskIdFromMessageId("scheduled-task-message:task-1:1733800000000:scheduled"), "task-1");
+  assert.equal(scheduledTaskIdFromMessageId("scheduled-task-message:task-1:1733800000000:manual"), "task-1");
+  assert.equal(scheduledTaskIdFromMessageId("scheduled-task-message:task-1:webhook:delivery:relay:abc-123"), "task-1");
+  assert.equal(scheduledTaskIdFromMessageId(`scheduled-task-message:${colonTask}:1733800000000:scheduled`), colonTask);
+  assert.equal(scheduledTaskIdFromMessageId(`scheduled-task-message:${colonTask}:1733800000000:manual`), colonTask);
+  assert.equal(scheduledTaskIdFromMessageId(`scheduled-task-message:${colonTask}:webhook:delivery:relay:abc-123`), colonTask);
+  assert.equal(scheduledTaskIdFromMessageId(`scheduled-task-message:${webhookNamedTask}:1733800000000:scheduled`), webhookNamedTask);
+  assert.equal(scheduledTaskIdFromMessageId(`scheduled-task-message:${webhookNamedTask}:webhook:delivery:relay:abc-123`), webhookNamedTask);
+
+  for (const invalid of [
+    null,
+    undefined,
+    "",
+    "manual-message",
+    "550e8400-e29b-41d4-a716-446655440000",
+    "scheduled-task-message:",
+    "scheduled-task-message::1733800000000:scheduled",
+    "scheduled-task-message:::1733800000000:scheduled",
+    "scheduled-task-message:task-1:not-a-ts:scheduled",
+    "scheduled-task-message:task-1:1733800000000:other",
+    "scheduled-task-message:task-1:webhook:",
+    "scheduled-task-message:bad id:1733800000000:scheduled",
+  ]) {
+    assert.equal(scheduledTaskIdFromMessageId(invalid), null, `expected null for ${JSON.stringify(invalid)}`);
+  }
+
+  // Trimmed projection: 100+ item run only keeps newer assistant message/turn items, not the triggering user message.
+  const longPass = latestPreview({
+    turnItems: [message(90, "assistant_message", { text: "Checked everything. (pass)" })],
+    messages: [{ id: "assistant-msg-90", runId: "run-long" }],
+    runs: [{ id: "run-long", userMessageId: `scheduled-task-message:${colonTask}:1733800000000:scheduled`, requestedAt: "2026-12-10T01:00:00.000Z" }],
+  });
+  assert.deepEqual(longPass?.routine, { taskId: colonTask, runId: "run-long" });
+  assert.deepEqual(longPass?.routineOrigin, { taskId: colonTask, runId: "run-long" });
+  assert.equal(longPass?.pass, true);
+
+  // Webhook run whose triggering message fell out of projection.messages.
+  const longWebhook = latestPreview({
+    turnItems: [message(95, "assistant_message", { text: "Handled webhook" })],
+    messages: [],
+    runs: [{ id: "run-hook", userMessageId: `scheduled-task-message:${colonTask}:webhook:delivery:relay:550e8400-e29b-41d4-a716-446655440000`, requestedAt: "2026-12-10T02:00:00.000Z" }],
+  });
+  assert.deepEqual(longWebhook?.routine, { taskId: colonTask, runId: "run-hook" });
+
+  // Manual follow-up after a trimmed routine run keeps routineOrigin but does not tag the manual run as a routine.
+  const manualFollowUp = latestPreview({
+    turnItems: [message(100, "assistant_message", { text: "Manual reply" })],
+    messages: [{ id: "manual-msg", runId: "run-manual" }],
+    runs: [
+      { id: "run-origin", userMessageId: `scheduled-task-message:${colonTask}:1733800000000:manual`, requestedAt: "2026-12-10T01:00:00.000Z" },
+      { id: "run-manual", userMessageId: "manual-msg", requestedAt: "2026-12-10T03:00:00.000Z" },
+    ],
+  });
+  assert.equal(manualFollowUp?.routine, undefined);
+  assert.deepEqual(manualFollowUp?.routineOrigin, { taskId: colonTask, runId: "run-origin" });
+
+  // When the triggering message IS still in projection.messages without scheduledTaskId, trust that over the id shape.
+  const untaggedInWindow = latestPreview({
+    turnItems: [message(2, "assistant_message", { text: "Reply" })],
+    messages: [{ id: `scheduled-task-message:${colonTask}:1733800000000:manual`, runId: "run-untagged" }],
+    runs: [{ id: "run-untagged", userMessageId: `scheduled-task-message:${colonTask}:1733800000000:manual`, requestedAt: "2026-12-10T04:00:00.000Z" }],
+  });
+  assert.equal(untaggedInWindow?.routine, undefined);
 });

@@ -421,3 +421,83 @@ test("a new line in a list item continues the list: Enter on mobile, Shift+Enter
   assert.equal(sends[0].command.text, "1. First step\n2. Second", "the message is the Markdown as typed");
   await runtime.act(async () => sends[0].resolve({ sequence: 1 }));
 });
+
+test("attachment inputs avoid hidden, click before closing the menu, and remount after every pick and cancel", async () => {
+  await render();
+  const findInput = (label: string) => host.querySelector(`input[aria-label="${label}"]`);
+  const menuItem = (label: string) => [...host.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === label);
+
+  // Visually hidden (sr-only), never display:none (hidden), for Android Chrome standalone PWAs.
+  for (const label of ["Files", "Take photo", "Photo library"]) {
+    const input = findInput(label);
+    assert.ok(input, `${label} input exists`);
+    assert.equal(input.hidden, false, `${label} input must not use hidden`);
+    assert.equal(input.hasAttribute("hidden"), false, `${label} input must not have hidden attribute`);
+    assert.equal(input.classList.contains("sr-only"), true, `${label} input uses sr-only`);
+  }
+
+  // Clicking Choose File invokes input.click() synchronously while the menu is still mounted, then closes it.
+  const firstFilesInput = findInput("Files");
+  let menuOpenDuringClick = false;
+  let firstClicks = 0;
+  firstFilesInput.click = () => {
+    firstClicks += 1;
+    menuOpenDuringClick = Boolean(host.querySelector('[role="menu"]'));
+  };
+  await click(actions());
+  await click(menuItem("Choose File"));
+  assert.equal(firstClicks, 1);
+  assert.equal(menuOpenDuringClick, true, "input.click() must fire before the popover menu unmounts");
+  assert.equal(host.querySelector('[role="menu"]'), null, "menu closes after triggering picker");
+
+  // Picking a file attaches it and remounts a fresh <input type="file">.
+  await choose(file("first.txt"));
+  await finishUpload(0);
+  const secondFilesInput = findInput("Files");
+  assert.notEqual(secondFilesInput, firstFilesInput, "Files input remounts after change");
+  assert.equal(secondFilesInput.hasAttribute("hidden"), false);
+
+  // Opening the menu again triggers the newly mounted input, and a second pick succeeds and remounts again.
+  let secondClicks = 0;
+  secondFilesInput.click = () => { secondClicks += 1; };
+  await click(actions());
+  await click(menuItem("Choose File"));
+  assert.equal(secondClicks, 1);
+  assert.equal(firstClicks, 1);
+  await choose(file("second.txt"));
+  await finishUpload(1);
+  assert.equal(attachments().length, 2);
+  const thirdFilesInput = findInput("Files");
+  assert.notEqual(thirdFilesInput, secondFilesInput, "Files input remounts after repeated change");
+
+  // Cancelling Photo or Video remounts the input without attaching anything, and a subsequent pick works.
+  const firstLibraryInput = findInput("Photo library");
+  let libraryMenuOpenDuringClick = false;
+  firstLibraryInput.click = () => {
+    libraryMenuOpenDuringClick = Boolean(host.querySelector('[role="menu"]'));
+  };
+  await click(actions());
+  await click(menuItem("Photo or Video"));
+  assert.equal(libraryMenuOpenDuringClick, true);
+  await runtime.act(async () => {
+    firstLibraryInput.dispatchEvent(new window.Event("cancel", { bubbles: false }));
+  });
+  assert.equal(attachments().length, 2, "cancel attaches no files");
+  const secondLibraryInput = findInput("Photo library");
+  assert.notEqual(secondLibraryInput, firstLibraryInput, "Photo library input remounts after cancel");
+
+  let secondLibraryClicks = 0;
+  secondLibraryInput.click = () => { secondLibraryClicks += 1; };
+  await click(actions());
+  await click(menuItem("Photo or Video"));
+  assert.equal(secondLibraryClicks, 1);
+  await runtime.act(async () => {
+    const transfer = new window.DataTransfer();
+    transfer.items.add(file("photo.png", "image/png"));
+    secondLibraryInput.files = transfer.files;
+    secondLibraryInput.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  await finishUpload(2);
+  assert.equal(attachments().length, 3);
+  assert.notEqual(findInput("Photo library"), secondLibraryInput, "Photo library input remounts after pick following cancel");
+});
