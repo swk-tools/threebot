@@ -3,16 +3,16 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { promises as fs } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { activate, compareVersions, currentVersion, findRelease, homeDir, installRelease, installedRuntime, prune, rollback, run, runtimePaths, updateLogger } from "./release.mts";
+import { activate, compareVersions, currentVersion, findRelease, homeDir, installRelease, installedRuntime, prune, rollback, runtimePaths, updateLogger } from "./release.mts";
 import { installService, restartService, serviceInstalled, serviceSpec, serviceSupported, uninstallService } from "./service.mts";
 import { randomBytes } from "node:crypto";
 import { addProfile, defaultT3SecretsDir, editProfile, profileConnections, profileDirectory, readProfiles, removeProfile, renewProfileToken } from "./profiles.mts";
 import { createAccessStore, createTailscale, findCloudflared, hashPassword, installCloudflared, MIN_PASSWORD, pickServePort, serveOwner, tailnetUrl } from "./remote-access.mts";
 import { antigravityBridgeStatus, installAntigravityBridge, uninstallAntigravityBridge } from "./harness-bridge.mts";
+import { findT3, isLoopbackT3Url, probeT3, setupT3, startT3Service } from "./t3-setup.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HELP = `threebot ${currentVersion()}
@@ -20,8 +20,10 @@ const HELP = `threebot ${currentVersion()}
 Usage: threebot <command> [options]
 
   up                 Set up Threebot on this machine and start it in the background.
+                       Installs and starts T3 Code automatically if it isn't on this machine yet.
                        --port <n>       Port for the app (default 3780)
                        --t3-url <url>   T3 Code server (default http://127.0.0.1:3773)
+                       --no-install-t3  Don't download T3 Code automatically if it's missing
                        --no-service     Write the settings only; start it yourself with \`threebot serve\`
                        --tailscale      Also reach it from your devices over Tailscale
   serve              Run the gateway in this terminal.
@@ -126,22 +128,6 @@ async function waitForHealth({ port = portOf(), version, timeoutMs = 60000 }: { 
   return null;
 }
 
-function findT3() {
-  const names = process.platform === "win32" ? ["t3.cmd", "t3.exe", "t3.ps1", "t3"] : ["t3"];
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      if (dir && existsSync(candidate)) return candidate;
-    }
-  }
-  const ownDir = path.join(homedir(), ".t3", "bin");
-  for (const name of names) {
-    const own = path.join(ownDir, name);
-    if (existsSync(own)) return own;
-  }
-  return null;
-}
-
 async function ask(question: string, { secret = false }: { secret?: boolean } = {}): Promise<string> {
   if (!process.stdin.isTTY) {
     const chunks: Buffer[] = [];
@@ -183,23 +169,37 @@ PORT=${port}
     if (Object.keys(changed).length) { await setEnv(changed); say(`Updated ${envFile}`); }
   }
 
-  // A T3 token lets the gateway drive T3 Code. Reuse one, or ask the local t3 for a new one.
+  // A T3 token lets the gateway drive T3 Code. Reuse one, or install/start T3 Code and ask for one.
   const haveToken = process.env.T3_TOKEN || settings().T3_TOKEN || (existsSync(settings().T3_TOKEN_FILE || tokenFile) && readFileSync(settings().T3_TOKEN_FILE || tokenFile, "utf8").trim());
+  const installIfMissing = flags["install-t3"] !== false;
   if (!haveToken) {
-    const t3 = findT3();
-    if (!t3) fail("T3 Code isn't installed. Install it with `curl -fsSL https://t3.codes/install.sh | sh`, run `t3 up`, then run `threebot up` again.");
-    say("Asking T3 Code for a token");
-    const token = (await run(t3, ["auth", "session", "issue", "--ttl", "365d", "--label", "threebot", "--token-only"])).trim();
-    if (!token) fail("t3 didn't print a token.");
-    await fs.writeFile(tokenFile, token + "\n", { mode: 0o600 });
-    say(`Saved the T3 token to ${tokenFile} (valid for a year)`);
-  }
-
-  try {
-    const res = await fetch(`${t3Url}/.well-known/t3/environment`, { signal: AbortSignal.timeout(3000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  } catch {
-    say(`Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 up\` or the desktop app) before creating Bots.`);
+    const result = await setupT3({
+      t3Url,
+      tokenFile: settings().T3_TOKEN_FILE || tokenFile,
+      installIfMissing,
+      onProgress: (_step, message) => say(message),
+    });
+    if (result.installed) say(`Installed T3 Code (${result.t3Path})`);
+    if (result.started) say(`Started T3 Code at ${t3Url}`);
+    say(`Saved the T3 token to ${settings().T3_TOKEN_FILE || tokenFile} (valid for a year)`);
+  } else {
+    const probed = await probeT3(t3Url);
+    if (!probed.reachable && isLoopbackT3Url(t3Url)) {
+      const t3 = findT3();
+      if (t3) {
+        try {
+          say("Starting the T3 Code background service…");
+          await startT3Service(t3, t3Url);
+          say(`Started T3 Code at ${t3Url}`);
+        } catch {
+          say(`Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 up\` or the desktop app) before creating Bots.`);
+        }
+      } else {
+        say(`Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 up\` or the desktop app) before creating Bots.`);
+      }
+    } else if (!probed.reachable) {
+      say(`Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 up\` or the desktop app) before creating Bots.`);
+    }
   }
 
   if (flags.tailscale) await tailscaleCommand(["on"], { restart: false });
@@ -214,6 +214,7 @@ PORT=${port}
   const h = await waitForHealth({ port, timeoutMs: 45000 });
   if (!h) fail(`The service started but the app doesn't answer on port ${port}. Logs: ${path.join(home, "logs", "gateway.log")}`);
   say(`\nThreebot ${h.version} is running: http://127.0.0.1:${port}`);
+  say("Open it to finish connecting an AI provider (Claude, Codex, Antigravity, OpenCode, etc.) and create your first Bot.");
   if (process.platform === "linux") say("On a server, run `loginctl enable-linger $USER` so it keeps running after you log out.");
   say("Reach it from your phone: Settings → Remote access, or `threebot tailscale on`.");
 }

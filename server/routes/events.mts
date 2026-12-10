@@ -1,7 +1,7 @@
 // Unified SSE stream for gateway state changes (bots, rooms, machines).
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-export type GatewayEventName = "bots" | "rooms" | "machines" | "mcp";
+export type GatewayEventName = "bots" | "rooms" | "machines" | "mcp" | "setup";
 
 export function createEventStream({ heartbeatMs = 25_000 }: { heartbeatMs?: number } = {}) {
   const streams = new Set<ServerResponse>();

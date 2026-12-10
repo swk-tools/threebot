@@ -206,7 +206,17 @@ function General({ s, accountOnly = false }: { s: Settings; accountOnly?: boolea
 /** In General on desktop, and on their own as Models from the Settings overview (the only way in on a phone). */
 function ModelRows({ s }: { s: Settings }) {
   const save = useContext(SettingsSave);
+  const providers = useApp((state) => state.providers);
+  const providersLoaded = useApp((state) => state.providersLoaded);
+  const providerSummary = !providersLoaded
+    ? "Connect Claude, Codex, Antigravity, OpenCode, or local models through T3 Code."
+    : providers.length > 0
+      ? `${providers.length} ready: ${providers.map((p) => p.displayName).join(", ")}.`
+      : "No AI provider is signed in yet. Follow the setup guide to connect one.";
   return <>
+    <Row title="AI providers" desc={providerSummary}>
+      <Pill variant="soft" onClick={() => openDialog("setup")}>Set up providers</Pill>
+    </Row>
     <Row title="Default model" desc="Used for new Bots. Each Bot can switch in its details.">
       <ModelPicker value={s.defaultModel ?? defaultModel()} onChange={(m) => save({ defaultModel: m })} />
     </Row>

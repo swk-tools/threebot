@@ -59,14 +59,26 @@ async function eventually(check: () => Promise<boolean>) {
   assert.fail("Timed out waiting for the peer");
 }
 
-test("tokenless startup accepts a hand-configured route while its machine is offline", async (t) => {
+test("tokenless startup enters setup mode without routes and remote-only mode with a hand-configured route", async (t) => {
   const root = await home(t);
-  await assert.rejects(start(root), /No T3 token/);
+  const setupNode = await start(root);
+  try {
+    assert.equal((await setupNode.request("/api/health")).ok, true);
+    assert.equal((await setupNode.request("/api/config")).needsT3Setup, true);
+    assert.equal((await setupNode.request("/api/setup")).needsT3, true);
+    assert.equal((await setupNode.request("/api/setup")).remoteOnly, false);
+    assert.equal((await fetch(setupNode.url + "/t3/api/projects")).status, 503);
+  } finally {
+    await setupNode.stop();
+  }
   const routes = path.join(root, "environments.json");
   await writeFile(routes, JSON.stringify({ offline: { baseUrl: "http://127.0.0.1:1", tokenFile: path.join(root, "peer-token") } }), { mode: 0o600 });
   const node = await start(root, { T3_ENVIRONMENTS_FILE: routes });
-  try { assert.equal((await node.request("/api/health")).ok, true); }
-  finally { await node.stop(); }
+  try {
+    assert.equal((await node.request("/api/health")).ok, true);
+    assert.equal((await node.request("/api/config")).needsT3Setup, false);
+    assert.equal((await node.request("/api/setup")).remoteOnly, true);
+  } finally { await node.stop(); }
 });
 
 test("a gateway without a local token reads and maintains Bots on their paired T3", async (t) => {

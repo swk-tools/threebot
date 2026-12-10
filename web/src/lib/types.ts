@@ -266,6 +266,13 @@ export type ProviderModel = {
   capabilities?: { optionDescriptors?: ProviderOptionDescriptor[] };
 };
 
+export type ProviderAuth = {
+  status?: string;
+  type?: string;
+  label?: string;
+  email?: string;
+};
+
 export type Provider = {
   instanceId: string;
   driver: string;
@@ -273,6 +280,8 @@ export type Provider = {
   enabled: boolean;
   status: string;
   accentColor?: string;
+  auth?: ProviderAuth;
+  message?: string;
   models: ProviderModel[];
 };
 
