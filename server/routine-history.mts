@@ -27,6 +27,8 @@ export type RoutineHistoryRow = {
   source: 'dispatch' | 'execution';
 };
 type RoutineHistoryState = { version: 1; observingSince: string; rows: RoutineHistoryRow[] };
+/** The most consecutive failures a row set can report; the web validator refuses more. */
+const FAILURE_LIMIT = 200;
 /** A thread from T3's shell subscription. */
 type ShellThread = { id: string; projectId?: string | null; updatedAt?: string | null };
 type TaskEvent = { tasks?: RoutineTask[] };
@@ -57,6 +59,37 @@ function triggerFromMessage(messageId: string | null | undefined, taskId: string
   const tail = messageId.slice(prefix.length);
   return tail.includes(':webhook:') || tail.startsWith('webhook:') ? 'webhook' : tail.endsWith(':manual') ? 'manual' : tail.endsWith(':scheduled') ? 'scheduled' : 'unknown';
 }
+/**
+ * How many of the newest executions failed in a row, from the rows alone. A dispatch is a launch,
+ * not an outcome, so it never adds to the streak; a dispatch that failed after the newest execution
+ * means the last attempt never produced an observed run, so no streak is proven. Ties on `at` are
+ * read as one instant: a group that is not unanimously `failed` stops the count before it.
+ */
+export function consecutiveObservedFailures(rows: readonly RoutineHistoryRow[]): number {
+  const executions = rows.filter((row) => row.source === 'execution')
+    .sort((left, right) => Date.parse(right.at) - Date.parse(left.at) || right.at.localeCompare(left.at) || right.id.localeCompare(left.id));
+  const newest = executions[0];
+  if (!newest) return 0;
+  const newestAt = Date.parse(newest.at);
+  if (rows.some((row) => row.source === 'dispatch' && row.status === 'dispatch_failed' && Number.isFinite(newestAt) && Date.parse(row.at) > newestAt + 5_000)) return 0;
+  let count = 0;
+  let index = 0;
+  while (index < executions.length) {
+    const at = executions[index].at;
+    const instant = Date.parse(at);
+    const group: RoutineHistoryRow[] = [];
+    while (index < executions.length) {
+      const next = executions[index];
+      if (next.at !== at && Date.parse(next.at) !== instant) break;
+      group.push(next); index++;
+    }
+    // Any other outcome, or a tie that mixes outcomes, ends the streak where it can no longer be proven.
+    if (group.some((row) => row.status !== 'failed')) return Math.min(count, FAILURE_LIMIT);
+    count += group.length;
+  }
+  return Math.min(count, FAILURE_LIMIT);
+}
+
 export function createRoutineHistory({ file, now = () => new Date().toISOString(), limit = 200, db }: { file: string; now?: () => string; limit?: number; db?: ThreebotDb }) {
   // Every reader goes through serial(), which loads it first.
   let state!: RoutineHistoryState; let queue: Promise<unknown> = Promise.resolve(); const previous = new Map<string, { lastRunAt: string | null; status: string | null | undefined; count: number | undefined }>();
@@ -140,14 +173,19 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
       }
       merge(rows); if (rows.length) await persist();
     }); },
-    get(taskId: string) { return serial(() => ({ observingSince: state.observingSince, incomplete: true, rows: state.rows.filter((row) => row.taskId === taskId) })); },
+    get(taskId: string) { return serial(() => {
+      const rows = state.rows.filter((row) => row.taskId === taskId);
+      // The same count the list uses, so the history card and the row never disagree.
+      return { observingSince: state.observingSince, incomplete: true, rows, consecutiveFailures: consecutiveObservedFailures(rows) };
+    }); },
     /** The newest observed execution per task, from the persisted refs only: no T3 read. */
     latest(taskIds: string[]) { return serial(() => {
-      const tasks: Record<string, { threadId: string; runId: string; at: string; status: string }> = {};
+      const tasks: Record<string, { threadId: string; runId: string; at: string; status: string; consecutiveFailures: number }> = {};
       for (const taskId of taskIds) {
-        const row = state.rows.filter((entry) => entry.taskId === taskId && entry.source === 'execution' && entry.threadId)
-          .sort((left, right) => right.at.localeCompare(left.at))[0];
-        if (row?.threadId) tasks[taskId] = { threadId: row.threadId, runId: row.runId ?? '', at: row.at, status: row.status };
+        const taskRows = state.rows.filter((entry) => entry.taskId === taskId);
+        const row = taskRows.filter((entry) => entry.source === 'execution' && entry.threadId)
+          .sort((left, right) => Date.parse(right.at) - Date.parse(left.at) || right.at.localeCompare(left.at) || right.id.localeCompare(left.id))[0];
+        if (row?.threadId) tasks[taskId] = { threadId: row.threadId, runId: row.runId ?? '', at: row.at, status: row.status, consecutiveFailures: consecutiveObservedFailures(taskRows) };
       }
       return tasks;
     }); },
