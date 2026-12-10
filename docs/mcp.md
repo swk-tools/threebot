@@ -73,15 +73,35 @@ T3 Code sends an MCP server's icon as `icon` on `mcpGateway.servers` entries and
 
 For an HTTPS server T3 shows no icon for, the gateway looks one up from the product's own site (`server/mcp-icons.mts`): `mcp.` and `api.` endpoints map to their domain (`mcp.linear.app` → `linear.app`), Google's MCP hosts to their product's icon on `ssl.gstatic.com`, then its site (`gmailmcp.googleapis.com` → `mail.google.com`), `api.githubcopilot.com` to `github.com`, `mcp.notion.com` to `notion.so`, `*.metabaseapp.com` to `metabase.com`; any other host is tried as itself, then its domain. The fetch is `server/site-icons.mts`'s, public HTTPS only; [PRIVACY.md](../PRIVACY.md#site-and-mcp-server-icons) has its limits and caching.
 
+## Built-in `bot` MCP server & `threebot_docs`
+
+Every Bot automatically receives Threebot's own local `bot` MCP server (`POST /mcp/bot`, Streamable HTTP, loopback-only, forwarding headers refused). Since v0.2, each Bot authenticates with a scoped, revocable bearer token (`server/mcp-token-broker.mts` / per-Bot HMAC bearer) instead of sharing a single master secret — see [SANDBOX.md](SANDBOX.md).
+
+The `bot` server exposes:
+
+- **Vault (`vault_*`):** `vault_list`, `vault_fill_password`, `vault_fill_username`, `vault_save_login`, `vault_secret_file`, `vault_save_contact`.
+- **Memory (`memory_search`):** Read-only ranked search over the Bot's `MEMORY.md`, `memory/notes/`, `memory/log.md`, and shared memory.
+- **Routine progress (`routine_progress_read`, `routine_progress_save`):** Per-routine checkpoint note under `.bot/routines/`.
+- **Projects board (`projects_*`):** Available when **Settings → Beta → Projects board** is enabled.
+- **Local docs (`threebot_docs`):** Read-only tool (`{ action: "list" | "search" | "read", query?: string, slug?: string }`) serving the exact bundled offline docs for the running Threebot version (iOS/Android setup, remote access, routines, gate scripts, themes, troubleshooting, and MCP guides) with bounded output and strict slug validation.
+
+## T3 Labs MCP Gateway & Curated MCP Store
+
+- **T3 Labs MCP Gateway:** When T3 Code enables `mcpGateway.*`, Threebot lists managed gateway connectors (`GET /api/mcp/gateway`) and runs their OAuth lifecycle through `POST /api/mcp/gateway/{start,complete,sign-out}` without ever exposing credentials to the browser.
+- **Curated MCP Store (`swk-tools/threebot-catalog`):** Browse **Official Verified** HTTP OAuth servers and **Reviewed Community** `stdio` servers directly inside **Settings → MCP servers**. See [MCP Store, Bot Templates & T3 Labs MCP Gateway](catalog-templates.md).
+
 ## Gateway routes
 
 | Route | Does |
 |---|---|
 | `GET /api/mcp` | `{ supported, servers, projects, icons, gateway? }` for this machine. `icons` are the ones T3's gateway list carried. |
 | `GET /api/mcp/icons` | `{ icons }`: each server's icon by name, T3's (`mcpGateway.serverIcons`) else one the gateway found from the server's address. |
+| `GET /api/mcp/gateway` | Lists servers from T3 Labs MCP Gateway (`mcpGateway.*`). |
+| `POST /api/mcp/gateway/start` / `complete` / `sign-out` | OAuth sign-in and sign-out lifecycle for T3 Labs MCP Gateway servers. |
 | `PUT` / `DELETE /api/mcp/servers/:name` | Add, replace, switch or remove a global server. |
 | `PUT` / `DELETE /api/mcp/projects/:projectId/servers/:name` | Give a Bot its own server, or `{ enabled }` to switch a global one; DELETE goes back to inheriting. |
 | `POST /api/mcp/verify` | Staged `initialize` + `tools/list` for `{ name, projectId?, input }`; never saves. |
+| `POST /api/mcp/sync` | Sync MCP server definitions across directly paired machines in the fleet. |
 | `GET /api/mcp/projects/:projectId/effective` | `tools.list` for the Bot. |
 | `GET /api/mcp/machines/:environmentId` | A linked machine's servers, read-only. |
 | `POST /api/mcp/sign-in/start` / `check` / `complete` | T3's sign-in flow; `check` says whether the agent already finished it. |

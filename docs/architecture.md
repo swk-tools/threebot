@@ -1,6 +1,6 @@
 # Architecture
 
-Threebot is a messaging app on top of T3 Code. T3 Code and Executor are the backend. Our code is the web app plus a thin gateway that stores nothing but small JSON files.
+Threebot is a messaging app on top of T3 Code. T3 Code and Executor are the backend. Threebot itself is a React PWA plus a thin Node gateway that keeps Bots as plain folders and uses Node's built-in SQLite (`node:sqlite`, WAL mode) for Projects, Rooms, routine history, and the audit log.
 
 ```
 browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bearer──>  t3 serve :3773
@@ -15,7 +15,7 @@ browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bear
 | Piece | What it does |
 |---|---|
 | `web/` | React 19 + Vite + Tailwind v4 single-page app. Sidebar, chat, details pane, settings, dialogs. Talks only to the gateway. |
-| `server/` (gateway) | Node, no database. Serves `web/dist`, brotli or gzip when the client asks for it. Password login (cookie). Proxies `/t3/ws` to T3's `/ws` (adds the bearer, handles the ticket) and `/t3/api/*` to T3's HTTP API. Reads and writes bot metadata files on disk. Runs as user `t3`. |
+| `server/` (gateway) | Node 22.18+ gateway with built-in SQLite (`node:sqlite`, WAL mode) for Projects, Rooms, Routine History, and the Audit Log while Bots stay plain folders. Serves `web/dist` (brotli/gzip), password/Access/Tailscale auth, `/api/*` routes (including offline `/api/docs`), and `/mcp/bot`. Proxies `/t3/ws` and `/t3/api/*` to T3 Code (adding the bearer and handling tickets). |
 | T3 Code | Agent runtime. Projects, threads, runs, approvals, questions, subagents, scheduled tasks, secrets, headless browser, models. |
 | Executor | Connected apps (OAuth, credentials, tool policies). Agents reach it over MCP. Runs as its own container. |
 
@@ -64,11 +64,26 @@ Logins, API tokens and contact info shared by all Bots (Settings › Vault). Bot
 - **Storage** (`server/vault.mts`): one AES-256-GCM encrypted JSON file, `VAULT_FILE` (default `$THREEBOT_HOME/vault.enc`). Key: 32 random bytes in `VAULT_KEY_FILE` (default `$THREEBOT_HOME/.vault-key`, mode 600), created only together with a new vault; an existing vault whose key is missing stays locked instead of being replaced. File format: `{"format":"bot-vault","version":1,"cipher":"aes-256-gcm","iv","tag","data"}` (base64; AAD `bot-vault:v1`), plaintext `{items, updatedAt}`. Writes are serialized and atomic (temp file, fsync, rename). Back up the key and the file together.
 - **App API** (behind the normal login): `GET /api/vault` (no passwords), `GET /api/vault/:id?reveal=1`, `POST /api/vault`, `PUT /api/vault/:id` (password kept unless sent), `DELETE /api/vault/:id`, `POST /api/vault/import` (`{items}`, parsed in the browser), `GET /api/vault/export.csv` (logins, Chrome format `name,url,username,password,note`, importable by any password manager) and `GET /api/vault/export.csv?type=contact` (`label,name,email,phone,street,apt,city,state,zip,country,kind,note`; the importer reads this back). Writes require `content-type: application/json`.
 - **CSV import** (`web/src/lib/vaultCsv.ts`): 1Password, Chrome/Edge, Safari/Apple Passwords, Firefox, Bitwarden (logins only), LastPass (secure notes skipped), and the contact export above. A login with the same domain and username as a saved one is updated.
-- **Bot tools** (`server/vault-mcp.mts`): MCP server `bot` at `POST /mcp/bot` (Streamable HTTP, JSON responses). Every Bot gets its own bearer, `HMAC-SHA256(BOT_MCP_TOKEN, "threebot-bot:<slug>")`; the old shared bearer remains only for Vault/Projects during migration. Only local callers: requests with Cloudflare/forwarding headers or from non-loopback addresses are refused. Every Bot folder gets it in `.mcp.json`, `.pi/mcp.json` and `.codex/config.toml` (`tool_timeout_sec = 960`) next to `executor`. Tools: `vault_list`, `vault_fill_password`, `vault_fill_username`, `vault_save_login`, `vault_secret_file`, `vault_save_contact`, plus `memory_search` (below, under Memory) and the `projects_*` and `routine_progress_*` tools described further down; all take the Bot's main `threadId`.
+- **Bot tools** (`server/vault-mcp.mts`): MCP server `bot` at `POST /mcp/bot` (Streamable HTTP, JSON responses). Every Bot gets a scoped bearer (`server/mcp-token-broker.mts` short-lived revocable tokens `tb_mcp_...` / per-Bot HMAC bearer `HMAC-SHA256(BOT_MCP_TOKEN, "threebot-bot:<slug>")`); the old shared bearer remains only for Vault/Projects during migration. Only local callers: requests with Cloudflare/forwarding headers or from non-loopback addresses are refused. Registered in T3's `projectSettingsOverrides[projectId].mcpServers` (`server/bot-mcp-t3.mts`) or written to `.mcp.json`, `.pi/mcp.json`, and `.codex/config.toml` (`tool_timeout_sec = 960`) next to `executor`. Tools: `vault_list`, `vault_fill_password`, `vault_fill_username`, `vault_save_login`, `vault_secret_file`, `vault_save_contact`, `memory_search`, `threebot_docs`, plus `projects_*` and `routine_progress_*`.
 - **Filling**: the gateway finds the Bot's server-browser tab (`preview.list`), checks the tab's host is the login's domain or a subdomain (lookalikes refused), then opens T3's preview stream, takes control, sends `{"type":"text"}`, waits for a probe reply and releases control. The tool returns only `{filled, field, site, tabId}`.
 - **Asking for a secret**: Bots use T3's own `request_secret` with `delivery: "file"`, so the secure card shows in this app and in T3 Code alike. T3 writes the answer to an owner-only file in `T3_SECRETS_DIR` (default `~/.t3/userdata/secrets/files`, deleted by T3 after 24 hours). `vault_save_login` reads only files in that folder, saves the value as a login (same domain + username updates), deletes T3's copy and returns the login id. Contact info is asked in chat and saved with `vault_save_contact`.
 - **API tokens**: a login with `botCanRead` (the "API token or key" switch, or `apiToken: true` when saving) can be read by Bots with `vault_secret_file`, which writes it to an owner-only file in `bot-secrets/` next to the vault key, deleted after an hour (the folder is emptied when the gateway starts). Other logins are only ever typed into pages.
-- **Limits**: Bots run as the same Unix user (`t3`) as the gateway, so a Bot in full-access mode could read the key and vault file. The rule against that is in AGENTS.md, not enforced by the OS.
+- **Limits & optional isolation**: By default Bots run as the same OS user as the gateway, so a Bot in full-access mode could read files owned by that user. Global provider config files are not mutated unless `THREEBOT_ALLOW_GLOBAL_CONFIG=1`, and optional OS-user or Docker sandboxing (`THREEBOT_SANDBOX_MODE=user|docker`, `server/sandbox.mts`) isolates full-access Bots from `.vault-key` and `vault.enc`. See [SANDBOX.md](SANDBOX.md).
+
+## Bundled Local Docs & `threebot_docs` MCP
+
+Threebot bundles its canonical Markdown documentation (`docs/`) locally so both users and Bots always consult docs that match the exact installed Threebot version — 100% offline.
+
+- **Registry** (`server/docs-registry.mts`): Indexes top-level regular `.md` files in `docs/` (rejecting symlinks and non-regular files) with slug, title, summary, category, headings, and full Markdown body, plus accent- and case-folded search scoring over titles, summaries, headings, and bodies. Slugs are strictly validated against `^[a-z0-9][a-z0-9-]{0,63}$` and resolved strictly from the indexed allowlist map (zero path traversal).
+- **Gateway API** (`server/routes/docs.mts`):
+  - `GET /api/docs` (optional `?q=` search query) returns `{ docs: [{ slug, title, summary, category, headings, score? }] }`.
+  - `GET /api/docs/:slug` returns raw Markdown (`text/markdown; charset=utf-8`), or JSON `{ slug, title, summary, category, headings, content }` when `Accept: application/json` or `?format=json` is requested.
+- **Agent MCP tool** (`server/docs-mcp.mts`): Exposes read-only `threebot_docs` (`{ action: "list" | "search" | "read", query?: string, slug?: string }`) on the `bot` MCP server with bounded response sizes so any Bot can answer setup, mobile PWA, remote access, MCP, routine, theme, or troubleshooting questions accurately right in chat.
+- **Single-source public sync** (`scripts/sync-docs.mts`): Generates `web/public/welcome/llms.txt`, `web/public/welcome/llms-full.txt`, and `web/public/welcome/docs/` index and per-guide HTML pages from canonical `docs/`, guarded by anti-drift checks in `server/docs-registry.test.mts`.
+
+## Dual-Channel Updates
+
+Threebot supports **Stable** and **Nightly** (preview) release channels (`server/release.mts`, `server/auto-update.mts`, **Settings → Updates**, `threebot update [--preview]`, and `threebot rollback`). Each release is verified against `SHA256SUMS`, staged into `~/.threebot/runtime/versions/<version>`, activated via `runtime/current` (keeping `runtime/previous`), and rolled back automatically if `/api/health` does not recover.
 
 ## Memory
 
@@ -190,6 +205,10 @@ password, key or token. The `routine_progress_read`/`routine_progress_save` tool
 server are scoped by the Bot's own `threadId`, so another Bot's folder is never named. T3 remains
 the scheduler and the source of each run; the note is only the memory a fresh run would otherwise
 lack.
+
+Routines also support ordered **Fallback Model Chains** (up to 6 models across up to 3 provider
+families) and **Zero-Token Gate Scripts** (local pre-checks given a persistent per-routine
+`T3_GATE_STATE_FILE` path so unchanged runs exit without waking an LLM). See [Routines](routines.md).
 
 ## Web Push
 

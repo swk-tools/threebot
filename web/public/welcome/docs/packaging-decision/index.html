@@ -1,0 +1,193 @@
+<!doctype html>
+<!-- generated-by: scripts/sync-docs.mts -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Packaging decision: standalone companion app — Threebot Docs</title>
+<meta name="description" content="Threebot stays a standalone companion application, not a T3 Code plugin or extension." />
+<meta name="theme-color" content="#0b0a12" />
+<meta name="color-scheme" content="dark" />
+<link rel="canonical" href="https://threebot.dev/docs/packaging-decision/" />
+<link rel="alternate" type="text/plain" title="LLM summary" href="https://threebot.dev/llms.txt" />
+<link rel="alternate" type="text/plain" title="LLM full text" href="https://threebot.dev/llms-full.txt" />
+<meta property="og:title" content="Packaging decision: standalone companion app — Threebot Docs" />
+<meta property="og:description" content="Threebot stays a standalone companion application, not a T3 Code plugin or extension." />
+<meta property="og:type" content="article" />
+<meta property="og:url" content="https://threebot.dev/docs/packaging-decision/" />
+<meta property="og:image" content="https://threebot.dev/welcome/img/og.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
+<link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />
+<link rel="preload" href="/welcome/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin />
+<style>
+@font-face { font-family: "Rubik"; font-style: normal; font-weight: 300 900; font-display: swap; src: url("/welcome/fonts/rubik.woff2") format("woff2"); }
+:root {
+  --bg: #0b0a12; --side: #0e0c17; --chat: #131122; --raise: #1a1729; --elev: #211d33;
+  --fg: #f2f0fb; --muted: #f2f0fbb8; --faint: #f2f0fb6e; --line: #f2f0fb14; --line-strong: #f2f0fb26;
+  --pill: #f2f0fb; --pill-fg: #121020; --pill-soft: #f2f0fb1f; --card: #f2f0fb0a;
+  --violet: #A97EFE; --done: #00C972; --wrap: 1120px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 16.5px/1.65 "Rubik", -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, h4, p, ul, ol, pre, table { margin: 0; }
+img { display: block; max-width: 100%; height: auto; }
+.wrap { width: min(var(--wrap), 100% - 32px); margin-inline: auto; }
+
+/* Nav */
+.nav { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); border-bottom: 1px solid var(--line); }
+.nav .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+.brand { display: inline-flex; align-items: center; gap: 9px; margin-right: auto; font-size: 18px; font-weight: 500; letter-spacing: -.01em; }
+.brand img { width: 26px; height: 26px; }
+.nav a:not(.brand):not(.btn) { font-size: 14px; color: var(--muted); transition: color .15s; }
+.nav a:not(.brand):not(.btn):hover, .nav a[aria-current="page"] { color: var(--fg); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding-inline: 16px; border: 0; border-radius: 999px; background: var(--pill); color: var(--pill-fg); font-size: 14px; font-weight: 500; cursor: pointer; }
+.btn.soft { background: var(--pill-soft); color: var(--fg); }
+.btn.sm { height: 34px; padding-inline: 14px; }
+
+/* Layout */
+.layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 56px; padding: 48px 0 80px; align-items: start; }
+.toc { position: sticky; top: 84px; display: grid; gap: 6px; padding-right: 12px; max-height: calc(100vh - 104px); overflow-y: auto; }
+.toc-title { margin-bottom: 6px; font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.toc a { font-size: 14px; color: var(--muted); padding: 4px 0; transition: color .15s; }
+.toc a.sub { padding-left: 12px; font-size: 13px; color: var(--faint); }
+.toc a:hover, .toc a[aria-current="page"] { color: var(--fg); }
+.toc-sep { height: 1px; background: var(--line); margin: 10px 0; }
+
+/* Article */
+article { min-width: 0; max-width: 780px; }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: var(--raise); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+h1 { font-size: clamp(34px, 4.4vw, 48px); line-height: 1.08; font-weight: 500; letter-spacing: -.03em; }
+.lede { margin-top: 16px; font-size: 19px; line-height: 1.55; color: var(--muted); }
+.meta-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+
+section { margin-top: 52px; padding-top: 32px; border-top: 1px solid var(--line); }
+.guide-body { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--line); }
+h2 { font-size: clamp(24px, 2.8vw, 30px); line-height: 1.18; font-weight: 500; letter-spacing: -.022em; margin-top: 36px; margin-bottom: 14px; }
+section h2:first-child, .guide-body h2:first-child { margin-top: 0; }
+h3 { font-size: 18px; line-height: 1.35; font-weight: 500; margin-top: 24px; margin-bottom: 8px; }
+h4 { font-size: 16px; line-height: 1.35; font-weight: 500; margin-top: 18px; margin-bottom: 6px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+article p { color: var(--muted); }
+article p + p, article ul + p, article ol + p, article pre + p, article .table-wrap + p, article .callout + p { margin-top: 14px; }
+article strong, article b { color: var(--fg); font-weight: 500; }
+article a:not(.btn):not(.guide-card) { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+article a:not(.btn):not(.guide-card):hover { text-decoration-color: var(--violet); }
+article ul, article ol { margin-top: 14px; padding-left: 20px; display: grid; gap: 10px; color: var(--muted); }
+article li::marker { color: var(--violet); }
+.sub-item { margin-top: 6px; padding-left: 12px; color: var(--muted); }
+
+/* Code & callout */
+code { font: 400 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 6px; border-radius: 6px; background: var(--raise); color: var(--fg); }
+pre { margin-top: 14px; padding: 16px 18px; border-radius: 14px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; }
+pre code { padding: 0; background: none; font-size: 13.5px; line-height: 1.55; color: var(--fg); }
+.callout { margin-top: 18px; padding: 16px 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+.callout p { font-size: 15px; }
+
+/* Tables */
+.table-wrap { margin-top: 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14.5px; text-align: left; }
+th, td { padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 500; color: var(--fg); background: var(--card); white-space: nowrap; }
+td { color: var(--muted); }
+td:first-child { color: var(--fg); font-weight: 500; }
+
+/* Guide cards */
+.guide-group { margin-top: 24px; }
+.guide-group-title { font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-bottom: 10px; }
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.guide-card { display: grid; gap: 6px; padding: 18px 20px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .15s, background .15s; }
+.guide-card:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.guide-card-title { font-size: 16px; font-weight: 500; color: var(--fg); }
+.guide-card-summary { font-size: 14px; line-height: 1.5; color: var(--muted); }
+.guide-card-slug { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--violet); }
+
+/* FAQ cards */
+.faq-list { display: grid; gap: 18px; margin-top: 18px; }
+.faq-item { padding: 20px 22px; border-radius: 18px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+.faq-item h3 { margin-top: 0; margin-bottom: 8px; font-size: 17px; }
+.faq-item p { font-size: 15.5px; }
+
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; padding: 28px 0 44px; border-top: 1px solid var(--line); font-size: 13px; color: var(--faint); }
+footer a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 880px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 32px; }
+  .toc { position: static; max-height: none; padding: 16px 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+}
+@media (max-width: 640px) {
+  .nav a:not(.brand):not(.btn) { display: none; }
+}
+</style>
+</head>
+<body>
+<nav class="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/welcome/img/mark.webp" width="26" height="26" alt="" />Threebot</a>
+    <a href="/#how">How it works</a>
+    <a href="/docs/" aria-current="page">Docs</a>
+    <a href="/vs/grok-bot/">vs Grok Bot</a>
+    <a href="/vs/openclaw/">vs OpenClaw</a>
+    <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a>
+    <a class="btn sm" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener">Download</a>
+  </div>
+</nav>
+
+<main class="wrap layout">
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <a href="#why-not-a-plugin-extension">Why not a plugin/extension</a>
+    <a href="#windows-packaging">Windows packaging</a>
+    <div class="toc-sep"></div>
+    <div class="toc-title">All guides</div>
+    <a href="/docs/">Documentation Hub</a>
+    <a href="/docs/mobile-ios/">Mobile Setup — iOS</a>
+    <a href="/docs/mobile-android/">Mobile Setup — Android</a>
+    <a href="/docs/routines/">Routines</a>
+    <a href="/docs/themes/">Themes &amp; Customizability</a>
+    <a href="/docs/catalog-templates/">MCP Store, Bot Templates &amp; T3 Labs MCP Gateway</a>
+    <a href="/docs/mcp/">MCP servers: the T3 Code contract</a>
+    <a href="/docs/harnesses/">Harnesses</a>
+    <a href="/docs/self-hosting/">Self-hosting</a>
+    <a href="/docs/cloudflare-access/">Sign in with Google through Cloudflare</a>
+    <a href="/docs/sandbox/">Bot Isolation &amp; Sandboxing Guide</a>
+    <a href="/docs/troubleshooting/">Troubleshooting</a>
+    <a href="/docs/architecture/">Architecture</a>
+    <a href="/docs/packaging-decision/" aria-current="page">Packaging decision: standalone companion app</a>
+  </aside>
+
+  <article id="top">
+    <div class="eyebrow">Reference · Threebot Docs</div>
+    <h1>Packaging decision: standalone companion app</h1>
+    <p class="lede">Threebot stays a <strong>standalone companion application</strong>, not a T3 Code plugin or extension.</p>
+    <div class="meta-links">
+      <a class="btn soft" href="/docs/">All docs</a>
+      <a class="btn soft" href="https://github.com/swk-tools/threebot/blob/main/docs/packaging-decision.md" rel="noopener">View Markdown</a>
+      <a class="btn soft" href="/llms.txt">llms.txt</a>
+    </div>
+
+    <div class="guide-body">
+<h2 id="why-not-a-plugin-extension">Why not a plugin/extension</h2>
+<ul><li>T3 Code exposes no plugin or extension host: there is no <code>t3 plugin install</code> command, no extension manifest, and no in-process extension API in the CLI or desktop app. The supported integration surface is T3 Code&#39;s HTTP API and MCP, which Threebot already uses.</li><li>Threebot is a long-running Node gateway with its own web UI (PWA), background service, updater, remote access (Tailscale/Cloudflare), encrypted vault and notification pipeline. Forcing that into T3 Code&#39;s Electron process would couple release cadences and make Windows/macOS/Linux packaging depend on T3 Code&#39;s internals.</li><li>Running standalone keeps Threebot&#39;s release and update loop independent while still using only normal T3 threads/projects, so any Bot stays openable in T3 Code at any time.</li></ul>
+<h2 id="windows-packaging">Windows packaging</h2>
+<p>Threebot packages for Windows as a first-class target, and Windows asks for no elevation at any point.</p>
+<ul><li>The portable bundle (<code>windows/build-bundle.ps1</code>) is the download: <code>Threebot.exe</code>, <code>app\</code> and a bundled Node. The first run copies the app to <code>%LOCALAPPDATA%\Programs\Threebot</code>, adds Start Menu and Startup shortcuts with Threebot&#39;s icon, starts the gateway and only then opens the app window.</li><li><code>Threebot.exe</code> is a Go launcher (<code>windows/launcher</code>), so building it needs no Visual Studio; <code>rsrc</code> compiles <code>threebot.ico</code> into the exe.</li><li><code>server/service.mts</code> starts the gateway from the per-user Startup folder. Task Scheduler was the first design and is gone: creating a task needs an elevated token on locked-down machines. The gateway writes <code>gateway.pid</code>, which is how a restart or an upgrade stops the old process.</li><li><code>install.ps1</code> still works for a release installed under <code>%THREEBOT_HOME%\runtime\versions</code>; <code>threebot up</code> writes the same runner script and Startup shortcut. Junctions stand in for symlinks, and PATH/node/<code>t3</code> lookups understand drive letters, <code>node.exe</code> and <code>.cmd</code> launchers.</li><li><code>run()</code> starts <code>.cmd</code>/<code>.bat</code> through <code>cmd.exe /d /s /c</code>: Node refuses to spawn them directly with <code>EINVAL</code>, which is what made <code>threebot up</code> die while asking T3 Code for a token.</li></ul>
+<p>Install on Windows:</p>
+<pre><code class="language-powershell"># portable bundle: unzip, then double-click Threebot.exe
+# or from a checkout:
+irm https://raw.githubusercontent.com/swk-tools/threebot/main/install.ps1 | iex
+threebot up</code></pre>
+    </div>
+  </article>
+</main>
+
+<footer class="wrap">
+  <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
+  <span><a href="/">Home</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+</footer>
+</body>
+</html>

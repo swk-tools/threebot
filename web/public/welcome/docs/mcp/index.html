@@ -1,0 +1,224 @@
+<!doctype html>
+<!-- generated-by: scripts/sync-docs.mts -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>MCP servers: the T3 Code contract — Threebot Docs</title>
+<meta name="description" content="Threebot manages the MCP servers T3 Code gives its agents. It reads and writes T3&#39;s own settings and never keeps a copy. This note covers what Threebot relies on, checked against pingdotgg/t3code main (packages/contracts/src/agentTools.ts, settings.ts, provider.ts, apps/server/s…" />
+<meta name="theme-color" content="#0b0a12" />
+<meta name="color-scheme" content="dark" />
+<link rel="canonical" href="https://threebot.dev/docs/mcp/" />
+<link rel="alternate" type="text/plain" title="LLM summary" href="https://threebot.dev/llms.txt" />
+<link rel="alternate" type="text/plain" title="LLM full text" href="https://threebot.dev/llms-full.txt" />
+<meta property="og:title" content="MCP servers: the T3 Code contract — Threebot Docs" />
+<meta property="og:description" content="Threebot manages the MCP servers T3 Code gives its agents. It reads and writes T3&#39;s own settings and never keeps a copy. This note covers what Threebot relies on, checked against pingdotgg/t3code main (packages/contracts/src/agentTools.ts, settings.ts, provider.ts, apps/server/s…" />
+<meta property="og:type" content="article" />
+<meta property="og:url" content="https://threebot.dev/docs/mcp/" />
+<meta property="og:image" content="https://threebot.dev/welcome/img/og.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
+<link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />
+<link rel="preload" href="/welcome/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin />
+<style>
+@font-face { font-family: "Rubik"; font-style: normal; font-weight: 300 900; font-display: swap; src: url("/welcome/fonts/rubik.woff2") format("woff2"); }
+:root {
+  --bg: #0b0a12; --side: #0e0c17; --chat: #131122; --raise: #1a1729; --elev: #211d33;
+  --fg: #f2f0fb; --muted: #f2f0fbb8; --faint: #f2f0fb6e; --line: #f2f0fb14; --line-strong: #f2f0fb26;
+  --pill: #f2f0fb; --pill-fg: #121020; --pill-soft: #f2f0fb1f; --card: #f2f0fb0a;
+  --violet: #A97EFE; --done: #00C972; --wrap: 1120px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 16.5px/1.65 "Rubik", -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, h4, p, ul, ol, pre, table { margin: 0; }
+img { display: block; max-width: 100%; height: auto; }
+.wrap { width: min(var(--wrap), 100% - 32px); margin-inline: auto; }
+
+/* Nav */
+.nav { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); border-bottom: 1px solid var(--line); }
+.nav .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+.brand { display: inline-flex; align-items: center; gap: 9px; margin-right: auto; font-size: 18px; font-weight: 500; letter-spacing: -.01em; }
+.brand img { width: 26px; height: 26px; }
+.nav a:not(.brand):not(.btn) { font-size: 14px; color: var(--muted); transition: color .15s; }
+.nav a:not(.brand):not(.btn):hover, .nav a[aria-current="page"] { color: var(--fg); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding-inline: 16px; border: 0; border-radius: 999px; background: var(--pill); color: var(--pill-fg); font-size: 14px; font-weight: 500; cursor: pointer; }
+.btn.soft { background: var(--pill-soft); color: var(--fg); }
+.btn.sm { height: 34px; padding-inline: 14px; }
+
+/* Layout */
+.layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 56px; padding: 48px 0 80px; align-items: start; }
+.toc { position: sticky; top: 84px; display: grid; gap: 6px; padding-right: 12px; max-height: calc(100vh - 104px); overflow-y: auto; }
+.toc-title { margin-bottom: 6px; font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.toc a { font-size: 14px; color: var(--muted); padding: 4px 0; transition: color .15s; }
+.toc a.sub { padding-left: 12px; font-size: 13px; color: var(--faint); }
+.toc a:hover, .toc a[aria-current="page"] { color: var(--fg); }
+.toc-sep { height: 1px; background: var(--line); margin: 10px 0; }
+
+/* Article */
+article { min-width: 0; max-width: 780px; }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: var(--raise); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+h1 { font-size: clamp(34px, 4.4vw, 48px); line-height: 1.08; font-weight: 500; letter-spacing: -.03em; }
+.lede { margin-top: 16px; font-size: 19px; line-height: 1.55; color: var(--muted); }
+.meta-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+
+section { margin-top: 52px; padding-top: 32px; border-top: 1px solid var(--line); }
+.guide-body { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--line); }
+h2 { font-size: clamp(24px, 2.8vw, 30px); line-height: 1.18; font-weight: 500; letter-spacing: -.022em; margin-top: 36px; margin-bottom: 14px; }
+section h2:first-child, .guide-body h2:first-child { margin-top: 0; }
+h3 { font-size: 18px; line-height: 1.35; font-weight: 500; margin-top: 24px; margin-bottom: 8px; }
+h4 { font-size: 16px; line-height: 1.35; font-weight: 500; margin-top: 18px; margin-bottom: 6px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+article p { color: var(--muted); }
+article p + p, article ul + p, article ol + p, article pre + p, article .table-wrap + p, article .callout + p { margin-top: 14px; }
+article strong, article b { color: var(--fg); font-weight: 500; }
+article a:not(.btn):not(.guide-card) { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+article a:not(.btn):not(.guide-card):hover { text-decoration-color: var(--violet); }
+article ul, article ol { margin-top: 14px; padding-left: 20px; display: grid; gap: 10px; color: var(--muted); }
+article li::marker { color: var(--violet); }
+.sub-item { margin-top: 6px; padding-left: 12px; color: var(--muted); }
+
+/* Code & callout */
+code { font: 400 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 6px; border-radius: 6px; background: var(--raise); color: var(--fg); }
+pre { margin-top: 14px; padding: 16px 18px; border-radius: 14px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; }
+pre code { padding: 0; background: none; font-size: 13.5px; line-height: 1.55; color: var(--fg); }
+.callout { margin-top: 18px; padding: 16px 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+.callout p { font-size: 15px; }
+
+/* Tables */
+.table-wrap { margin-top: 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14.5px; text-align: left; }
+th, td { padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 500; color: var(--fg); background: var(--card); white-space: nowrap; }
+td { color: var(--muted); }
+td:first-child { color: var(--fg); font-weight: 500; }
+
+/* Guide cards */
+.guide-group { margin-top: 24px; }
+.guide-group-title { font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-bottom: 10px; }
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.guide-card { display: grid; gap: 6px; padding: 18px 20px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .15s, background .15s; }
+.guide-card:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.guide-card-title { font-size: 16px; font-weight: 500; color: var(--fg); }
+.guide-card-summary { font-size: 14px; line-height: 1.5; color: var(--muted); }
+.guide-card-slug { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--violet); }
+
+/* FAQ cards */
+.faq-list { display: grid; gap: 18px; margin-top: 18px; }
+.faq-item { padding: 20px 22px; border-radius: 18px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+.faq-item h3 { margin-top: 0; margin-bottom: 8px; font-size: 17px; }
+.faq-item p { font-size: 15.5px; }
+
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; padding: 28px 0 44px; border-top: 1px solid var(--line); font-size: 13px; color: var(--faint); }
+footer a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 880px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 32px; }
+  .toc { position: static; max-height: none; padding: 16px 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+}
+@media (max-width: 640px) {
+  .nav a:not(.brand):not(.btn) { display: none; }
+}
+</style>
+</head>
+<body>
+<nav class="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/welcome/img/mark.webp" width="26" height="26" alt="" />Threebot</a>
+    <a href="/#how">How it works</a>
+    <a href="/docs/" aria-current="page">Docs</a>
+    <a href="/vs/grok-bot/">vs Grok Bot</a>
+    <a href="/vs/openclaw/">vs OpenClaw</a>
+    <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a>
+    <a class="btn sm" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener">Download</a>
+  </div>
+</nav>
+
+<main class="wrap layout">
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <a href="#where-servers-live">Where servers live</a>
+    <a href="#reading-and-writing">Reading and writing</a>
+    <a href="#secrets-are-write-only-38037">Secrets are write-only (#38037)</a>
+    <a href="#sign-in-oauth">Sign-in (OAuth)</a>
+    <a href="#checking-a-server-before-saving">Checking a server before saving</a>
+    <a href="#status">Status</a>
+    <a href="#older-t3-code">Older T3 Code</a>
+    <a href="#server-icons">Server icons</a>
+    <a href="#built-in-bot-mcp-server-threebot-docs">Built-in bot MCP server &amp; threebot_docs</a>
+    <a href="#t3-labs-mcp-gateway-curated-mcp-store">T3 Labs MCP Gateway &amp; Curated MCP Store</a>
+    <a href="#gateway-routes">Gateway routes</a>
+    <div class="toc-sep"></div>
+    <div class="toc-title">All guides</div>
+    <a href="/docs/">Documentation Hub</a>
+    <a href="/docs/mobile-ios/">Mobile Setup — iOS</a>
+    <a href="/docs/mobile-android/">Mobile Setup — Android</a>
+    <a href="/docs/routines/">Routines</a>
+    <a href="/docs/themes/">Themes &amp; Customizability</a>
+    <a href="/docs/catalog-templates/">MCP Store, Bot Templates &amp; T3 Labs MCP Gateway</a>
+    <a href="/docs/mcp/" aria-current="page">MCP servers: the T3 Code contract</a>
+    <a href="/docs/harnesses/">Harnesses</a>
+    <a href="/docs/self-hosting/">Self-hosting</a>
+    <a href="/docs/cloudflare-access/">Sign in with Google through Cloudflare</a>
+    <a href="/docs/sandbox/">Bot Isolation &amp; Sandboxing Guide</a>
+    <a href="/docs/troubleshooting/">Troubleshooting</a>
+    <a href="/docs/architecture/">Architecture</a>
+    <a href="/docs/packaging-decision/">Packaging decision: standalone companion app</a>
+  </aside>
+
+  <article id="top">
+    <div class="eyebrow">Extensions · Threebot Docs</div>
+    <h1>MCP servers: the T3 Code contract</h1>
+    <p class="lede">Threebot manages the MCP servers T3 Code gives its agents. It reads and writes T3&#39;s own settings and never keeps a copy. This note covers what Threebot relies on, checked against pingdotgg/t3code main (<code>packages/contracts/src/agentTools.ts</code>, <code>settings.ts</code>, <code>provider.ts</code>, <code>apps/server/src/mcp/toolkits/environment</code>) in December 2026.</p>
+    <div class="meta-links">
+      <a class="btn soft" href="/docs/">All docs</a>
+      <a class="btn soft" href="https://github.com/swk-tools/threebot/blob/main/docs/mcp.md" rel="noopener">View Markdown</a>
+      <a class="btn soft" href="/llms.txt">llms.txt</a>
+    </div>
+
+    <div class="guide-body">
+<h2 id="where-servers-live">Where servers live</h2>
+<ul><li><strong>Global (this machine):</strong> <code>settings.mcpServers</code>, keyed by name (<code>^[a-z][a-z0-9_-]{0,47}$</code>; <code>t3-code</code> and <code>t3-code-direct</code> are reserved). Each entry is <code>{ enabled, transport }</code>.<div class="sub-item">• <code>transport</code> is <code>{ type: &quot;stdio&quot;, command, args, env: Variable[] }</code> or <code>{ type: &quot;http&quot;, url, headers: Variable[], oauth?: { clientId, clientSecret? } }</code>. The <code>oauth</code> client is for servers that don&#39;t let a client register itself, such as Google&#39;s (#46510). Only Claude and Codex use it.</div></li><li><strong>Per project (a Bot is a project):</strong> <code>settings.projectSettingsOverrides[projectId].mcpServers</code>. An entry with a <code>transport</code> adds a server to the project, or replaces the global one with the same name. <code>{ enabled }</code> alone switches a global server on or off for the project (#45175, #45362).</li><li><strong>Agent sessions:</strong> each session gets the enabled servers next to T3&#39;s own <code>t3-code</code> server, when it next starts. T3 never edits a provider&#39;s own config. Claude, Codex, Grok, OpenCode and the ACP agents (Antigravity, Kiro) get them. ACP agents that can&#39;t use URL servers get only the command servers. Nothing syncs back from a provider&#39;s own config.</li></ul>
+<h2 id="reading-and-writing">Reading and writing</h2>
+<div class="table-wrap"><table><thead><tr><th>What</th><th>How</th></tr></thead><tbody><tr><td>Read</td><td>WS <code>server.getSettings</code> (and <code>server.getConfig().settings</code>).</td></tr><tr><td>Write global</td><td>WS `server.updateSettings { patch: { mcpServers: { [name]: entry \</td></tr><tr><td>Write per project</td><td>The same RPC with <code>patch.projectSettingsOverrides[projectId]</code>. T3 replaces the project&#39;s whole entry, so Threebot sends back the rest of the entry as it read it.</td></tr><tr><td>Effective list</td><td>WS `tools.list { projectId? \</td></tr><tr><td>Linked machine</td><td>MCP tool <code>t3_mcp_servers_read { environmentId, projectId? }</code>, forwarded by the local T3. Reads only: T3 refuses <code>t3_mcp_server_update</code> from a linked caller.</td></tr></tbody></table></div>
+<h2 id="secrets-are-write-only-38037">Secrets are write-only (#38037)</h2>
+<p>A <code>Variable</code> is <code>{ name, value, sensitive, valueRedacted? }</code>, and an OAuth <code>clientSecret</code> has the same fields. When a <code>sensitive</code> value is saved, T3 moves it into its secret store and keeps it out of settings.json. Every answer shows it as <code>{ value: &quot;&quot;, valueRedacted: true }</code>, and sending that back keeps the stored secret. Secrets are stored under the server&#39;s name, so renaming a server means entering its keys again.</p>
+<p>Threebot&#39;s gateway adds one more layer. The browser sends a new secret as <code>{ secret }</code>, or <code>{ stored: true }</code> to keep the one T3 has. Every answer, from this machine or a linked one, shows a secret only as <code>{ stored }</code>. On a linked machine, a plain value whose name looks like a credential (auth, token, key…) is also shown as <code>{ stored }</code>, unless it only names a variable (<code>${NAME}</code>). An OAuth client secret is always treated as a secret, even when it was saved as plain text. The gateway never logs a request body. When a save that carries a secret fails, the gateway shows a fixed message instead of T3&#39;s, in case T3&#39;s message repeats the secret. Saves go one at a time, because T3 replaces a project&#39;s whole entry.</p>
+<h2 id="sign-in-oauth">Sign-in (OAuth)</h2>
+<p>The sign-in belongs to the agent, not to T3&#39;s settings.</p>
+<ul><li>When a Claude or Codex session finds a server that needs a sign-in, it adds a <code>system_notice</code> turn item with <code>mcpSignIn: { server }</code> to the thread.</li><li><code>provider.mcpSignIn.start { threadId, providerThreadId, server }</code> returns <code>{ authorizationUrl | null, signedInAt }</code>. A null URL means the server needs no sign-in any more.</li><li>The user approves the sign-in in a browser. The browser then lands on the agent&#39;s callback page, a localhost page on the agent&#39;s machine.</li><li>T3 can&#39;t send that callback anywhere else. <code>start</code> takes no redirect address: Claude Code and Codex choose their own localhost callback, and the authorization request is bound to it and to a PKCE verifier only the agent holds. So the redirect can&#39;t land on Threebot&#39;s gateway.</li><li>When the browser is on the agent&#39;s machine, the callback page loads and the agent finishes by itself. T3&#39;s <code>complete</code> checks for that first and then succeeds without reading <code>callbackUrl</code>. Threebot&#39;s <code>POST /api/mcp/sign-in/check</code> uses this. It calls <code>complete</code> with an address that can&#39;t be parsed: T3 refuses that before an agent sees it, so a check never disturbs a sign-in. The sign-in dialog asks every few seconds while the sign-in page is open, and closes once the agent is done.</li><li>Anywhere else, such as a phone, the callback page won&#39;t load. The user pastes its address into <code>provider.mcpSignIn.complete { …, callbackUrl }</code> (Codex&#39;s is then fetched by T3 on the agent&#39;s machine). This is the fallback, shown first on touch devices.</li><li>T3&#39;s errors here (<code>ProviderMcpSignInError</code>) never contain the callback URL, codes or tokens.</li><li>Antigravity can&#39;t sign servers in from T3 (T3 answers &quot;This agent can&#39;t sign MCP servers in from T3 Code.&quot;). Claude.ai connectors sign in on claude.ai.</li></ul>
+<h2 id="checking-a-server-before-saving">Checking a server before saving</h2>
+<p>Settings → MCP servers checks a proposed entry with a real, bounded handshake before saving it: <code>initialize</code>, <code>notifications/initialized</code>, then <code>tools/list</code>, followed by cleanup. A disabled server is saved without a handshake. The check runs in a staging copy, so a failed edit never replaces a working saved server.</p>
+<ul><li><strong>Command:</strong> the command is started with the proposed arguments and environment. Stored secrets are write-only in T3, so Threebot cannot read their values; a kept <code>{ stored: true }</code> is left out of the check. If the check fails, the UI shows the error with <strong>Save anyway</strong>, so an offline or not-yet-running server can still be saved.</li><li><strong>URL:</strong> the proposed URL and headers are used. <code>401</code>/<code>403</code> (or OAuth&#39;s <code>-32001</code>) means the server is reachable but needs a sign-in: the UI says <strong>Needs sign-in</strong> and offers <strong>Save anyway</strong>, since the sign-in itself needs the server saved first. An unreachable URL, a redirect, a non-200 answer or malformed JSON-RPC is a check failure.</li><li><strong>Where it runs:</strong> the check runs on the machine the gateway is on. A server being edited for another machine is validated but not started from here; the answer says it wasn&#39;t checked. The gateway&#39;s own credentials (<code>T3_*</code>, <code>THREEBOT_*</code>, <code>BOT_*</code>, <code>VAULT_*</code>, <code>CF_ACCESS_*</code>, <code>VAPID_*</code>) are never put in a tested command&#39;s environment or expanded from <code>${...}</code>.</li><li><strong>Secrets:</strong> no secret value, stderr line, URL credential or response body is ever put in an answer, an error or a log. The answer only says how many tools were listed and whether the server asked for a sign-in.</li></ul>
+<p>The UI runs this staged check when <strong>Verify &amp; save</strong> is pressed for an enabled server (the button reads <strong>Save</strong> for one that stays off) and when <strong>Test</strong> is pressed, which never saves. A failed check or one that needs a sign-in stops the save and leaves <strong>Save anyway</strong> next to the message. The browser calls <code>POST /api/mcp/verify</code>; the existing PUT routes stay unverified, so other clients keep working the way they did.</p>
+<h2 id="status">Status</h2>
+<p>T3 Code has no RPC for a live connection status. What it exposes is:</p>
+<ul><li>whether a server is on for a project&#39;s or thread&#39;s sessions (<code>tools.list</code>);</li><li>the sign-in notices above, which say a server needs a sign-in.</li></ul>
+<p>Threebot also refreshes every open MCP view on the gateway&#39;s <code>mcp</code> event, so a change made elsewhere shows at once.</p>
+<h2 id="older-t3-code">Older T3 Code</h2>
+<p>Everything is feature-detected:</p>
+<ul><li>With no <code>mcpServers</code> in the settings, Threebot says this T3 Code can&#39;t manage MCP servers.</li><li>With no <code>tools.list</code>, the effective list is <code>null</code>.</li><li>If a linked machine has no <code>t3_mcp_servers_read</code> tool, it reports <code>supported: false</code>.</li><li>If T3 has no sign-in RPC, the gateway returns a plain error.</li></ul>
+<h2 id="server-icons">Server icons</h2>
+<p>T3 Code sends an MCP server&#39;s icon as <code>icon</code> on <code>mcpGateway.servers</code> entries and by name from <code>mcpGateway.serverIcons</code>: a small image data URL, the icon the server advertises or its site&#39;s favicon. The gateway passes on only image data URLs (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG; base64 or percent-encoded; at most 64 KB) and drops anything else, such as an address, <code>javascript:</code> or <code>data:text/html</code>. The app checks again and shows an icon only as an <code>&lt;img&gt;</code>, so an SVG runs no script; one that fails to load, or none, shows a globe (URL server) or terminal (command server).</p>
+<p>For an HTTPS server T3 shows no icon for, the gateway looks one up from the product&#39;s own site (<code>server/mcp-icons.mts</code>): <code>mcp.</code> and <code>api.</code> endpoints map to their domain (<code>mcp.linear.app</code> → <code>linear.app</code>), Google&#39;s MCP hosts to their product&#39;s icon on <code>ssl.gstatic.com</code>, then its site (<code>gmailmcp.googleapis.com</code> → <code>mail.google.com</code>), <code>api.githubcopilot.com</code> to <code>github.com</code>, <code>mcp.notion.com</code> to <code>notion.so</code>, <code>*.metabaseapp.com</code> to <code>metabase.com</code>; any other host is tried as itself, then its domain. The fetch is <code>server/site-icons.mts</code>&#39;s, public HTTPS only; <a href="https://github.com/swk-tools/threebot/blob/main/PRIVACY.md#site-and-mcp-server-icons" rel="noopener">PRIVACY.md</a> has its limits and caching.</p>
+<h2 id="built-in-bot-mcp-server-threebot-docs">Built-in <code>bot</code> MCP server &amp; <code>threebot_docs</code></h2>
+<p>Every Bot automatically receives Threebot&#39;s own local <code>bot</code> MCP server (<code>POST /mcp/bot</code>, Streamable HTTP, loopback-only, forwarding headers refused). Since v0.2, each Bot authenticates with a scoped, revocable bearer token (<code>server/mcp-token-broker.mts</code> / per-Bot HMAC bearer) instead of sharing a single master secret — see <a href="/docs/sandbox/">SANDBOX.md</a>.</p>
+<p>The <code>bot</code> server exposes:</p>
+<ul><li><strong>Vault (<code>vault_*</code>):</strong> <code>vault_list</code>, <code>vault_fill_password</code>, <code>vault_fill_username</code>, <code>vault_save_login</code>, <code>vault_secret_file</code>, <code>vault_save_contact</code>.</li><li><strong>Memory (<code>memory_search</code>):</strong> Read-only ranked search over the Bot&#39;s <code>MEMORY.md</code>, <code>memory/notes/</code>, <code>memory/log.md</code>, and shared memory.</li><li><strong>Routine progress (<code>routine_progress_read</code>, <code>routine_progress_save</code>):</strong> Per-routine checkpoint note under <code>.bot/routines/</code>.</li><li><strong>Projects board (<code>projects_*</code>):</strong> Available when <strong>Settings → Beta → Projects board</strong> is enabled.</li><li><strong>Local docs (<code>threebot_docs</code>):</strong> Read-only tool (<code>{ action: &quot;list&quot; | &quot;search&quot; | &quot;read&quot;, query?: string, slug?: string }</code>) serving the exact bundled offline docs for the running Threebot version (iOS/Android setup, remote access, routines, gate scripts, themes, troubleshooting, and MCP guides) with bounded output and strict slug validation.</li></ul>
+<h2 id="t3-labs-mcp-gateway-curated-mcp-store">T3 Labs MCP Gateway &amp; Curated MCP Store</h2>
+<ul><li><strong>T3 Labs MCP Gateway:</strong> When T3 Code enables <code>mcpGateway.*</code>, Threebot lists managed gateway connectors (<code>GET /api/mcp/gateway</code>) and runs their OAuth lifecycle through <code>POST /api/mcp/gateway/{start,complete,sign-out}</code> without ever exposing credentials to the browser.</li><li><strong>Curated MCP Store (<code>swk-tools/threebot-catalog</code>):</strong> Browse <strong>Official Verified</strong> HTTP OAuth servers and <strong>Reviewed Community</strong> <code>stdio</code> servers directly inside <strong>Settings → MCP servers</strong>. See <a href="/docs/catalog-templates/">MCP Store, Bot Templates &amp; T3 Labs MCP Gateway</a>.</li></ul>
+<h2 id="gateway-routes">Gateway routes</h2>
+<div class="table-wrap"><table><thead><tr><th>Route</th><th>Does</th></tr></thead><tbody><tr><td><code>GET /api/mcp</code></td><td><code>{ supported, servers, projects, icons, gateway? }</code> for this machine. <code>icons</code> are the ones T3&#39;s gateway list carried.</td></tr><tr><td><code>GET /api/mcp/icons</code></td><td><code>{ icons }</code>: each server&#39;s icon by name, T3&#39;s (<code>mcpGateway.serverIcons</code>) else one the gateway found from the server&#39;s address.</td></tr><tr><td><code>GET /api/mcp/gateway</code></td><td>Lists servers from T3 Labs MCP Gateway (<code>mcpGateway.*</code>).</td></tr><tr><td><code>POST /api/mcp/gateway/start</code> / <code>complete</code> / <code>sign-out</code></td><td>OAuth sign-in and sign-out lifecycle for T3 Labs MCP Gateway servers.</td></tr><tr><td><code>PUT</code> / <code>DELETE /api/mcp/servers/:name</code></td><td>Add, replace, switch or remove a global server.</td></tr><tr><td><code>PUT</code> / <code>DELETE /api/mcp/projects/:projectId/servers/:name</code></td><td>Give a Bot its own server, or <code>{ enabled }</code> to switch a global one; DELETE goes back to inheriting.</td></tr><tr><td><code>POST /api/mcp/verify</code></td><td>Staged <code>initialize</code> + <code>tools/list</code> for <code>{ name, projectId?, input }</code>; never saves.</td></tr><tr><td><code>POST /api/mcp/sync</code></td><td>Sync MCP server definitions across directly paired machines in the fleet.</td></tr><tr><td><code>GET /api/mcp/projects/:projectId/effective</code></td><td><code>tools.list</code> for the Bot.</td></tr><tr><td><code>GET /api/mcp/machines/:environmentId</code></td><td>A linked machine&#39;s servers, read-only.</td></tr><tr><td><code>POST /api/mcp/sign-in/start</code> / <code>check</code> / <code>complete</code></td><td>T3&#39;s sign-in flow; <code>check</code> says whether the agent already finished it.</td></tr></tbody></table></div>
+    </div>
+  </article>
+</main>
+
+<footer class="wrap">
+  <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
+  <span><a href="/">Home</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+</footer>
+</body>
+</html>
