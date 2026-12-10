@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { ArrowUp, AudioLines, Eraser, MessageCircle, Mic, TriangleAlert, X } from "lucide-react";
 import { PendingAttachments } from "./ChatAttachments";
 import { ComposerActions, type ComposerAction } from "./ComposerActions";
+import { ComposerModelPicker } from "./ComposerModelPicker";
 import { useVoiceSettings } from "./voiceSettings";
 import { requestMicrophone, readVoiceSettings, voiceLang } from "../lib/voiceChat";
 import { appendDictation, dictationEngine, speechLanguage, speechProblem, speechStatus, SPEECH_SAMPLE_RATE, startRecording, transcribe, type Recording } from "../lib/t3Speech";
@@ -15,7 +16,8 @@ import { t3 } from "../lib/t3";
 import { chatModelFrom } from "../lib/routines";
 import { evaluateVisionGuard } from "../lib/visionGuard";
 import { canStartSideChat, parseSideCommand } from "../lib/sideChats";
-import type { Bot } from "../lib/types";
+import type { Bot, ModelSelection } from "../lib/types";
+import type { PermissionMode } from "../lib/effortPicker";
 import { composerFocusBehavior, isClearCommand, listNewline, replaceText } from "../lib/chatBehavior";
 import { useMobileChat } from "../lib/useMobileChat";
 import { chatDraft } from "../lib/chatDrafts";
@@ -69,6 +71,16 @@ export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline
   const [visionDismissedKey, setVisionDismissedKey] = useState<string | null>(null);
   const [switchingVisionModel, setSwitchingVisionModel] = useState(false);
   const showVisionWarning = visionGuard.shouldWarn && Boolean(visionGuard.warning) && visionDismissedKey !== visionKey;
+  // A side chat keeps its own model; the main chat's model is the Bot's, so it changes the project default too.
+  const applyModel = async (selection: ModelSelection) => {
+    if (threadId && threadId !== bot.mainThreadId) await t3.dispatch({ type: "thread.model-selection.set", threadId, modelSelection: selection });
+    else await setBotModel(bot.slug, selection);
+  };
+  const pickModel = (selection: ModelSelection) => void applyModel(selection).catch((error) => toast(error instanceof Error ? error.message : "Couldn't switch model"));
+  const setPermissions = (mode: PermissionMode) => {
+    if (!threadId) return;
+    void t3.dispatch({ type: "thread.runtime-mode.set", threadId, runtimeMode: mode }).catch((error) => toast(error instanceof Error ? error.message : "Couldn't change permissions"));
+  };
   const switchVisionModel = async () => {
     const suggested = visionGuard.warning?.actions[0].suggestedModel;
     if (!suggested) {
@@ -77,11 +89,7 @@ export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline
     }
     setSwitchingVisionModel(true);
     try {
-      if (threadId && threadId !== bot.mainThreadId) {
-        await t3.dispatch({ type: "thread.model-selection.set", threadId, modelSelection: suggested.selection });
-      } else {
-        await setBotModel(bot.slug, suggested.selection);
-      }
+      await applyModel(suggested.selection);
       toast(`Switched to ${suggested.displayName}`);
     } catch (error) {
       toast(error instanceof Error ? error.message : "Couldn't switch model");
@@ -528,6 +536,7 @@ export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline
               <ArrowUp size={17} />
             </IconButton>}
           </div>
+          {threadId && !archived && <ComposerModelPicker value={currentModel} onModel={pickModel} runtimeMode={shell?.runtimeMode ?? null} onRuntimeMode={setPermissions} mobile={mobile} disabled={offline} />}
         </div>
       </div>
     </div>
