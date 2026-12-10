@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
 import { once } from 'node:events';
-import { createRoutineHistory, createRoutineHistoryRoutes } from './routine-history.mts';
+import { consecutiveObservedFailures, createRoutineHistory, createRoutineHistoryRoutes, type RoutineHistoryRow } from './routine-history.mts';
+import { createDatabase } from './db.mts';
 const task = { id: 'task-1', projectId: 'project', threadId: 'thread', lastRunAt: '2026-10-31T12:00:00Z', lastRunStatus: 'succeeded', runCount: 12 };
 const projection = (status = 'completed') => ({ messages: [{ id: 'scheduled-task-message:task-1:123:manual', scheduledTaskId: 'task-1', text: 'PRIVATE PROMPT AND TOKEN' }], runs: [{ id: 'run-1', threadId: 'thread', userMessageId: 'scheduled-task-message:task-1:123:manual', requestedAt: '2026-10-31T12:00:00Z', startedAt: '2026-10-31T12:00:01Z', status }] });
 async function fixture(t: TestContext, options: { now?: () => string; limit?: number } = {}) { const root = await mkdtemp(join(tmpdir(), 'routine-history-test-')); t.after(() => rm(root, { recursive: true, force: true })); const file = join(root, 'history.json'); return { file, history: createRoutineHistory({ file, ...options }) }; }
@@ -152,7 +153,7 @@ test('persisted executions answer the latest thread per task without starting T3
   const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/routine-history/latest?tasks=${encodeURIComponent(task.id)},missing`);
   assert.equal(response.status, 200);
   const result = await response.json();
-  assert.deepEqual(result.tasks[task.id], { threadId: 'thread', runId: 'run-1', at: '2026-10-31T12:00:01Z', status: 'completed' });
+  assert.deepEqual(result.tasks[task.id], { threadId: 'thread', runId: 'run-1', at: '2026-10-31T12:00:01Z', status: 'completed', consecutiveFailures: 0 });
   assert.equal(result.tasks.missing, undefined);
   assert.deepEqual(calls, [], 'a persisted lookup must not open T3 streams');
   assert.equal((await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/routine-history/latest?tasks=`)).status, 400);
@@ -228,4 +229,110 @@ test('removed threads and authoritative snapshots evict stale thread caches, que
   assert.ok(reads.includes('surviving'), 'enrichment snapshot must preserve surviving thread');
   assert.ok(!reads.includes('removed-event'), 'thread.removed must evict thread from cache');
   assert.ok(!reads.includes('removed-snapshot'), 'authoritative snapshot must evict absent threads');
+});
+
+// ---- consecutive observed failures -------------------------------------------------------------
+let rowSeq = 0;
+const execution = (at: string, status: string, extra: Partial<RoutineHistoryRow> = {}): RoutineHistoryRow => ({
+  id: `execution:t:${++rowSeq}`, taskId: 'task-fail', at, status, trigger: 'scheduled', threadId: 'thread', runId: `run-${rowSeq}`, source: 'execution', ...extra,
+});
+const dispatch = (at: string, status: string, extra: Partial<RoutineHistoryRow> = {}): RoutineHistoryRow => ({
+  id: `dispatch:t:${at}`, taskId: 'task-fail', at, status, trigger: 'scheduled', threadId: null, runId: null, source: 'dispatch', ...extra,
+});
+
+test('a streak counts consecutive failed executions and stops at any other outcome', () => {
+  assert.equal(consecutiveObservedFailures([]), 0, 'no rows is no streak');
+  assert.equal(consecutiveObservedFailures([dispatch('2026-11-01T10:00:00Z', 'dispatched')]), 0, 'a dispatch is not an outcome');
+  assert.equal(consecutiveObservedFailures([execution('2026-11-01T10:00:00Z', 'failed')]), 1);
+  const three = [execution('2026-11-01T10:00:00Z', 'failed'), execution('2026-11-01T10:01:00Z', 'failed'), execution('2026-11-01T10:02:00Z', 'failed')];
+  assert.equal(consecutiveObservedFailures(three), 3);
+  assert.equal(consecutiveObservedFailures([...three, dispatch('2026-11-01T10:02:30Z', 'dispatched')]), 3, 'a dispatch between runs adds nothing and hides nothing');
+  for (const status of ['completed', 'passed', 'cancelled', 'interrupted', 'rolled_back', 'queued', 'preparing', 'starting', 'running', 'waiting', 'unknown']) {
+    assert.equal(consecutiveObservedFailures([execution('2026-11-01T10:03:00Z', status), ...three]), 0, `${status} ends a streak`);
+    assert.equal(consecutiveObservedFailures([execution('2026-11-01T10:03:00Z', 'failed'), execution('2026-11-01T10:02:00Z', 'failed'), execution('2026-11-01T10:01:00Z', status), execution('2026-11-01T10:00:00Z', 'failed')]), 2, `${status} stops the count where it was`);
+  }
+});
+
+test('a tie on the same instant is one observation, and a mixed tie stops before it', () => {
+  const tied = [execution('2026-11-01T10:00:00Z', 'failed', { id: 'execution:t:a' }), execution('2026-11-01T10:00:00Z', 'failed', { id: 'execution:t:b' })];
+  assert.equal(consecutiveObservedFailures(tied), 2, 'two runs that started at one instant are two failures');
+  const mixed = [execution('2026-11-01T10:00:00Z', 'failed', { id: 'execution:t:a' }), execution('2026-11-01T10:00:00Z', 'completed', { id: 'execution:t:b' }), execution('2026-11-01T09:00:00Z', 'failed', { id: 'execution:t:c' })];
+  assert.equal(consecutiveObservedFailures(mixed), 0, 'the tie is not read as one outcome or the other');
+  assert.equal(consecutiveObservedFailures([...mixed.map((row) => ({ ...row, taskId: 'task-tie' })), execution('2026-11-01T11:00:00Z', 'failed', { id: 'execution:t:new' })]), 1, 'a proven failure after the tie still counts');
+  assert.equal(consecutiveObservedFailures([execution('2026-11-01T10:00:00Z', 'failed'), execution('2026-11-01T10:00:00.000Z', 'failed'), execution('2026-11-01T09:00:00Z', 'failed')]), 3, 'the same instant written two ways is still one instant, and both runs count');
+});
+
+test('a dispatch that failed after the newest execution invalidates the streak it cannot prove', () => {
+  const failed = execution('2026-11-01T10:00:00Z', 'failed');
+  assert.equal(consecutiveObservedFailures([failed, dispatch('2026-11-01T10:00:10Z', 'dispatch_failed')]), 0, 'the last attempt never ran, so no streak is proven');
+  assert.equal(consecutiveObservedFailures([failed, dispatch('2026-11-01T10:00:05Z', 'dispatch_failed')]), 1, 'within the same five seconds it is still the same attempt');
+  assert.equal(consecutiveObservedFailures([failed, dispatch('2026-11-01T09:59:00Z', 'dispatch_failed')]), 1, 'an older failed dispatch says nothing about the newer run');
+});
+
+test('the count is bounded at the retention limit', () => {
+  const many = Array.from({ length: 260 }, (_, index) => execution(new Date(Date.UTC(2026, 10, 1, 0, 0, index)).toISOString(), 'failed'));
+  assert.equal(consecutiveObservedFailures(many), 200);
+});
+
+test('the gateway reports the same streak in the history and in the latest run, across a SQLite reread', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'routine-history-failures-'));
+  const file = join(root, 'history.json');
+  const db = createDatabase(join(root, 'threebot.db'));
+  // The database is closed before the folder goes: Windows cannot remove an open file, and t.after runs in order.
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true, maxRetries: 5 }); });
+  const saved = createRoutineHistory({ file, db });
+  for (const [index, status] of ['failed', 'failed', 'failed', 'completed'].entries()) {
+    const p = projection(status);
+    p.runs[0].id = `run-${index}`;
+    p.runs[0].startedAt = `2026-10-31T12:0${index}:01Z`;
+    await saved.consumeProjection(p, new Set([task.id]));
+  }
+  const expected = { threadId: 'thread', runId: 'run-3', at: '2026-10-31T12:03:01Z', status: 'completed', consecutiveFailures: 0 };
+  const inMemory = await saved.latest([task.id]);
+  assert.deepEqual(inMemory[task.id], expected);
+  assert.equal((await saved.get(task.id)).consecutiveFailures, 0, 'a completed run ends the streak in the same answer');
+  // The count is computed from what was persisted, not from this process's memory.
+  const reread = createRoutineHistory({ file, db });
+  assert.deepEqual(await reread.latest([task.id]), inMemory);
+  const history = (await reread.get(task.id)).consecutiveFailures;
+  assert.equal(history, 0);
+  // Two failed runs after the completed one are a proven streak of two, on top of the one it ended.
+  for (const index of [4, 5]) {
+    const p = projection('failed');
+    p.runs[0].id = `run-${index}`;
+    p.runs[0].startedAt = `2026-10-31T12:0${index}:01Z`;
+    await reread.consumeProjection(p, new Set([task.id]));
+  }
+  const third = createRoutineHistory({ file, db });
+  assert.equal((await third.get(task.id)).consecutiveFailures, 2);
+  assert.deepEqual((await third.latest([task.id]))[task.id], { threadId: 'thread', runId: 'run-5', at: '2026-10-31T12:05:01Z', status: 'failed', consecutiveFailures: 2 });
+});
+
+test('the history route keeps its fields and reports the same count as the list', async (t) => {
+  const { file, history } = await fixture(t);
+  for (const [index, status] of ['failed', 'failed', 'failed', 'failed'].entries()) {
+    const p = projection(status);
+    p.runs[0].id = `run-${index}`;
+    p.runs[0].startedAt = `2026-10-31T12:0${index}:01Z`;
+    await history.consumeProjection(p, new Set([task.id]));
+  }
+  // Only the read route opens the subscriptions; the latest route answers from what was persisted.
+  const client = {
+    stream(tag: string, _payload: unknown, onItem: (event: unknown) => void) {
+      queueMicrotask(() => onItem(tag === 'scheduledTasks.subscribe' ? { tasks: [task] } : { kind: 'snapshot', snapshot: { threads: [] } }));
+      return { cancel() {}, done: new Promise(() => {}) };
+    },
+    async call(tag: string) { assert.equal(tag, 'orchestration.getThreadProjection'); return {}; },
+  };
+  const routes = createRoutineHistoryRoutes({ rpc: async () => client, file });
+  const server = http.createServer(async (req, res) => { if (!(await routes.handle(req, res, new URL(req.url!, 'http://localhost')))) { res.writeHead(404); res.end(); } });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { routes.close(); server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const latest = await (await fetch(`${base}/api/routine-history/latest?tasks=${encodeURIComponent(task.id)}`)).json();
+  assert.deepEqual(Object.keys(latest.tasks[task.id]).sort(), ['at', 'consecutiveFailures', 'runId', 'status', 'threadId']);
+  assert.equal(latest.tasks[task.id].consecutiveFailures, 4);
+  const read = await (await fetch(`${base}/api/routine-history?task=${task.id}`)).json();
+  assert.equal(read.consecutiveFailures, 4, 'the history card and the list use one calculation');
+  assert.ok(!JSON.stringify(read).includes('PRIVATE'));
 });

@@ -161,6 +161,18 @@ guarantee that every run was observed. The routines list uses the persisted refs
 latest run is the one recorded for that routine; a manual turn in the same thread has a different
 run id and is never painted as routine attention or failure.
 
+The same rows answer a second question: how many of the newest observed executions failed in a row
+(`consecutiveObservedFailures`). A dispatch is a launch, never an outcome, so it adds nothing; a
+dispatch that failed after the newest execution zeroes the streak, because that attempt produced no
+observable run. Rows sharing an instant are read as one observation, and a tie that mixes outcomes
+stops the count before it instead of inventing an order. `GET /api/routine-history/latest` and the
+history read report the same number, bounded at the retention limit (200). Details shows it as `N
+observed failures` in the list and, from three, a card with the last error as plain text,
+`Try another model` (a save, never a run), `View history`, `Open conversation` and a separate `Run
+now` step; only that button starts a run. A routine whose T3 lives on a paired machine has no rows
+in this gateway's store, so its run state and history stay unread rather than borrowed from a local
+id that happens to match.
+
 Ownership is not inferred from a project alone. A task bound to a Bot's own chat is that Bot's, as
 is the memory tidy linked by `memoryTidyRoutineId`; an explicit link
 (`PUT /api/routine-alerts/<task id>`) resolves a conversation of its own or a new thread in a

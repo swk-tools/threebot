@@ -1,6 +1,6 @@
 // Per-routine alerts and ownership, mirrored from the gateway's store. The server owns the record;
 // this module only reads it, decides what the defaults mean, and writes one field at a time.
-import type { Bot, ScheduledTask } from "./types";
+import type { Bot, ScheduledTask, ThreadShell } from "./types";
 
 export type RoutineAlertKind = "finished" | "failed" | "waiting";
 export type RoutineAlerts = Record<RoutineAlertKind, boolean>;
@@ -79,7 +79,55 @@ export function routineTarget(slug: string, taskId: string, threadId: string) {
   return { tag: routineTag(taskId), url: `/?bot=${encodeURIComponent(slug)}&thread=${encodeURIComponent(threadId)}` };
 }
 
-export type RoutineRunRef = { threadId: string; runId: string; at: string; status: string };
+export type RoutineRunRef = {
+  threadId: string;
+  runId: string;
+  at: string;
+  status: string;
+  /** How many of the newest observed executions this gateway saw fail in a row; absent on a gateway that predates it. */
+  consecutiveFailures?: number;
+};
+
+/** A gateway's observed failure streak: a safe integer from 0 to 200, or nothing at all (an older gateway, or a bad value). */
+export function validFailureCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 200 ? value : undefined;
+}
+
+/**
+ * Whether a routine's T3 is this machine's. A routine from a paired machine is unknown here, and its
+ * id can even match a local one, so its runs and failures must never be read from this gateway.
+ */
+export function isLocalRoutineTask(task: Pick<ScheduledTask, "environmentId">, localEnvironmentId?: string): boolean {
+  return !task.environmentId || task.environmentId === "local" || (!!localEnvironmentId && task.environmentId === localEnvironmentId);
+}
+
+/** A streak is worth showing from this many observed failures in a row. */
+export const REPEATED_FAILURE_THRESHOLD = 3;
+
+/**
+ * The observable failure streak of a routine, or 0 when the evidence is not current. `lastRunStatus`
+ * describes T3's dispatch, not the run, so a `succeeded` dispatch never hides failed executions;
+ * a newer dispatch with nothing observed yet does.
+ */
+export function observedFailureStreak({ task, runRef, stale, local, thread }: {
+  task: Pick<ScheduledTask, "lastRunAt">;
+  runRef: RoutineRunRef | null | undefined;
+  stale: boolean;
+  local: boolean;
+  thread?: Pick<ThreadShell, "latestRunId" | "activityRunStatus" | "status"> | null;
+}): number {
+  if (!local || stale || !runRef) return 0;
+  const streak = validFailureCount(runRef.consecutiveFailures);
+  if (streak === undefined || streak < REPEATED_FAILURE_THRESHOLD) return 0;
+  if (runRef.status !== "failed") return 0;
+  const at = Date.parse(runRef.at);
+  const lastRunAt = task.lastRunAt ? Date.parse(task.lastRunAt) : NaN;
+  // A dispatch after the run we observed (a failed delivery, or a run not recorded yet) may already have ended the streak.
+  if (Number.isFinite(lastRunAt) && Number.isFinite(at) && lastRunAt > at + 5_000) return 0;
+  const live = thread && thread.latestRunId === runRef.runId ? thread.activityRunStatus ?? thread.status : null;
+  if (live && live !== "failed") return 0;
+  return streak;
+}
 
 /** The newest observed conversation per task, from the gateway's persisted refs (never T3 content). */
 export async function loadRoutineRuns(taskIds: string[]): Promise<Record<string, RoutineRunRef>> {
@@ -89,7 +137,15 @@ export async function loadRoutineRuns(taskIds: string[]): Promise<Record<string,
   if (!response.ok) throw new Error(`Couldn't read routine runs (HTTP ${response.status})`);
   const body = await response.json() as { tasks?: unknown };
   if (!body || typeof body !== "object" || !body.tasks || typeof body.tasks !== "object" || Array.isArray(body.tasks)) throw new Error("Invalid routine runs");
-  return body.tasks as Record<string, RoutineRunRef>;
+  const runs: Record<string, RoutineRunRef> = {};
+  for (const [taskId, value] of Object.entries(body.tasks as Record<string, unknown>)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const run = value as RoutineRunRef;
+    const failures = validFailureCount(run.consecutiveFailures);
+    // Only a real count is kept: a missing one stays missing, never a made-up zero.
+    runs[taskId] = { threadId: run.threadId, runId: run.runId, at: run.at, status: run.status, ...(failures === undefined ? {} : { consecutiveFailures: failures }) };
+  }
+  return runs;
 }
 
 const TASK_ID = /^[\w:%.-]{1,600}$/;

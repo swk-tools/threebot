@@ -32,9 +32,10 @@ export function RoundButton({ className, children, ...rest }: ButtonHTMLAttribut
   );
 }
 
-export function Pill({ variant = "primary", className, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "soft" | "ghost" | "danger" }) {
+export function Pill({ variant = "primary", className, children, ref, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "soft" | "ghost" | "danger"; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button
+      ref={ref}
       type="button"
       {...rest}
       data-pill={variant}
