@@ -61,14 +61,16 @@ const bundle = await buildOnce({
       export { AddProviderButton } from ${JSON.stringify(join(src, "components/AddProviderButton.tsx"))};
       export { FIRST_RUN_DONE_KEY } from ${JSON.stringify(join(src, "lib/firstRun.ts"))};
       export { resetT3Features } from ${JSON.stringify(join(src, "lib/t3Extensions.ts"))};
-      export { useApp } from ${JSON.stringify(join(src, "store.ts"))};` : undefined,
+      export { useApp } from ${JSON.stringify(join(src, "store.ts"))};
+      export { I18nProvider } from ${JSON.stringify(join(src, "i18n/index.tsx"))};
+      export { catalog as zhCN } from ${JSON.stringify(fileURLToPath(new URL("../../shared/i18n/locales/zh-CN.mts", import.meta.url)))};` : undefined,
   }],
   ssr: { noExternal: true }, build: { ssr: "virtual:first-run", write: false },
 });
 const directory = await mkdtemp(join(tmpdir(), "first-run-test-"));
 const file = join(directory, "first-run.mjs");
 await writeFile(file, entryChunk(bundle).code);
-const { createElement: h, act, createRoot, FirstRunWizard, AddProviderButton, FIRST_RUN_DONE_KEY, resetT3Features, useApp } = await import(pathToFileURL(file).href);
+const { createElement: h, act, createRoot, FirstRunWizard, AddProviderButton, FIRST_RUN_DONE_KEY, resetT3Features, useApp, I18nProvider, zhCN } = await import(pathToFileURL(file).href);
 after(async () => {
   for (const channel of channels) { channel.port1.close(); channel.port2.close(); }
   await window.happyDOM.close();
@@ -440,4 +442,23 @@ test("starring from the wizard puts the star reminder away for good; skipping it
   assert.equal(calls.filter((call) => call.path === "/api/settings").length, 0, "not starring saves nothing");
   assert.equal(localStorage.getItem("bot.starReminder.dismissed"), null);
   await act(async () => skipped.unmount());
+});
+
+test("renders FirstRunWizard in zh-CN at runtime", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => {
+    root.render(h(
+      I18nProvider,
+      { initialLocale: "zh-CN", loaders: { "zh-CN": async () => zhCN }, persist: false, syncDocument: false },
+      h(FirstRunWizard, { checkT3: async () => true, onFinish: () => {} }),
+    ));
+    await flush();
+  });
+  const dlg = document.querySelector('[role="dialog"][aria-label="欢迎使用 Threebot"]') as HTMLElement | null;
+  assert.ok(dlg, "zh-CN wizard dialog renders");
+  const dlgText = dlg.textContent ?? "";
+  for (const phrase of ["设置 Threebot", "连接 AI 账号", "暂时跳过"]) {
+    assert.ok(dlgText.includes(phrase), `expected zh-CN wizard phrase: ${phrase}`);
+  }
+  await act(async () => root.unmount());
 });
