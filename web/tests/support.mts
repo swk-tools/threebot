@@ -8,7 +8,21 @@ export type BuildOutput = Extract<Awaited<ReturnType<typeof build>>, { output: u
 
 /** Run a single, non-watching Vite build and return its bundle. */
 export async function buildOnce(config: InlineConfig): Promise<BuildOutput> {
-  const result = await build(config);
+  let effective = config;
+  if (config.build?.ssr && config.build.write === false) {
+    const rollupOptions = config.build.rollupOptions ?? {};
+    const existingOutput = rollupOptions.output;
+    if (!Array.isArray(existingOutput) && existingOutput?.codeSplitting === undefined) {
+      effective = {
+        ...config,
+        build: {
+          ...config.build,
+          rollupOptions: { ...rollupOptions, output: { ...existingOutput, codeSplitting: false } },
+        },
+      };
+    }
+  }
+  const result = await build(effective);
   assert.ok(!Array.isArray(result) && "output" in result, "Vite returned one finished build");
   return result;
 }
