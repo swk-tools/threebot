@@ -699,7 +699,7 @@ ${GENERATED_MARKER}
 <meta property="og:description" content="What is Threebot, Threebot vs Grok Bot, install steps, iOS &amp; Android PWA setup, routines, themes, MCP, architecture, and FAQ." />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="${SITE_ORIGIN}/docs/" />
-<meta property="og:image" content="${SITE_ORIGIN}/welcome/img/og.png" />
+<meta property="og:image" content="${SITE_ORIGIN}/welcome/img/og.png?v=2" />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
 <link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />
@@ -1023,7 +1023,7 @@ ${GENERATED_MARKER}
 <meta property="og:description" content="${escapeHtml(doc.summary || `${doc.title} documentation for Threebot.`)}" />
 <meta property="og:type" content="article" />
 <meta property="og:url" content="${escapeHtml(pageUrl)}" />
-<meta property="og:image" content="${SITE_ORIGIN}/welcome/img/og.png" />
+<meta property="og:image" content="${SITE_ORIGIN}/welcome/img/og.png?v=2" />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
 <link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />
