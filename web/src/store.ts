@@ -21,6 +21,9 @@ export {
   machineOf,
   linkedOnly,
   openAppLink,
+  applyServerConfig,
+  refreshProviders,
+  completeT3Setup,
 } from "./store/authSlice";
 
 export {

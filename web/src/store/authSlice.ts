@@ -76,14 +76,15 @@ async function initialize() {
     const session = await api.session();
     if (!session.authenticated) return signedOut(session);
     const [config, settings, bots, historical] = await initialData();
-    set({ botsRoot: config.botsRoot, executorUrl: config.executorUrl ?? null, settings, bots: Object.fromEntries(bots.map((b) => [b.slug, b])), historicalBots: Object.fromEntries(historical.map((b) => [`archived:${b.mainThreadId}`, b])) });
+    const needsT3Setup = config.needsT3Setup === true;
+    set({ botsRoot: config.botsRoot, executorUrl: config.executorUrl ?? null, needsT3Setup, settings, bots: Object.fromEntries(bots.map((b) => [b.slug, b])), historicalBots: Object.fromEntries(historical.map((b) => [`archived:${b.mainThreadId}`, b])) });
     keepBoot({ botsRoot: config.botsRoot, executorUrl: config.executorUrl ?? null, settings, bots, historical });
     openRoute(bots, historical);
     void loadRooms().catch(() => {});
     startRuntime();
-    t3.connect();
+    if (!needsT3Setup) t3.connect();
     void loadVault();
-    void loadMachines();
+    if (!needsT3Setup) void loadMachines();
     void refreshRoutineAlerts();
     booted = true;
     set({ auth: "ready" });
@@ -104,7 +105,7 @@ async function confirmLaunch() {
     const revision = storeShared.botsRevision;
     const [config, settings, bots, historical] = await initialData();
     if (get().auth !== "ready") return;
-    set({ botsRoot: config.botsRoot, executorUrl: config.executorUrl ?? null, settings });
+    set({ botsRoot: config.botsRoot, executorUrl: config.executorUrl ?? null, needsT3Setup: config.needsT3Setup === true, settings });
     if (revision === storeShared.botsRevision && !storeShared.pendingBotMutations) {
       set({ bots: Object.fromEntries(bots.map((b) => [b.slug, b])), historicalBots: Object.fromEntries(historical.map((b) => [`archived:${b.mainThreadId}`, b])) });
       keepBoot({ botsRoot: config.botsRoot, executorUrl: config.executorUrl ?? null, settings, bots, historical });
@@ -226,18 +227,57 @@ export function signedOut(session: { accessLogin: boolean; passwordRequired: boo
   set({ auth: session.accessLogin ? "access" : session.passwordRequired ? "password" : "error" });
 }
 
+export function applyServerConfig(cfg: any) {
+  if (!cfg || typeof cfg !== "object") return;
+  const rawProviders: Provider[] = Array.isArray(cfg.providers) ? cfg.providers : get().allProviders;
+  const readyProviders = rawProviders.filter((p: Provider) => p.enabled && p.status === "ready");
+  const patch: Partial<ReturnType<typeof get>> = {
+    allProviders: rawProviders,
+    providers: readyProviders,
+    providersLoaded: true,
+  };
+  if (cfg.settings && typeof cfg.settings === "object") {
+    patch.providerModelPreferences = cfg.settings.providerModelPreferences ?? {};
+    patch.snoozePresets = cfg.settings.snoozePresets ?? [];
+    patch.fallbackModel = cfg.settings.fallbackModelSelection ?? null;
+    patch.threadGroups = { ...get().threadGroups, local: threadGroupsSetting(cfg.settings) };
+  }
+  if (cfg.environment || "shellOlderSettled" in cfg || "threadFind" in cfg) {
+    patch.runtimeFeatures = {
+      shellOlderSettled: cfg.shellOlderSettled === true,
+      threadFind: cfg.threadFind === true,
+      threadResumeCompletionMarker: cfg.threadResumeCompletionMarker === true,
+      sideChats: cfg.environment?.capabilities?.sideChats === true,
+      threadForceStop: cfg.environment?.capabilities?.threadForceStop === true,
+      voiceTranscription: cfg.environment?.capabilities?.voiceTranscription === true,
+      freshContext: cfg.environment?.capabilities?.freshContext === true,
+      scheduledTaskThreadModes: cfg.environment?.capabilities?.scheduledTaskThreadModes === true,
+      linkThreadStream: cfg.environment?.capabilities?.linkThreadStream === true,
+    };
+  }
+  set(patch);
+}
+
 async function loadProviders() {
   const cfg = await t3.call("server.getConfig", {}).catch(() => null);
-  if (cfg) {
-    set({
-      providers: cfg.providers.filter((p: Provider) => p.enabled && p.status === "ready"),
-      providerModelPreferences: cfg.settings?.providerModelPreferences ?? {},
-      runtimeFeatures: { shellOlderSettled: cfg.shellOlderSettled === true, threadFind: cfg.threadFind === true, threadResumeCompletionMarker: cfg.threadResumeCompletionMarker === true, sideChats: cfg.environment?.capabilities?.sideChats === true, threadForceStop: cfg.environment?.capabilities?.threadForceStop === true, voiceTranscription: cfg.environment?.capabilities?.voiceTranscription === true, freshContext: cfg.environment?.capabilities?.freshContext === true, scheduledTaskThreadModes: cfg.environment?.capabilities?.scheduledTaskThreadModes === true, linkThreadStream: cfg.environment?.capabilities?.linkThreadStream === true },
-      snoozePresets: cfg.settings?.snoozePresets ?? [],
-      fallbackModel: cfg.settings?.fallbackModelSelection ?? null,
-      threadGroups: { ...get().threadGroups, local: threadGroupsSetting(cfg.settings) },
-    });
-  }
+  if (cfg) applyServerConfig(cfg);
+}
+
+/** Ask T3 Code to re-probe installed provider CLIs and logins, then update the store. */
+export async function refreshProviders(): Promise<Provider[]> {
+  await t3.call("server.refreshProviders", {}).catch(() => null);
+  await loadProviders();
+  return get().providers;
+}
+
+/** Transition out of local T3 setup mode once the gateway has activated a T3 token. */
+export function completeT3Setup() {
+  const wasPending = get().needsT3Setup;
+  if (wasPending) set({ needsT3Setup: false, setupFlowActive: Object.keys(get().bots).length === 0 });
+  t3.connect();
+  t3.checkAlive();
+  void loadMachines(true);
+  void refreshBots();
 }
 
 function startRuntime() {
@@ -309,6 +349,9 @@ function startRuntime() {
     onRooms: resyncRooms,
     onMachines: () => { if (navigator.onLine !== false) void loadMachines(true); },
     onMcp: notifyMcpChange,
+    onSetup: (data) => {
+      if (data.needsT3 === false && get().needsT3Setup) completeT3Setup();
+    },
     onReconnect: () => {
       void refreshBots();
       resyncRooms();

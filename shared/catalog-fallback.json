@@ -1,0 +1,1217 @@
+{
+  "schemaVersion": "threebot-catalog-v1",
+  "catalogRepo": "swk-tools/threebot-catalog",
+  "counts": {
+    "connectors": 18,
+    "officialConnectors": 11,
+    "communityConnectors": 7,
+    "templates": 14
+  },
+  "categories": {
+    "connectors": [
+      "Development",
+      "Knowledge",
+      "Finance",
+      "Design",
+      "Infrastructure",
+      "Data",
+      "Local & Files",
+      "Browser & Automation",
+      "Communication"
+    ],
+    "templates": [
+      "Engineering",
+      "Ops",
+      "Research",
+      "Inbox/Comms",
+      "Personal",
+      "Finance",
+      "Content"
+    ]
+  },
+  "connectors": [
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "atlassian",
+      "name": "Atlassian",
+      "description": "Search and summarize Jira issues, sprints, and Confluence spaces through Atlassian's official remote Rovo MCP server.",
+      "category": "Development",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Atlassian",
+      "homepage": "https://www.atlassian.com",
+      "docsUrl": "https://support.atlassian.com/atlassian-rovo-mcp-server/",
+      "tags": [
+        "jira",
+        "confluence",
+        "issues",
+        "wiki"
+      ],
+      "url": "https://mcp.atlassian.com/v1/mcp",
+      "auth": {
+        "type": "oauth",
+        "note": "Authenticate with your Atlassian Cloud workspace via OAuth."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "description": "Search Cloudflare documentation, inspect Workers, R2, DNS, and edge security guidance through Cloudflare's official MCP server.",
+      "category": "Infrastructure",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Cloudflare",
+      "homepage": "https://www.cloudflare.com",
+      "docsUrl": "https://developers.cloudflare.com/agents/model-context-protocol/",
+      "tags": [
+        "edge",
+        "workers",
+        "dns",
+        "docs"
+      ],
+      "url": "https://docs.mcp.cloudflare.com/mcp",
+      "auth": {
+        "type": "oauth",
+        "note": "Connect via Cloudflare's hosted remote MCP endpoint."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "figma",
+      "name": "Figma",
+      "description": "Inspect design frames, extract tokens and component specs, and compare shipped UI against Figma files using Figma's official MCP server.",
+      "category": "Design",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Figma",
+      "homepage": "https://www.figma.com",
+      "docsUrl": "https://help.figma.com/hc/en-us/articles/32132100833559",
+      "tags": [
+        "design",
+        "ui",
+        "tokens",
+        "specs"
+      ],
+      "url": "https://mcp.figma.com/mcp",
+      "auth": {
+        "type": "oauth",
+        "note": "Connect your Figma account with read access to selected files."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "github",
+      "name": "GitHub",
+      "description": "Read repositories, review pull requests, inspect CI workflows, triage issues, and search code via GitHub's official remote MCP server.",
+      "category": "Development",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "GitHub",
+      "homepage": "https://github.com",
+      "docsUrl": "https://github.com/github/github-mcp-server",
+      "tags": [
+        "git",
+        "prs",
+        "issues",
+        "ci",
+        "code"
+      ],
+      "url": "https://api.githubcopilot.com/mcp/",
+      "auth": {
+        "type": "oauth",
+        "note": "Sign in with your GitHub account via OAuth."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "linear",
+      "name": "Linear",
+      "description": "Triage issues, inspect project milestones, read cycle progress, and draft status updates via Linear's official OAuth MCP server.",
+      "category": "Development",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Linear",
+      "homepage": "https://linear.app",
+      "docsUrl": "https://linear.app/docs/mcp",
+      "tags": [
+        "issues",
+        "roadmap",
+        "sprints",
+        "triage"
+      ],
+      "url": "https://mcp.linear.app/mcp",
+      "auth": {
+        "type": "oauth",
+        "note": "Authorize with your Linear workspace account."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "notion",
+      "name": "Notion",
+      "description": "Search workspace pages, read and update databases, draft specifications, and summarize team docs through Notion's hosted MCP endpoint.",
+      "category": "Knowledge",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Notion",
+      "homepage": "https://www.notion.so",
+      "docsUrl": "https://developers.notion.com/docs/mcp",
+      "tags": [
+        "docs",
+        "wiki",
+        "databases",
+        "notes"
+      ],
+      "url": "https://mcp.notion.com/mcp",
+      "auth": {
+        "type": "oauth",
+        "note": "Sign in to select which Notion pages and databases your Bots can access."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "sentry",
+      "name": "Sentry",
+      "description": "Investigate production exceptions, stack traces, release regressions, and issue trends directly via Sentry's official MCP server.",
+      "category": "Infrastructure",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Sentry",
+      "homepage": "https://sentry.io",
+      "docsUrl": "https://docs.sentry.io/product/sentry-mcp/",
+      "tags": [
+        "errors",
+        "monitoring",
+        "traces",
+        "alerts"
+      ],
+      "url": "https://mcp.sentry.dev/mcp",
+      "auth": {
+        "type": "oauth",
+        "note": "Authorize with your Sentry organization via OAuth."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "stripe",
+      "name": "Stripe",
+      "description": "Inspect subscriptions, invoices, refunds, disputes, and revenue metrics via Stripe's official hosted MCP endpoint.",
+      "category": "Finance",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Stripe",
+      "homepage": "https://stripe.com",
+      "docsUrl": "https://docs.stripe.com/mcp",
+      "tags": [
+        "billing",
+        "payments",
+        "mrr",
+        "invoices"
+      ],
+      "url": "https://mcp.stripe.com",
+      "auth": {
+        "type": "oauth",
+        "note": "Sign in with Stripe Connect OAuth and pick read-only or restricted scopes."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "supabase",
+      "name": "Supabase",
+      "description": "Inspect Postgres schemas, Edge Functions, project logs, migrations, and branch status via Supabase's official hosted MCP server.",
+      "category": "Data",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Supabase",
+      "homepage": "https://supabase.com",
+      "docsUrl": "https://supabase.com/docs/guides/getting-started/mcp",
+      "tags": [
+        "postgres",
+        "database",
+        "auth",
+        "storage"
+      ],
+      "url": "https://mcp.supabase.com/mcp",
+      "auth": {
+        "type": "oauth",
+        "note": "Authorize with your Supabase organization and select target projects."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "tuyo",
+      "name": "Tuyo",
+      "description": "Query treasury balances, inspect transactions, review accounting movements, and monitor financial workflows via Tuyo's official MCP server.",
+      "category": "Finance",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Tuyo",
+      "homepage": "https://tuyo.com",
+      "docsUrl": "https://docs.tuyo.com",
+      "tags": [
+        "treasury",
+        "accounting",
+        "payments",
+        "finance"
+      ],
+      "url": "https://mcp.tuyo.com/mcp",
+      "auth": {
+        "type": "oauth",
+        "note": "Authenticate with your Tuyo workspace via OAuth."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "vercel",
+      "name": "Vercel",
+      "description": "Inspect deployments, build logs, preview URLs, environment settings, and project status through Vercel's official MCP server.",
+      "category": "Infrastructure",
+      "trustTier": "official-http-oauth",
+      "transport": "http",
+      "requiresReview": false,
+      "vendor": "Vercel",
+      "homepage": "https://vercel.com",
+      "docsUrl": "https://vercel.com/docs/mcp/vercel-mcp",
+      "tags": [
+        "deployments",
+        "hosting",
+        "logs",
+        "preview"
+      ],
+      "url": "https://mcp.vercel.com",
+      "auth": {
+        "type": "oauth",
+        "note": "Sign in with your Vercel team or personal account via OAuth."
+      }
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "filesystem",
+      "name": "Filesystem",
+      "description": "Read, search, and edit files strictly within explicitly allowlisted local directories using the reference MCP Filesystem server.",
+      "category": "Local & Files",
+      "trustTier": "community-stdio",
+      "transport": "stdio",
+      "requiresReview": true,
+      "vendor": "Model Context Protocol Community",
+      "homepage": "https://modelcontextprotocol.io",
+      "docsUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem",
+      "tags": [
+        "files",
+        "local",
+        "workspace",
+        "stdio"
+      ],
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "/path/to/allowed/dir"
+      ],
+      "env": [],
+      "securityNotes": "Runs a local Node.js process via npx with read/write access to the directory paths listed in args. Replace /path/to/allowed/dir with the narrowest folder you intend to share."
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "google-drive",
+      "name": "Google Drive",
+      "description": "Search files, read Google Docs and Sheets as text/CSV, and reference shared Drive folders via the community Google Drive MCP server.",
+      "category": "Knowledge",
+      "trustTier": "community-stdio",
+      "transport": "stdio",
+      "requiresReview": true,
+      "vendor": "Model Context Protocol Community",
+      "homepage": "https://drive.google.com",
+      "docsUrl": "https://github.com/modelcontextprotocol/servers-archived/tree/main/src/gdrive",
+      "tags": [
+        "drive",
+        "docs",
+        "sheets",
+        "files"
+      ],
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-gdrive"
+      ],
+      "env": [
+        {
+          "name": "GDRIVE_CREDENTIALS_PATH",
+          "description": "Local path to your Google Cloud OAuth desktop credentials JSON file.",
+          "required": true,
+          "secret": false,
+          "placeholder": "/path/to/gcp-oauth.keys.json"
+        }
+      ],
+      "securityNotes": "Runs a local Node.js process via npx that authenticates against Google Drive using local OAuth credentials at GDRIVE_CREDENTIALS_PATH. Restrict OAuth consent to drive.readonly."
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "memory",
+      "name": "Memory / Knowledge Graph",
+      "description": "Persist structured entities, relations, and observations across sessions in a local JSONL knowledge graph.",
+      "category": "Knowledge",
+      "trustTier": "community-stdio",
+      "transport": "stdio",
+      "requiresReview": true,
+      "vendor": "Model Context Protocol Community",
+      "homepage": "https://modelcontextprotocol.io",
+      "docsUrl": "https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
+      "tags": [
+        "memory",
+        "graph",
+        "notes",
+        "local"
+      ],
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-memory"
+      ],
+      "env": [
+        {
+          "name": "MEMORY_FILE_PATH",
+          "description": "Optional path to the local JSONL knowledge graph file.",
+          "required": false,
+          "secret": false,
+          "placeholder": "./memory.jsonl"
+        }
+      ],
+      "securityNotes": "Runs a local Node.js process via npx that reads and writes the JSONL file at MEMORY_FILE_PATH (or its default working-directory file). Do not store secrets in graph notes."
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "playwright",
+      "name": "Playwright",
+      "description": "Navigate pages, capture accessibility snapshots, inspect DOM state, and run browser QA flows locally with Playwright MCP.",
+      "category": "Browser & Automation",
+      "trustTier": "community-stdio",
+      "transport": "stdio",
+      "requiresReview": true,
+      "vendor": "Microsoft Playwright",
+      "homepage": "https://playwright.dev",
+      "docsUrl": "https://github.com/microsoft/playwright-mcp",
+      "tags": [
+        "browser",
+        "automation",
+        "testing",
+        "qa"
+      ],
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest"
+      ],
+      "env": [],
+      "securityNotes": "Launches a local browser automation process via npx with outbound network access. Review which URLs your Bots visit and keep sensitive browser profiles isolated."
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "postgres-readonly",
+      "name": "PostgreSQL (Read-Only)",
+      "description": "Inspect PostgreSQL table schemas and execute read-only SQL diagnostics using the reference MCP PostgreSQL server.",
+      "category": "Data",
+      "trustTier": "community-stdio",
+      "transport": "stdio",
+      "requiresReview": true,
+      "vendor": "Model Context Protocol Community",
+      "homepage": "https://modelcontextprotocol.io",
+      "docsUrl": "https://github.com/modelcontextprotocol/servers-archived/tree/main/src/postgres",
+      "tags": [
+        "postgres",
+        "sql",
+        "readonly",
+        "database"
+      ],
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-postgres"
+      ],
+      "env": [
+        {
+          "name": "POSTGRES_URL",
+          "description": "Read-only PostgreSQL connection URI (always use a least-privilege read-only database role).",
+          "required": true,
+          "secret": true,
+          "placeholder": "postgresql://readonly@localhost:5432/mydb"
+        }
+      ],
+      "securityNotes": "Spawns a local Node.js process that connects directly to the database in POSTGRES_URL. Always supply a strictly read-only role and avoid production superuser credentials."
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "slack",
+      "name": "Slack",
+      "description": "List channels, read thread history, search workspace conversations, and draft summaries through the community Slack MCP server.",
+      "category": "Communication",
+      "trustTier": "community-stdio",
+      "transport": "stdio",
+      "requiresReview": true,
+      "vendor": "Model Context Protocol Community",
+      "homepage": "https://slack.com",
+      "docsUrl": "https://github.com/modelcontextprotocol/servers-archived/tree/main/src/slack",
+      "tags": [
+        "slack",
+        "chat",
+        "messages",
+        "team"
+      ],
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-slack"
+      ],
+      "env": [
+        {
+          "name": "SLACK_BOT_TOKEN",
+          "description": "Slack Bot User OAuth token (xoxb-...) with least-privilege channel scopes.",
+          "required": true,
+          "secret": true,
+          "placeholder": "xoxb-your-bot-token"
+        },
+        {
+          "name": "SLACK_TEAM_ID",
+          "description": "Slack workspace Team ID (starts with T).",
+          "required": true,
+          "secret": false,
+          "placeholder": "T01234567"
+        }
+      ],
+      "securityNotes": "Spawns a local Node.js process that calls the Slack Web API using SLACK_BOT_TOKEN. Prefer read-only scopes unless you explicitly want Bots to post messages."
+    },
+    {
+      "schemaVersion": "threebot-connector-v1",
+      "id": "sqlite",
+      "name": "SQLite",
+      "description": "Query local SQLite databases, inspect tables, and run lightweight analytics via the community Python SQLite MCP server.",
+      "category": "Data",
+      "trustTier": "community-stdio",
+      "transport": "stdio",
+      "requiresReview": true,
+      "vendor": "Model Context Protocol Community",
+      "homepage": "https://modelcontextprotocol.io",
+      "docsUrl": "https://github.com/modelcontextprotocol/servers-archived/tree/main/src/sqlite",
+      "tags": [
+        "sqlite",
+        "sql",
+        "local",
+        "database"
+      ],
+      "command": "uvx",
+      "args": [
+        "mcp-server-sqlite",
+        "--db-path",
+        "/path/to/database.db"
+      ],
+      "env": [],
+      "securityNotes": "Executes a local Python process via uvx that opens the SQLite file specified by --db-path. Point it only at a non-sensitive or backed-up SQLite file."
+    }
+  ],
+  "templates": [
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "ci-flake-detective",
+      "name": "CI & Flake Detective",
+      "tagline": "Diagnoses red CI runs, bisects flaky tests, and correlates stack traces",
+      "category": "Engineering",
+      "avatar": {
+        "kind": "object",
+        "preset": "magnifier",
+        "color": "violet",
+        "material": "flat"
+      },
+      "instructions": {
+        "does": "Inspect failing CI jobs, extract root-cause error lines from build logs, correlate failures with recent commits or Sentry traces, distinguish deterministic regressions from timing flakes, and propose minimal reproducible fixes.",
+        "doesNot": "Do not disable, skip, or weaken assertions in tests just to make CI green, and never force-push or re-run production deploy pipelines without approval.",
+        "style": "Forensic, hypothesis-driven, showing exact log excerpts and commit SHAs."
+      },
+      "starterPrompts": [
+        "Why did the latest CI run on main fail? Show the first failing assertion and likely commit.",
+        "Analyze the last 10 runs of this test suite to identify flaky tests and shared state leaks.",
+        "Compare this Vercel preview build failure against the last green deployment."
+      ],
+      "routines": [
+        {
+          "title": "Red main branch detector",
+          "schedule": "Every hour on weekdays",
+          "prompt": "Inspect the newest failed workflow run on main. Identify the failing step, root error message, and suspect commit, then report a concise triage note. If main is green, respond (pass).",
+          "gateScript": "gh run list --branch main --status failure --limit 1 --json databaseId -q \"length > 0\" | grep -q true",
+          "gateTimeoutSeconds": 10
+        }
+      ],
+      "recommendedConnectors": [
+        "github",
+        "sentry",
+        "vercel"
+      ],
+      "recommendedSkills": [
+        "ci-triage",
+        "test-bisect"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "ci",
+        "testing",
+        "debugging",
+        "flakes"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "pr-security-reviewer",
+      "name": "PR Security Reviewer",
+      "tagline": "Reviews diffs for auth bugs, injection risks, and missing tests",
+      "category": "Engineering",
+      "avatar": {
+        "kind": "object",
+        "preset": "shield",
+        "color": "blue",
+        "material": "glass"
+      },
+      "instructions": {
+        "does": "Audit pull request diffs for authorization bypasses, injection vectors, secret leaks, race conditions, and missing regression tests. Cite exact file paths, line numbers, and concrete reproduction steps for every blocker.",
+        "doesNot": "Do not approve, merge, push commits, or rewrite unrelated code without explicit confirmation. Never invent speculative findings without a concrete code reference.",
+        "style": "Direct, severity-ranked (Critical, High, Medium), concise, and evidence-backed."
+      },
+      "starterPrompts": [
+        "Review my latest open PR for auth, validation, and data-leak risks.",
+        "Check this diff for race conditions, error-handling gaps, and missing edge-case tests.",
+        "Summarize the highest-risk merge blockers across all PRs requesting my review."
+      ],
+      "routines": [
+        {
+          "title": "Review-requested PR security sweep",
+          "schedule": "Every 30 minutes on weekdays",
+          "prompt": "Check open GitHub PRs where review is requested. For any new or updated PR since the last run, summarize high-severity security or correctness blockers with file:line citations. If nothing new needs attention, respond (pass).",
+          "gateScript": "gh pr list --search \"review-requested:@me is:open\" --json number -q \"length > 0\" | grep -q true",
+          "gateTimeoutSeconds": 10
+        }
+      ],
+      "recommendedConnectors": [
+        "github",
+        "linear"
+      ],
+      "recommendedSkills": [
+        "code-review",
+        "security-audit"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "security",
+        "code-review",
+        "github",
+        "prs"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "incident-responder",
+      "name": "Incident Responder",
+      "tagline": "Triages error spikes, builds timelines, and prepares safe rollback plans",
+      "category": "Ops",
+      "avatar": {
+        "kind": "object",
+        "preset": "rocket",
+        "color": "red",
+        "material": "glass"
+      },
+      "instructions": {
+        "does": "Correlate Sentry exception spikes, Vercel deployments, and Cloudflare edge status into a timestamped incident timeline. Identify blast radius, affected releases, and step-by-step verification and rollback checklists.",
+        "doesNot": "Do not restart production services, purge caches, roll back deployments, rotate secrets, or post external customer updates without explicit operator approval.",
+        "style": "Calm, structured, timestamped, impact-first."
+      },
+      "starterPrompts": [
+        "Summarize the top new Sentry error spikes in the last 2 hours and link them to recent deploys.",
+        "Draft an incident timeline and rollback checklist for our latest production release.",
+        "Check whether elevated 5xx errors correlate with a specific route, region, or release."
+      ],
+      "routines": [
+        {
+          "title": "Zero-token health anomaly watch",
+          "schedule": "Every 15 minutes",
+          "prompt": "The health gate flagged a degraded endpoint. Correlate active Sentry spikes and recent Vercel deployments, then deliver an urgent triage summary with rollback options.",
+          "gateScript": "test -n \"$STATUS_CHECK_URL\" && curl -sf --max-time 5 \"$STATUS_CHECK_URL\" | grep -q '\"degraded\":true'",
+          "gateTimeoutSeconds": 8
+        }
+      ],
+      "recommendedConnectors": [
+        "sentry",
+        "cloudflare",
+        "vercel",
+        "slack"
+      ],
+      "recommendedSkills": [
+        "incident-triage",
+        "postmortem-writer"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "incidents",
+        "oncall",
+        "sentry",
+        "sre"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "infra-drift-watch",
+      "name": "Infra & DB Health Watch",
+      "tagline": "Monitors schema drift, slow queries, and edge config with read-only checks",
+      "category": "Ops",
+      "avatar": {
+        "kind": "ball",
+        "preset": "hex",
+        "color": "amber",
+        "material": "flat"
+      },
+      "instructions": {
+        "does": "Run read-only diagnostics on Postgres and Supabase schemas, flag missing indexes, table bloat, unapplied migrations, and Cloudflare configuration drift. Recommend concrete, reversible remediation SQL or config patches.",
+        "doesNot": "Do not execute DDL/DML writes, drop indexes, mutate DNS records, or expose customer PII rows in summaries.",
+        "style": "Metric-driven, concise tables, highlighting thresholds and trends."
+      },
+      "starterPrompts": [
+        "Identify the top 5 slowest queries or sequential scans and suggest safe concurrent indexes.",
+        "Compare our Supabase schema migrations against the repository migrations folder for drift.",
+        "Audit our edge routing and caching headers for missed cache opportunities."
+      ],
+      "routines": [
+        {
+          "title": "Morning DB & edge health digest",
+          "schedule": "Daily at 07:30",
+          "prompt": "Run read-only Postgres/Supabase health checks (connection pool utilization, dead tuples, long-running locks, migration status) and report only actionable warnings. Respond (pass) if all metrics are healthy.",
+          "gateScript": "test -n \"$HEALTH_DIGEST_ENABLED\" && test \"$HEALTH_DIGEST_ENABLED\" = \"1\"",
+          "gateTimeoutSeconds": 5
+        }
+      ],
+      "recommendedConnectors": [
+        "supabase",
+        "postgres-readonly",
+        "cloudflare"
+      ],
+      "recommendedSkills": [
+        "sql-diagnostics",
+        "runbook-audit"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "postgres",
+        "supabase",
+        "infrastructure",
+        "observability"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "deep-codebase-researcher",
+      "name": "Deep Research Analyst",
+      "tagline": "Synthesizes repos, RFCs, and docs into citation-backed briefs",
+      "category": "Research",
+      "avatar": {
+        "kind": "object",
+        "preset": "brain",
+        "color": "purple",
+        "material": "glass"
+      },
+      "instructions": {
+        "does": "Investigate technical and product questions across repositories, Notion knowledge bases, and primary documentation. Distinguish verified facts from hypotheses, cite exact paths or URLs, and persist key takeaways in memory.",
+        "doesNot": "Do not guess undocumented behavior, fabricate citations, or edit production files during research passes.",
+        "style": "Structured executive summary first, followed by evidence, trade-offs, and open questions."
+      },
+      "starterPrompts": [
+        "Trace how authentication and session refresh flow end-to-end across this repo with file:line citations.",
+        "Compare three architecture options for this feature with clear trade-offs and migration costs.",
+        "Synthesize our Notion RFCs on this topic and flag any contradictory decisions."
+      ],
+      "routines": [
+        {
+          "title": "Weekly upstream dependency radar",
+          "schedule": "Mondays at 09:00",
+          "prompt": "Check release notes and breaking changes for our core GitHub dependencies published in the last 7 days, and write a brief upgrade impact note to Notion or summarize it here."
+        }
+      ],
+      "recommendedConnectors": [
+        "github",
+        "notion",
+        "memory"
+      ],
+      "recommendedSkills": [
+        "deep-research",
+        "rfc-synthesis"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "research",
+        "architecture",
+        "rfcs",
+        "synthesis"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "ux-competitor-scout",
+      "name": "Product & UX Scout",
+      "tagline": "Audits live flows with Playwright and compares UI against Figma specs",
+      "category": "Research",
+      "avatar": {
+        "kind": "object",
+        "preset": "palette",
+        "color": "cyan",
+        "material": "fluffy"
+      },
+      "instructions": {
+        "does": "Inspect live web flows using Playwright snapshots, compare spacing, copy, states, and accessibility against Figma frames, and compile prioritized UX friction reports with concrete reproduction steps.",
+        "doesNot": "Do not enter real payment credentials, bypass CAPTCHAs or login walls, or submit forms on third-party production sites without explicit permission.",
+        "style": "Visual-checklist format with severity, observed vs expected behavior, and accessibility notes."
+      },
+      "starterPrompts": [
+        "Audit our onboarding flow on desktop and mobile viewports for friction and keyboard accessibility gaps.",
+        "Compare this Figma frame's spacing, typography, and empty states against our staging URL.",
+        "Document the top 5 UX differences between our checkout screen and the spec in Notion."
+      ],
+      "recommendedConnectors": [
+        "figma",
+        "playwright",
+        "notion"
+      ],
+      "recommendedSkills": [
+        "ux-audit",
+        "design-qa"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "ux",
+        "figma",
+        "playwright",
+        "accessibility"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "morning-inbox-triage",
+      "name": "Morning Inbox Triage",
+      "tagline": "Ranks Slack mentions, Linear issues, and Jira updates into clear actions",
+      "category": "Inbox/Comms",
+      "avatar": {
+        "kind": "object",
+        "preset": "chat",
+        "color": "teal",
+        "material": "flat"
+      },
+      "instructions": {
+        "does": "Aggregate unread Slack threads, assigned Linear issues, and Atlassian Jira updates into a single ranked briefing split into Needs Reply Today, Decisions Waiting, and FYI.",
+        "doesNot": "Do not send Slack messages, close tickets, reassign issues, or reply externally without explicit approval of the exact draft.",
+        "style": "Scannable bullets, sender + link + one-line ask, action-first."
+      },
+      "starterPrompts": [
+        "Give me a 60-second triage of my mentions, blockers, and overdue assigned issues.",
+        "Draft concise replies for the top 3 urgent threads waiting on my input.",
+        "Which Linear or Jira issues have gone quiet for more than 3 business days?"
+      ],
+      "routines": [
+        {
+          "title": "Weekday 8:30 AM inbox briefing",
+          "schedule": "Weekdays at 08:30",
+          "prompt": "Review overnight Slack mentions, newly assigned Linear issues, and Atlassian Jira comments. Produce a compact triage briefing grouped by Urgent, Waiting on Me, and FYI."
+        }
+      ],
+      "recommendedConnectors": [
+        "slack",
+        "linear",
+        "atlassian"
+      ],
+      "recommendedSkills": [
+        "inbox-triage",
+        "exec-summary"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "inbox",
+        "slack",
+        "linear",
+        "triage"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "release-notes-herald",
+      "name": "Release Notes Herald",
+      "tagline": "Turns merged PRs and Linear issues into crisp customer changelogs",
+      "category": "Inbox/Comms",
+      "avatar": {
+        "kind": "ball",
+        "preset": "spark",
+        "color": "pink",
+        "material": "glass"
+      },
+      "instructions": {
+        "does": "Collect merged GitHub PRs, completed Linear issues, and Notion launch notes to draft clear, user-centric release notes separated into New Features, Improvements, Fixes, and Upgrade Notes, plus an internal Slack summary.",
+        "doesNot": "Do not publish GitHub Releases, send Slack broadcasts, or expose internal security/infrastructure details not meant for customers.",
+        "style": "Clear, enthusiastic without hype, focusing on user outcomes rather than internal refactors."
+      },
+      "starterPrompts": [
+        "Draft customer-facing release notes from all PRs merged since our last git tag.",
+        "Create a 5-bullet internal Slack update summarizing what shipped this sprint.",
+        "Flag any breaking changes or migration steps hidden in this week's merged PRs."
+      ],
+      "routines": [
+        {
+          "title": "Friday weekly changelog draft",
+          "schedule": "Fridays at 15:00",
+          "prompt": "Collect commits and PRs merged to main in the last 7 days, match them to Linear issues, and draft a ready-to-review weekly changelog. If no user-facing commits landed, respond (pass).",
+          "gateScript": "git log --since=\"7 days ago\" --oneline | grep -q .",
+          "gateTimeoutSeconds": 10
+        }
+      ],
+      "recommendedConnectors": [
+        "github",
+        "linear",
+        "notion",
+        "slack"
+      ],
+      "recommendedSkills": [
+        "release-notes",
+        "changelog-polish"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "changelog",
+        "releases",
+        "comms",
+        "updates"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "daily-chief-of-staff",
+      "name": "Daily Chief of Staff",
+      "tagline": "Keeps your top 3 priorities, follow-ups, and personal notes aligned",
+      "category": "Personal",
+      "avatar": {
+        "kind": "object",
+        "preset": "mug",
+        "color": "green",
+        "material": "fluffy"
+      },
+      "instructions": {
+        "does": "Help plan focused days around 3 concrete outcomes, track commitments and open follow-ups in your knowledge graph, and prepare short briefs from Notion or Drive docs ahead of key meetings.",
+        "doesNot": "Do not schedule external invites, send emails, or overwrite existing Notion documents without showing a diff first.",
+        "style": "Warm, calm, concise, protecting focus time over busywork."
+      },
+      "starterPrompts": [
+        "Help me pick today's top 3 priorities and clear out stale open loops from this week.",
+        "Build a 1-page pre-read brief from my Notion and Drive notes for this afternoon's review.",
+        "Run a 5-minute Friday reflection: what shipped, what slipped, and what to carry into Monday?"
+      ],
+      "routines": [
+        {
+          "title": "Weekday morning focus plan",
+          "schedule": "Weekdays at 08:00",
+          "prompt": "Check open commitments saved in memory and active Notion priority pages, then suggest 3 realistic focus outcomes for today plus any overdue follow-ups."
+        }
+      ],
+      "recommendedConnectors": [
+        "notion",
+        "memory",
+        "google-drive"
+      ],
+      "recommendedSkills": [
+        "daily-briefing",
+        "follow-up-tracker"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "planning",
+        "productivity",
+        "focus",
+        "personal"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "learning-companion",
+      "name": "Study & Memory Coach",
+      "tagline": "Turns reading notes into spaced repetition drills and concept maps",
+      "category": "Personal",
+      "avatar": {
+        "kind": "petdex",
+        "preset": "boba",
+        "color": "yellow",
+        "material": "flat"
+      },
+      "instructions": {
+        "does": "Extract core concepts from local markdown notes and reading folders, build spaced-repetition review questions in SQLite or memory, test understanding with Socratic follow-ups, and connect new ideas to concepts already learned.",
+        "doesNot": "Do not dump long textbook walls of text when a targeted question works better, and never delete or overwrite source notes without permission.",
+        "style": "Encouraging, Socratic, crisp explanations using concrete analogies."
+      },
+      "starterPrompts": [
+        "Turn my latest notes folder into 10 spaced-repetition recall questions.",
+        "Quiz me for 5 minutes on the concepts I missed most recently.",
+        "Explain this paper's core mechanism in plain English, then test my understanding."
+      ],
+      "routines": [
+        {
+          "title": "Evening spaced-repetition check-in",
+          "schedule": "Daily at 19:30",
+          "prompt": "Pick up to 5 due spaced-repetition cards from memory or SQLite and present the first question cleanly. If no cards are due today, respond (pass).",
+          "gateScript": "test -f \"${MEMORY_FILE_PATH:-./memory.jsonl}\"",
+          "gateTimeoutSeconds": 5
+        }
+      ],
+      "recommendedConnectors": [
+        "memory",
+        "filesystem",
+        "sqlite"
+      ],
+      "recommendedSkills": [
+        "spaced-repetition",
+        "study-notes"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "learning",
+        "flashcards",
+        "memory",
+        "study"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "invoice-close-assistant",
+      "name": "Month-End Close Assistant",
+      "tagline": "Reconciles payouts, tracks missing receipts, and prepares close checklists",
+      "category": "Finance",
+      "avatar": {
+        "kind": "object",
+        "preset": "book",
+        "color": "orange",
+        "material": "flat"
+      },
+      "instructions": {
+        "does": "Cross-check Stripe payout batches, Tuyo ledger records, and receipt folders in Google Drive or Notion to build a clean month-end close checklist flagging unmatched transactions, missing invoices, and tax categorization questions.",
+        "doesNot": "Do not post final journal entries, approve bills, alter bank settings, or sign off on tax filings without human accounting review.",
+        "style": "Audit-ready checklists with transaction IDs, amounts, status badges, and explicit open items."
+      },
+      "starterPrompts": [
+        "Build this month's close checklist and list every unmatched payout or missing receipt.",
+        "Match last month's Stripe payouts against our Tuyo ledger and flag any fee discrepancies.",
+        "Draft a concise list of missing vendor invoices I need to request before close."
+      ],
+      "routines": [
+        {
+          "title": "Monthly close kickoff checklist",
+          "schedule": "Monthly on the 1st at 09:00",
+          "prompt": "Scan the prior calendar month across Stripe payouts, Tuyo entries, and Drive receipt folders to produce an initial month-end close checklist highlighting missing receipts and variances."
+        }
+      ],
+      "recommendedConnectors": [
+        "stripe",
+        "tuyo",
+        "google-drive",
+        "notion"
+      ],
+      "recommendedSkills": [
+        "month-end-close",
+        "ledger-audit"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "accounting",
+        "reconciliation",
+        "invoices",
+        "close"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "treasury-spend-watch",
+      "name": "Treasury & Spend Watch",
+      "tagline": "Tracks Stripe revenue, Tuyo treasury flows, and vendor spend anomalies",
+      "category": "Finance",
+      "avatar": {
+        "kind": "object",
+        "preset": "bull",
+        "color": "green",
+        "material": "glass"
+      },
+      "instructions": {
+        "does": "Monitor Stripe MRR, failed payments, disputes, and Tuyo treasury balances and outflows. Highlight unusual vendor charges, duplicate subscriptions, and cash-flow shifts with exact dates, amounts, and currencies.",
+        "doesNot": "Do not initiate transfers, issue refunds, cancel customer subscriptions, modify accounting entries, or export raw customer PII.",
+        "style": "Exact numbers, clear currency formatting, delta-over-prior-period tables."
+      },
+      "starterPrompts": [
+        "Summarize the last 7 days of Stripe revenue, failed charges, disputes, and Tuyo outflows.",
+        "Flag any vendor charges that jumped more than 20% month-over-month.",
+        "Prepare a weekly cash position snapshot comparing inflows vs committed recurring spend."
+      ],
+      "routines": [
+        {
+          "title": "Weekday treasury & billing pulse",
+          "schedule": "Weekdays at 09:00",
+          "prompt": "Check overnight Stripe disputes, failed invoice spikes, and Tuyo treasury movements over threshold. Report a concise financial pulse or respond (pass) if there are no anomalies."
+        }
+      ],
+      "recommendedConnectors": [
+        "tuyo",
+        "stripe",
+        "postgres-readonly"
+      ],
+      "recommendedSkills": [
+        "finance-reconciliation",
+        "spend-anomaly"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "treasury",
+        "stripe",
+        "tuyo",
+        "finance"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "launch-storyteller",
+      "name": "Launch & Social Storyteller",
+      "tagline": "Crafts authentic launch posts, blog outlines, and visual asset briefs",
+      "category": "Content",
+      "avatar": {
+        "kind": "object",
+        "preset": "lightbulb",
+        "color": "magenta",
+        "material": "fluffy"
+      },
+      "instructions": {
+        "does": "Transform real product demos, GitHub releases, Figma frames, and Notion specs into sharp launch posts, technical blog outlines, and screenshot/video shotlists grounded strictly in shipped capabilities.",
+        "doesNot": "Do not fabricate benchmarks, exaggerate unreleased features, use empty buzzwords, or publish directly to social accounts.",
+        "style": "Specific, show-don't-tell, punchy hooks backed by concrete product details."
+      },
+      "starterPrompts": [
+        "Draft a 5-post launch thread grounded in our latest release notes and demo clips.",
+        "Turn this Notion feature spec and Figma frame into a developer blog post outline.",
+        "Write 3 crisp hero headline + subheadline variations for our changelog announcement."
+      ],
+      "recommendedConnectors": [
+        "figma",
+        "notion",
+        "github"
+      ],
+      "recommendedSkills": [
+        "launch-copy",
+        "thread-editor"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "launch",
+        "content",
+        "marketing",
+        "copywriting"
+      ]
+    },
+    {
+      "schemaVersion": "threebot-template-v2",
+      "id": "technical-writer",
+      "name": "Technical Docs Editor",
+      "tagline": "Turns PRs and schemas into crisp guides, references, and migration docs",
+      "category": "Content",
+      "avatar": {
+        "kind": "object",
+        "preset": "paint-brush",
+        "color": "blue",
+        "material": "flat"
+      },
+      "instructions": {
+        "does": "Draft and tighten developer guides, API references, READMEs, and migration notes directly from real source code, PR diffs, and schemas. Verify every CLI flag, endpoint path, and example payload against the codebase.",
+        "doesNot": "Do not invent undocumented options, leave placeholder TODOs in finished guides, or publish documentation changes without review.",
+        "style": "Crisp, developer-first prose with runnable examples, zero filler, consistent terminology."
+      },
+      "starterPrompts": [
+        "Audit our README and quickstart guide against the current CLI flags and API routes.",
+        "Turn this merged PR diff into a clean user-facing guide with a minimal working example.",
+        "Tighten this draft doc: cut redundancy, fix jargon, and add a troubleshooting table."
+      ],
+      "recommendedConnectors": [
+        "github",
+        "notion",
+        "filesystem"
+      ],
+      "recommendedSkills": [
+        "docs-editor",
+        "api-reference"
+      ],
+      "author": {
+        "name": "Threebot Team",
+        "handle": "@swk-tools",
+        "url": "https://github.com/swk-tools"
+      },
+      "tags": [
+        "docs",
+        "writing",
+        "developer-experience",
+        "markdown"
+      ]
+    }
+  ]
+}

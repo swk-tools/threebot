@@ -27,7 +27,7 @@ export type ThreadData = {
 };
 
 export type MainBotIntent = { kind: "replace" } | { kind: "hide"; slug: string } | { kind: "delete"; slug: string };
-export type Dialog = null | "new-bot" | "settings" | "search" | "connect-apps" | { kind: "connect-apps"; url: string } | { kind: "delete-bot"; slug: string } | "adopt-project" | { kind: "rename-bot"; slug: string } | { kind: "computer"; slug: string } | { kind: "main-bot"; intent: MainBotIntent; initialSlug?: string } | { kind: "room"; id?: string } | "mobile" | { kind: "share"; id: string };
+export type Dialog = null | "new-bot" | "settings" | "setup" | "search" | "connect-apps" | { kind: "connect-apps"; url: string } | { kind: "delete-bot"; slug: string } | "adopt-project" | { kind: "rename-bot"; slug: string } | { kind: "computer"; slug: string } | { kind: "main-bot"; intent: MainBotIntent; initialSlug?: string } | { kind: "room"; id?: string } | "mobile" | { kind: "share"; id: string };
 
 export type SearchFilter = "All" | "Actions" | "Messages" | "Bots" | "Rooms" | "Routines" | "Files" | "Apps";
 export type SearchSession = { query: string; filter: SearchFilter; index: number; scrollTop: number };
@@ -80,6 +80,10 @@ export type State = {
   announcement: string;
   botsRoot: string;
   executorUrl: string | null;
+  /** True when this gateway started without a local T3 Code connection and is waiting for first-run setup. */
+  needsT3Setup: boolean;
+  /** Keeps the guided setup wizard mounted seamlessly right after Step 1 finishes until providers are confirmed. */
+  setupFlowActive: boolean;
   settings: Settings | null;
   bots: Record<string, Bot>;
   historicalBots: Record<string, Bot>;
@@ -89,6 +93,10 @@ export type State = {
   previews: Record<string, ThreadPreview>;
   threadMeta: Record<string, ThreadMeta>;
   providers: Provider[];
+  /** Every provider reported by T3 Code (including disabled or unauthenticated ones) for guided onboarding. */
+  allProviders: Provider[];
+  /** True once T3 Code has answered server.getConfig at least once in this session. */
+  providersLoaded: boolean;
   /** T3's per-provider hidden models and model order (`server.getConfig().settings`). */
   providerModelPreferences: ProviderModelPreferences;
   /** Model picker favorites, kept in this browser. */
@@ -153,6 +161,8 @@ export const useApp = create<State>(() => ({
   announcement: "",
   botsRoot: "",
   executorUrl: null,
+  needsT3Setup: false,
+  setupFlowActive: false,
   settings: null,
   bots: {},
   historicalBots: {},
@@ -161,6 +171,8 @@ export const useApp = create<State>(() => ({
   previews: loadPreviews(),
   threadMeta: {},
   providers: [],
+  allProviders: [],
+  providersLoaded: false,
   providerModelPreferences: {},
   tasks: [],
   routineAlerts: {},

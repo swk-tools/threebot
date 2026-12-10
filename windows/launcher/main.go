@@ -322,9 +322,14 @@ func ensureToken(home string) {
 	t3 := findOnPath("t3.cmd", "t3.exe")
 	if t3 == "" {
 		if home := os.Getenv("USERPROFILE"); home != "" {
-			candidate := filepath.Join(home, ".t3", "bin", "t3.cmd")
-			if _, err := os.Stat(candidate); err == nil {
-				t3 = candidate
+			for _, candidate := range []string{
+				filepath.Join(home, ".t3", "bin", "t3.cmd"),
+				filepath.Join(home, ".local", "bin", "t3.cmd"),
+			} {
+				if _, err := os.Stat(candidate); err == nil {
+					t3 = candidate
+					break
+				}
 			}
 		}
 	}

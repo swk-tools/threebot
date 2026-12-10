@@ -89,4 +89,4 @@ chmod 755 "$BIN_DIR/threebot"
 say ""
 say "Threebot $VERSION is installed."
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "Add $BIN_DIR to your PATH, or run $BIN_DIR/threebot directly." ;; esac
-say "Next: run \`threebot up\` to connect it to T3 Code and start it in the background."
+say "Next: run \`threebot up\` — it installs T3 Code automatically if needed, starts Threebot in the background, and guides you through setting up an AI provider."

@@ -84,7 +84,7 @@ set THREEBOT_HOME=$HomeDir
   if (($env:Path -split ';') -notcontains $BinDir) { $env:Path = "$BinDir;$env:Path" }
   Say ""
   Say "Threebot $Version is installed."
-  Say "Next: run `threebot up` to connect it to T3 Code and start it in the background."
+  Say "Next: run ``threebot up`` - it installs T3 Code automatically if needed, starts Threebot in the background, and guides you through setting up an AI provider."
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

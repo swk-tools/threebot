@@ -23,16 +23,17 @@ const PROTOCOL = "2025-06-18";
 const ACCESS = "auto";
 
 export function createT3Mcp({ baseUrl, token, file, fetcher = fetch, now = Date.now }: {
-  baseUrl: string; token: string; file: string; fetcher?: McpFetch; now?: () => number;
+  baseUrl: string; token: string | (() => string); file: string; fetcher?: McpFetch; now?: () => number;
 }) {
   const base = baseUrl.replace(/\/$/, "");
+  const readToken = typeof token === "function" ? token : () => token;
   let credential: Credential | null = null;
   let session: string | null = null;
   let signingIn: Promise<Credential> | null = null;
 
   async function postJson(route: string, body: unknown, auth = false) {
     const response = await fetcher(base + route, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
-      headers: { "content-type": "application/json", ...(auth ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+      headers: { "content-type": "application/json", ...(auth ? { authorization: `Bearer ${readToken()}` } : {}) }, body: JSON.stringify(body) });
     const text = await response.text();
     let value; try { value = JSON.parse(text); } catch { value = null; }
     if (!response.ok) throw new T3ToolError(`T3 refused the gateway's sign-in (${route}, HTTP ${response.status})${value?.message || value?.error_description ? `: ${value.message ?? value.error_description}` : ""}`);
