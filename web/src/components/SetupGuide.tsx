@@ -11,6 +11,7 @@ import { ModelPicker } from "./ModelPicker";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Modal, Pill, Spinner } from "./ui";
 import { useT } from "../i18n";
+import { HermesSetupCard } from "../hermes/HermesOnboarding";
 
 const T3_STEPS: ReadonlyArray<{ id: "installing" | "starting" | "token"; label: string }> = [
   { id: "installing", label: "Install T3 Code" },
@@ -444,6 +445,8 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
             )}
           </section>
         )}
+
+        {activeStep === 1 && <HermesSetupCard />}
 
         {/* Step 2: Connect an AI provider */}
         {activeStep === 2 && (

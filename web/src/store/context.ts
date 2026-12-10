@@ -238,5 +238,5 @@ export const storeShared = {
 
 /** What the next launch needs when the gateway cannot be reached. Best effort: a full quota changes nothing here. */
 export function keepBoot(boot: Omit<CachedBoot, "v" | "savedAt">) {
-  void writeBoot(boot);
+  void writeBoot({ ...boot, needsT3Setup: boot.needsT3Setup ?? get().needsT3Setup });
 }

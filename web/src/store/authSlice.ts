@@ -106,6 +106,7 @@ async function confirmLaunch() {
     const [config, settings, bots, historical] = await initialData();
     if (get().auth !== "ready") return;
     set({ botsRoot: config.botsRoot, executorUrl: config.executorUrl ?? null, executorConfigured: config.executorConfigured === true, needsT3Setup: config.needsT3Setup === true, settings });
+    if (config.needsT3Setup !== true) t3.connect();
     if (revision === storeShared.botsRevision && !storeShared.pendingBotMutations) {
       set({ bots: Object.fromEntries(bots.map((b) => [b.slug, b])), historicalBots: Object.fromEntries(historical.map((b) => [`archived:${b.mainThreadId}`, b])) });
       keepBoot({ botsRoot: config.botsRoot, executorUrl: config.executorUrl ?? null, settings, bots, historical });
@@ -211,13 +212,13 @@ function openShareRoute() {
 
 function openFromCopy(cachedBoot: CachedBoot) {
   storeShared.copied = true;
-  set({ botsRoot: cachedBoot.botsRoot, executorUrl: cachedBoot.executorUrl, settings: cachedBoot.settings, bots: Object.fromEntries(cachedBoot.bots.map((b) => [b.slug, b])), historicalBots: Object.fromEntries(cachedBoot.historical.map((b) => [`archived:${b.mainThreadId}`, b])) });
+  set({ needsT3Setup: cachedBoot.needsT3Setup === true, botsRoot: cachedBoot.botsRoot, executorUrl: cachedBoot.executorUrl, settings: cachedBoot.settings, bots: Object.fromEntries(cachedBoot.bots.map((b) => [b.slug, b])), historicalBots: Object.fromEntries(cachedBoot.historical.map((b) => [`archived:${b.mainThreadId}`, b])) });
   // The share waits for confirmLaunch: an expired session must keep it through sign-in.
   launchSearch = openRoute(cachedBoot.bots, cachedBoot.historical, { share: false }) ? null : location.search;
   void hydrateRooms();
   void loadRooms().catch(() => {});
   startRuntime();
-  t3.connect();
+  if (!cachedBoot.needsT3Setup) t3.connect();
   booted = true;
   set({ auth: "ready", offline: navigator.onLine === false });
 }
@@ -316,7 +317,8 @@ function startRuntime() {
   };
   const wake = () => {
     if (document.visibilityState === "visible") {
-      for (const client of allT3Clients()) client.checkAlive();
+      // With no T3 Code attached (setup or Hermes-only), there's no local socket to wake.
+      for (const client of allT3Clients()) if (!(client === t3 && get().needsT3Setup)) client.checkAlive();
     }
   };
   document.addEventListener("visibilitychange", wake);

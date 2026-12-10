@@ -36,6 +36,7 @@ import { saveVoiceSettings } from "../lib/voiceChat";
 import { cloudTranscription, PROVIDER_LABELS, saveCloudTranscription, type CloudProvider, type CloudTranscription, type CloudTranscriptionPatch } from "../lib/cloudSpeech";
 import { useVoiceSettings, voiceLanguageOptions } from "./voiceSettings";
 import { MOBILE_LAYOUT_QUERY } from "../lib/layout";
+import { HermesSettingsPane } from "../hermes/HermesSettings";
 
 type Pane = { id: string; labelKey: MessageKey; icon: React.ReactNode };
 /**
@@ -55,6 +56,7 @@ const PANE_GROUPS: Pane[][] = [
     { id: "bots", labelKey: "settings.pane.bots", icon: <BotIcon size={16} /> },
     { id: "machines", labelKey: "settings.pane.machines", icon: <Network size={16} /> },
     { id: "apps", labelKey: "settings.pane.apps", icon: <LayoutGrid size={16} /> },
+    { id: "hermes", labelKey: "settings.pane.hermes", icon: <Sparkles size={16} /> },
   ],
   [
     { id: "voice", labelKey: "settings.voice.sectionTitle", icon: <Mic size={16} /> },
@@ -68,6 +70,12 @@ const PANE_GROUPS: Pane[][] = [
   ],
 ];
 const PANES = PANE_GROUPS.flat();
+/** Panes that only mean something with a T3 Code backend; hidden in Hermes-only mode. */
+const T3_ONLY_PANES = new Set(["machines"]);
+function usePaneGroups(): Pane[][] {
+  const t3 = !useApp((s) => s.needsT3Setup);
+  return t3 ? PANE_GROUPS : PANE_GROUPS.map((group) => group.filter((p) => !T3_ONLY_PANES.has(p.id)));
+}
 /** Panes that were folded into others; links elsewhere in the app may still name them. */
 const MOVED_PANES: Record<string, string> = { computer: "machines", "usage-stats": "general", timezone: "general", mcp: "apps" };
 
@@ -123,6 +131,7 @@ export function SettingsDialog() {
       return false;
     } finally { setPending(false); }
   };
+  const paneGroups = usePaneGroups();
   const paneEntry = PANES.find((p) => p.id === pane);
   const modalTitle = pane === "overview"
     ? <span className="sr-only">{t("settings.title")}</span>
@@ -132,7 +141,7 @@ export function SettingsDialog() {
       <Modal onClose={() => openDialog(null)} title={modalTitle} onBack={mobile && pane !== "overview" ? () => navigatePane("overview") : undefined} className={`settings-modal h-[min(640px,88vh)] w-[min(880px,94vw)] ${pane === "appearance" ? "settings-appearance" : ""}`}>
         <div className="relative flex h-full min-h-0 flex-col sm:flex-row">
           <nav aria-label={t("settings.categoriesAria")} className="settings-nav scroll-thin flex shrink-0 gap-1 overflow-x-auto border-b border-line p-2 pr-12 sm:block sm:w-[200px] sm:overflow-y-auto sm:border-r sm:border-b-0 sm:p-3">
-            {PANE_GROUPS.map((group, index) => <div key={index} className={clsx("contents sm:block", index > 0 && "sm:mt-2 sm:border-t sm:border-line sm:pt-2")}>
+            {paneGroups.map((group, index) => <div key={index} className={clsx("contents sm:block", index > 0 && "sm:mt-2 sm:border-t sm:border-line sm:pt-2")}>
               {group.map((p) => (
                 <button key={p.id} onClick={() => navigatePane(p.id)} aria-current={pane === p.id ? "page" : undefined}
                   className={clsx("flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 text-[14px] sm:w-full", pane === p.id ? "bg-active" : "hover:bg-hover")}>
@@ -154,6 +163,7 @@ export function SettingsDialog() {
                 {pane === "bots" && <BotsPane />}
                 {pane === "machines" && <><ThisComputer s={settings} /><MachinesPane save={save} /></>}
                 {pane === "apps" && <AppsPane />}
+                {pane === "hermes" && <HermesSettingsPane />}
                 {pane === "permissions" && <Permissions s={settings} />}
                 {pane === "notifications" && <NotificationsPane />}
                 {pane === "vault" && <VaultPane />}
@@ -180,6 +190,7 @@ function SettingsHome({ s, onSkills, onPane: pane }: { s: Settings; onSkills: ()
   const rules = s.rules.alwaysAsk.length + s.rules.allowWithoutAsking.length;
   const { signingOut, signOut } = useSignOut();
   const usagePeak = useUsagePeak();
+  const paneGroups = usePaneGroups();
   const update = useUpdateNotice();
   const summary: Record<string, { description?: string; detail?: string }> = {
     general: { detail: `${LOCALE_LIST.find((item) => item.code === locale)?.nativeName ?? locale} · ${timezone}` },
@@ -190,6 +201,7 @@ function SettingsHome({ s, onSkills, onPane: pane }: { s: Settings; onSkills: ()
     bots: { description: t("settings.bots.desc") },
     machines: { description: t("settings.machines.desc") },
     apps: { description: t("settings.apps.desc") },
+    hermes: { description: t("hermes.settings.add") },
     appearance: { detail: appearanceSummary(s, t) },
     notifications: { description: t("settings.notifications.desc") },
     access: { description: t("settings.remoteAccess.desc") },
@@ -197,7 +209,7 @@ function SettingsHome({ s, onSkills, onPane: pane }: { s: Settings; onSkills: ()
     beta: { description: t("settings.labs.desc") },
   };
   return <div className="settings-home pt-16">
-    {PANE_GROUPS.map((group, index) => <Fragment key={index}>
+    {paneGroups.map((group, index) => <Fragment key={index}>
       <Group>
         {group.map((p) => p.id === "account"
           ? <button key={p.id} onClick={() => pane("account")} className="settings-home-row flex w-full items-center gap-3 px-5 py-4 text-left"><span className="grid size-10 shrink-0 place-items-center rounded-full border border-line-strong bg-app text-[18px] font-semibold">{(s.userName || t("common.you"))[0].toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block text-[14.5px]">{s.userName || t("common.you")}</span><span className="mt-0.5 block text-[13px] text-muted">{t("settings.pane.account")}</span></span><ChevronRight size={20} className="shrink-0 text-muted" /></button>

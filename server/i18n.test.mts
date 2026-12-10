@@ -330,3 +330,23 @@ describe("validateCatalog strict parity & ICU syntax validator", () => {
     assert.deepEqual(extractPlaceholders("{bot}: {count, plural, one {# item in {room}} other {# items in {room}}}"), ["bot", "count", "room"]);
   });
 });
+
+describe("Hermes client strings", () => {
+  test("every hermes key ships in all 8 locales with the same placeholders, and pushes are translated", () => {
+    const keys = (Object.keys(en) as Array<keyof typeof en>).filter((key) => key.startsWith("hermes.") || key.startsWith("push.hermes.") || key === "settings.pane.hermes");
+    assert.ok(keys.length >= 80, `expected the Hermes block, found ${keys.length} keys`);
+    for (const locale of SUPPORTED_LOCALES) {
+      const cat = getServerCatalog(locale) as Partial<Record<keyof typeof en, string>>;
+      for (const key of keys) {
+        const value = cat[key];
+        assert.ok(typeof value === "string" && value.trim().length > 0, `${locale} is missing ${key}`);
+        assert.deepEqual(extractPlaceholders(value), extractPlaceholders(en[key]), `${locale} ${key} placeholders`);
+        assert.equal(validateMessageSyntax(value), null, `${locale} ${key} syntax`);
+      }
+      const waiting = tr(locale, "push.hermes.waiting", { name: "NAS" });
+      assert.match(waiting, /NAS/);
+      if (locale !== "en") assert.notEqual(waiting, tr("en", "push.hermes.waiting", { name: "NAS" }), `${locale} translates push.hermes.waiting`);
+      assert.match(tr(locale, "hermes.usage.tokens", { count: 2 }), /2/);
+    }
+  });
+});

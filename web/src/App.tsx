@@ -29,6 +29,9 @@ import { readStoredLocale, useLocale } from "./i18n";
 import { WhatsNewDialog, whatsNewOnLaunch, writeLastSeenVersion } from "./components/WhatsNewDialog";
 import { completedReplies, hasOwnRoutine, recordValueSignals } from "./lib/valueSignals";
 import type { ReleaseSummary } from "./components/ReleaseNotes";
+import { startHermes, useHermes } from "./hermes/store";
+import { openHermesBot } from "./hermes/HermesSidebar";
+import { HermesConnectPill } from "./hermes/HermesOnboarding";
 
 const BotMap = lazy(() => import("./components/BotMap").then((module) => ({ default: module.BotMap })));
 const ComputerOverlay = lazy(() => import("./components/ComputerOverlay").then((module) => ({ default: module.ComputerOverlay })));
@@ -47,6 +50,7 @@ const RoomView = lazy(() => import("./components/RoomView").then((module) => ({ 
 const WorkPage = lazy(() => import("./components/Work").then((module) => ({ default: module.WorkPage })));
 const SetupExperience = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.SetupExperience })));
 const ProviderSetupDialog = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.ProviderSetupDialog })));
+const HermesChat = lazy(() => import("./hermes/HermesChat").then((module) => ({ default: module.HermesChat })));
 const FirstRunWizard = lazy(() => import("./components/FirstRunWizard").then((module) => ({ default: module.FirstRunWizard })));
 const ImportWorkspaceDialog = lazy(() => import("./components/ImportWorkspaceDialog").then((module) => ({ default: module.ImportWorkspaceDialog })));
 const TemplateStoreDialog = lazy(() => import("./components/TemplateStore").then((module) => ({ default: module.TemplateStoreDialog })));
@@ -250,6 +254,22 @@ function Shell() {
   const selectedRoom = useApp((s) => s.selectedRoom);
   const bot = selected ? bots[selected] ?? historicalBots[selected] : undefined;
   const activeThreadId = selectedThreadId ?? (bot ? botMainThreadKey(bot) : null);
+  // Hermes Bots (hermes/*): an open Hermes chat, and whether any Hermes gateway is connected.
+  const hermes = useHermes((s) => s.selected);
+  const hermesAny = useHermes((s) => s.order.length > 0);
+  const hermesLoaded = useHermes((s) => s.loaded);
+  useEffect(() => {
+    startHermes();
+    // A Hermes push opens /?hermes=<bot>&session=<id>.
+    const params = new URLSearchParams(window.location.search);
+    const hermesBot = params.get("hermes");
+    if (hermesBot) {
+      openHermesBot(hermesBot, params.get("session"));
+      params.delete("hermes"); params.delete("session");
+      const rest = params.toString();
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`);
+    }
+  }, []);
   // A thread on a machine Threebot reaches only through T3's link reads over the gateway.
   const remoteLinked = useApp((s) => { const route = machineOf(activeThreadId, s.machines)?.route; return route === "linked" || route === "none"; });
   const narrow = useNarrow();
@@ -261,29 +281,29 @@ function Shell() {
   }, [settings, projectsOn]);
 
   useEffect(() => {
-    if (!narrow && !bot && !page && Object.keys(bots).length) {
+    if (!narrow && !bot && !page && !hermes && Object.keys(bots).length) {
       const first = Object.values(bots).find((b) => b.primary && !b.hidden) ?? Object.values(bots).find((b) => !b.hidden);
       if (first) select(first.slug);
     }
-  }, [bot, bots, narrow, page]);
+  }, [bot, bots, narrow, page, hermes]);
 
-  const showSetup = (needsT3Setup || setupFlowActive) && !bot && !page;
+  const showSetup = ((needsT3Setup && hermesLoaded && !hermesAny) || setupFlowActive) && !bot && !page && !hermes;
   const noBots = Object.keys(bots).length === 0;
   const waitingForProviders = providersLoaded && providers.length === 0;
   // Open the first-run wizard automatically for fresh zero-bot installs, and keep it mounted
   // outside `Welcome` until `onFinish` so step 5 ("celebrate" + starter prompts) stays visible
   // after step 4 creates and selects the first Bot.
   useEffect(() => {
-    if (settings && !showSetup && !bot && !page && noBots && !waitingForProviders && !wizardDismissed && !firstRunDone()) {
+    if (settings && hermesLoaded && !showSetup && !bot && !page && !hermes && !hermesAny && noBots && !waitingForProviders && !wizardDismissed && !firstRunDone()) {
       setWizardOpen(true);
     }
-  }, [settings, showSetup, bot, page, noBots, waitingForProviders, wizardDismissed]);
+  }, [settings, showSetup, bot, page, hermes, hermesLoaded, hermesAny, noBots, waitingForProviders, wizardDismissed]);
   const content = (
     <div ref={shell} className="app-shell flex h-full bg-app">
       {/* On a phone the list stays mounted under an open screen, for the back swipe to reveal. */}
-      <div className={narrow && (bot || page || showSetup) ? "edge-underlay" : "contents"}><Sidebar wide={narrow} quiet={wizardOpen} /></div>
+      <div className={narrow && (bot || page || showSetup || hermes) ? "edge-underlay" : "contents"}><Sidebar wide={narrow} quiet={wizardOpen} /></div>
       {!narrow && !sidebarCompact && <ColumnDivider column="sidebar" />}
-      <main className={narrow ? bot || page || showSetup ? "flex min-w-0 flex-1 overflow-hidden" : "hidden" : "flex min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-t border-l border-line"}>
+      <main className={narrow ? bot || page || showSetup || hermes ? "flex min-w-0 flex-1 overflow-hidden" : "hidden" : "flex min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-t border-l border-line"}>
         <Suspense fallback={<div className="grid flex-1 place-items-center bg-chat text-muted"><Spinner size={18} /></div>}>
           {showSetup ? (
             <ErrorBoundary key="setup"><SetupExperience onSkip={() => useApp.setState({ setupFlowActive: false })} /></ErrorBoundary>
@@ -305,6 +325,8 @@ function Shell() {
                 <LazyDetails key="details" bot={bot} threadId={remoteLinked ? botMainThreadKey(bot) : activeThreadId} />
               </div>}
             </ErrorBoundary>
+          ) : hermes ? (
+            <ErrorBoundary key={`hermes:${hermes.botId}`}><HermesChat botId={hermes.botId} sessionId={hermes.sessionId} onBack={narrow ? () => useHermes.setState({ selected: null }) : undefined} /></ErrorBoundary>
           ) : settings ? (
             <Welcome onOpenWizard={() => { setWizardDismissed(false); setWizardOpen(true); }} />
           ) : null}
@@ -567,8 +589,9 @@ function Welcome({ onOpenWizard }: { onOpenWizard: () => void }) {
   const providers = useApp((s) => s.providers);
   const providersLoaded = useApp((s) => s.providersLoaded);
   const [skippedSetup, setSkippedSetup] = useState(false);
+  const hermesAny = useHermes((s) => s.order.length > 0);
 
-  if (providersLoaded && providers.length === 0 && !skippedSetup) {
+  if (providersLoaded && providers.length === 0 && !skippedSetup && !hermesAny) {
     return <SetupExperience onSkip={() => setSkippedSetup(true)} />;
   }
 
@@ -589,6 +612,7 @@ function Welcome({ onOpenWizard }: { onOpenWizard: () => void }) {
           <Pill variant="soft" className="h-10 px-5 text-[14px]" onClick={() => openDialog("templates")}>
             Browse Templates
           </Pill>
+          <HermesConnectPill />
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-center gap-3 text-[12.5px] text-muted">
           {providersLoaded && (

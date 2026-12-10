@@ -32,6 +32,8 @@ export type CachedBoot = {
   settings: Settings | null;
   bots: Bot[];
   historical: Bot[];
+  /** No T3 Code was attached (setup mode, or Hermes-only): a relaunch from the copy doesn't open the T3 socket. */
+  needsT3Setup?: boolean;
 };
 
 export type CachedRooms = { v: 1; savedAt: number; rooms: RoomSummary[] };

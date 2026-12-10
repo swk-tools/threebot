@@ -1,0 +1,77 @@
+/* Hermes chat and cards. Uses the app's tokens; nothing here may overflow a 390px phone. */
+.hermes-chat { min-height: 0; height: 100%; overflow: hidden; }
+.hermes-chat-header {
+  display: flex; min-width: 0; height: 56px; flex-shrink: 0; align-items: center; gap: 10px;
+  padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--bg-chat);
+}
+.hermes-link { color: var(--fg-muted); }
+.hermes-link-off { color: var(--attention, var(--fg-muted)); }
+.hermes-icon-button { display: grid; width: 36px; height: 36px; flex-shrink: 0; place-items: center; border-radius: 999px; color: var(--fg-muted); }
+.hermes-icon-button:hover { background: var(--bg-hover); color: var(--fg); }
+.hermes-select {
+  min-width: 0; max-width: 180px; height: 32px; flex-shrink: 1; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); color: var(--fg); font-size: 13px;
+}
+.hermes-transcript { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 8px; overflow-x: hidden; overflow-y: auto; padding: 16px max(12px, calc((100% - 760px) / 2)); }
+.hermes-msg { display: flex; min-width: 0; justify-content: flex-start; }
+.hermes-msg-user { justify-content: flex-end; }
+.hermes-msg .bubble { max-width: min(640px, 88%); min-width: 0; overflow-wrap: anywhere; }
+.hermes-bubble-user { border-radius: 22px; background: var(--bubble-user); color: var(--bubble-user-fg); white-space: pre-wrap; padding: 8px 14px; font-size: 15px; line-height: 23px; }
+.hermes-bubble-bot { padding: 8px 14px; }
+.hermes-row { display: flex; min-width: 0; }
+.hermes-row > * { min-width: 0; }
+.hermes-card { max-width: min(560px, 100%); }
+.hermes-command {
+  max-width: 100%; margin: 0 0 10px; padding: 8px 10px; overflow-x: auto; border-radius: 10px;
+  background: var(--bg-active); font-size: 12.5px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.hermes-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hermes-action {
+  min-height: 40px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 999px;
+  background: transparent; color: var(--fg); font-size: 13.5px;
+}
+.hermes-action:hover:not(:disabled) { background: var(--bg-hover); }
+.hermes-action:disabled { opacity: .5; }
+.hermes-action-primary { border-color: var(--pill); background: var(--pill); color: var(--pill-fg); }
+.hermes-action-primary:hover:not(:disabled) { background: var(--pill); opacity: .9; }
+.hermes-action-deny { color: var(--danger, #d33); }
+.hermes-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hermes-card-error { margin: 8px 0 0; color: var(--danger, #d33); font-size: 13px; }
+.hermes-unknown-type code { font-size: 12px; }
+.hermes-unknown-summary { margin: 0 0 8px; color: var(--fg-muted); font-size: 13px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hermes-tool, .hermes-line {
+  display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px;
+  color: var(--fg-muted); font-size: 12.5px; line-height: 18px;
+}
+.hermes-tool-name { min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+.hermes-tool[data-status="failed"] .hermes-tool-status { color: var(--danger, #d33); }
+.hermes-tool-progress, .hermes-line-detail { min-width: 0; overflow-wrap: anywhere; color: var(--fg-faint); }
+.hermes-line-error { color: var(--danger, #d33); }
+.hermes-usage { color: var(--fg-faint); font-size: 11.5px; }
+.hermes-reasoning { min-width: 0; color: var(--fg-muted); font-size: 12.5px; }
+.hermes-reasoning button { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }
+.hermes-reasoning p { margin: 4px 0 0; padding-left: 10px; border-left: 2px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hermes-working { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: 13px; }
+.hermes-empty { margin: auto; max-width: 420px; color: var(--fg-muted); text-align: center; font-size: 14px; }
+.hermes-composer {
+  display: flex; flex-shrink: 0; align-items: flex-end; gap: 8px; margin: 0 auto 12px; width: min(760px, calc(100% - 24px));
+  padding: 6px 6px 6px 14px; border: 1px solid var(--border-strong); border-radius: 24px; background: var(--bg-elevated);
+}
+.hermes-input { min-width: 0; max-height: 200px; flex: 1; resize: none; border: 0; background: transparent; color: var(--fg); font-size: 15px; line-height: 22px; padding: 7px 0; outline: none; field-sizing: content; }
+.hermes-send { display: grid; width: 36px; height: 36px; flex-shrink: 0; place-items: center; border-radius: 999px; background: var(--pill); color: var(--pill-fg); }
+.hermes-send:disabled { opacity: .4; }
+.hermes-composer-error { margin: 0 auto 6px; width: min(760px, calc(100% - 24px)); color: var(--danger, #d33); font-size: 13px; }
+@media (max-width: 760px) {
+  .hermes-model { display: none; }
+  .hermes-select { max-width: 120px; }
+  .hermes-chat-header { gap: 6px; padding: 0 8px; }
+}
+/* Sidebar rows and the Settings pane. */
+.hermes-sidebar-title { display: flex; height: 28px; align-items: center; gap: 6px; padding: 0 10px; color: var(--fg-muted); font-size: 12.5px; }
+.hermes-conn { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.hermes-conn:last-child { border-bottom: 0; }
+.hermes-conn-url { min-width: 0; color: var(--fg-muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.hermes-field { display: flex; min-width: 0; flex-direction: column; gap: 4px; font-size: 13px; }
+.hermes-field input { min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-elevated); color: var(--fg); font-size: 14px; }
+.hermes-form { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.hermes-dot { display: block; width: 8px; height: 8px; border-radius: 999px; background: var(--attention, #f59e0b); }

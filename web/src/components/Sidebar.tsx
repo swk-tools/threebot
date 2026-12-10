@@ -16,6 +16,8 @@ import { followBoard, isOpenTask, useBoard } from "../lib/projects";
 import { copyText } from "../lib/t3";
 import { api, signOutTarget } from "../lib/api";
 import { RoomsCompact, RoomsSection } from "./Rooms";
+import { HermesSidebar } from "../hermes/HermesSidebar";
+import { useHermes } from "../hermes/store";
 import { botRole, comparePinnedBots, isPinnedBot } from "../lib/botRoles";
 import { chatOnScreen, isThreadWorking, threadDot, threadNeedsRead, notificationStateSuffix, notificationStateWords, type ChatSurface, type NotificationDot } from "../lib/notificationDots";
 import { availableSections } from "../lib/sections";
@@ -42,6 +44,7 @@ const lastActivity = (bot: Bot, s = useApp.getState()) => {
 const BOT_DRAG = "application/x-threebot-bot";
 
 export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet?: boolean }) {
+  const hermesAny = useHermes((s) => s.order.length > 0);
   const t = useT();
   const bots = useApp((s) => s.bots);
   const projects = useApp((s) => s.projects);
@@ -374,9 +377,10 @@ export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet
           </div>
         ))}
 
+        <HermesSidebar large={wide} />
         <RoomsSection large={wide} />
 
-        {Object.keys(bots).length === 0 && (
+        {Object.keys(bots).length === 0 && !hermesAny && (
           <div className="px-3 pt-6 text-center text-[13px] text-muted">
             {t("nav.noBotsYet")}
             <button onClick={() => openDialog("new-bot")} className="mt-3 block w-full rounded-xl bg-hover py-2 text-fg hover:bg-active">
