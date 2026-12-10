@@ -5,12 +5,26 @@ let backoffMs = 1_000;
 let hadConnection = false;
 let connect: (() => void) | null = null;
 
+export type FeedbackEvent = { action?: string; id?: string; threadId?: string; mode?: "ask" | "background" | "off" };
+
+const feedbackListeners = new Set<(event: FeedbackEvent) => void>();
+
+export function subscribeFeedbackEvents(listener: (event: FeedbackEvent) => void): () => void {
+  feedbackListeners.add(listener);
+  return () => { feedbackListeners.delete(listener); };
+}
+
+export function notifyFeedbackChange(event: FeedbackEvent = {}) {
+  for (const listener of feedbackListeners) listener(event);
+}
+
 export type GatewayEventHandlers = {
   onBots: () => void;
   onRooms: () => void;
   onMachines: () => void;
   onMcp: () => void;
   onSetup?: (data: { needsT3?: boolean }) => void;
+  onFeedback?: (data: FeedbackEvent) => void;
   onReconnect: () => void;
 };
 
@@ -36,6 +50,11 @@ export function startGatewayEvents(handlers: GatewayEventHandlers) {
       let data: { needsT3?: boolean } = {};
       try { data = JSON.parse((event as MessageEvent).data ?? "{}"); } catch {}
       handlers.onSetup?.(data);
+    });
+    es.addEventListener("feedback", (event) => {
+      let data: FeedbackEvent = {};
+      try { data = JSON.parse((event as MessageEvent).data ?? "{}"); } catch {}
+      handlers.onFeedback?.(data);
     });
     es.onerror = () => {
       if (source !== es) return;

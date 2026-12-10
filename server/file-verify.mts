@@ -64,7 +64,7 @@ type NormalizedClaim =
   | { kind: "valid"; displayPath: string; candidate: string }
   | { kind: "rejected"; displayPath: string };
 
-function normalizeClaimedPath(realRoot: string, rawPath: string): NormalizedClaim | null {
+function normalizeClaimedPath(realRoot: string, rawRoot: string, rawPath: string): NormalizedClaim | null {
   if (typeof rawPath !== "string") return null;
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.length > MAX_PATH_LENGTH) return null;
@@ -73,15 +73,20 @@ function normalizeClaimedPath(realRoot: string, rawPath: string): NormalizedClai
     return clean ? { kind: "rejected", displayPath: clean } : null;
   }
 
-  // Handle absolute paths: allow only if lexically inside the workspace root.
+  // Handle absolute paths: allow if lexically inside either the resolved or unresolved workspace root
+  // (e.g. Windows 8.3 short temp paths like RUNNER~1 or macOS /var -> /private/var symlinks).
+  // statClaim still enforces realpath containment strictly against realRoot.
   const looksAbsolute = path.isAbsolute(trimmed) || /^[a-z]:[/\\]/i.test(trimmed) || trimmed.startsWith("\\\\");
   if (looksAbsolute) {
     const resolvedAbs = path.resolve(trimmed);
-    if (!isPathWithinRoot(realRoot, resolvedAbs)) {
+    const base = isPathWithinRoot(realRoot, resolvedAbs)
+      ? realRoot
+      : (isPathWithinRoot(rawRoot, resolvedAbs) ? rawRoot : null);
+    if (!base) {
       return { kind: "rejected", displayPath: sanitizeDisplayPath(trimmed) };
     }
-    const rel = toPosixRelative(path.relative(realRoot, resolvedAbs));
-    return { kind: "valid", displayPath: rel, candidate: resolvedAbs };
+    const rel = toPosixRelative(path.relative(base, resolvedAbs));
+    return { kind: "valid", displayPath: rel, candidate: path.resolve(realRoot, rel) };
   }
 
   // Normalize POSIX/Windows separators for relative claims and block root escapes.
@@ -136,9 +141,8 @@ export async function verifyWorkspaceFiles(
     ? options.maxPaths
     : DEFAULT_MAX_PATHS;
 
-  const realRoot = typeof workspaceRoot === "string" && workspaceRoot.trim()
-    ? await realpathOrNull(path.resolve(workspaceRoot))
-    : null;
+  const rawRoot = typeof workspaceRoot === "string" && workspaceRoot.trim() ? path.resolve(workspaceRoot) : "";
+  const realRoot = rawRoot ? await realpathOrNull(rawRoot) : null;
   const rootStat = realRoot ? await fs.stat(realRoot).catch(() => null) : null;
   const validRoot = realRoot && rootStat?.isDirectory() ? realRoot : null;
 
@@ -160,7 +164,7 @@ export async function verifyWorkspaceFiles(
   const seen = new Set<string>();
   for (const raw of claimedPaths) {
     if (claims.length >= maxPaths) break;
-    const normalized = normalizeClaimedPath(validRoot, raw);
+    const normalized = normalizeClaimedPath(validRoot, rawRoot, raw);
     if (!normalized) continue;
     const dedupeKey = isWindowsPath(validRoot) ? normalized.displayPath.toLowerCase() : normalized.displayPath;
     if (seen.has(dedupeKey)) continue;

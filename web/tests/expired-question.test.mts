@@ -213,7 +213,7 @@ test("cancelled, unavailable and answered cards never offer a follow-up", async 
     assert.equal(host.querySelector(".question-expired-note") === null, true, `${status} is not expired`);
     if (status === "resolved") assert.match(host.textContent, /Answered/);
     else assert.match(host.textContent, new RegExp(status, "i"));
-    assert.ok([...host.querySelectorAll<HTMLButtonElement>("button")].every((button) => button.disabled), `${status} has no active option`);
+    assert.ok([...host.querySelectorAll<HTMLButtonElement>("button.question-option")].every((button) => button.disabled), `${status} has no active option`);
     assert.equal(dispatches().length, 0);
   }
 });

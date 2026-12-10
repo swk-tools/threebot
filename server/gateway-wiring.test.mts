@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it, after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { WebSocketServer } from "ws";
 import { createPushStore } from "./push.mts";
 import { createGatewaySecretMasker } from "./secret-mask.mts";
 
@@ -461,6 +462,603 @@ describe("Wave 1A gateway decomposition & Wave 3/4/5 full server wiring", () => 
       body: JSON.stringify({}),
     });
     assert.equal(revealBad.status, 400);
+
+    // 14. Wave 4F & 4I graceful fallback when running remote-only (no local T3)
+    const remoteUsageDash = await api("/api/usage/dashboard?lab=all&days=7");
+    assert.equal(remoteUsageDash.status, 200);
+    assert.equal(remoteUsageDash.json.activeLab, "all");
+    assert.equal(remoteUsageDash.json.view.hasLimit, false);
+    assert.equal((await api("/api/usage/dashboard?lab=bogus")).status, 400);
+
+    const remoteReadAloud = await api("/api/voice/read-aloud", {
+      method: "POST",
+      body: JSON.stringify({ text: "Hello from remote-only mode." }),
+    });
+    assert.equal(remoteReadAloud.status, 200);
+    assert.deepEqual(remoteReadAloud.json, { engine: "browser", reason: "unavailable" });
+  });
+
+  it("mounts Wave 4F (/api/t3/*, /api/import/*, /api/read-aloud, /api/voice/read-aloud) and Wave 4I (/api/usage/dashboard) with graceful older-T3 fallback", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "threebot-wave4fi-old-"));
+    const homeDir = path.join(dir, "home");
+    const localBotsRoot = path.join(dir, "bots");
+    const staticDir = path.join(dir, "static");
+    await fs.mkdir(homeDir, { recursive: true });
+    await fs.mkdir(localBotsRoot, { recursive: true });
+    await fs.mkdir(staticDir, { recursive: true });
+    await fs.writeFile(path.join(staticDir, "index.html"), "<!doctype html><title>Threebot</title>");
+
+    const T3_TOKEN = "mock_t3_old_token_123456";
+    let synthHits = 0;
+
+    // Mock older T3 server: supports server.getConfig (with usageLimits) + server.getUsageSummary,
+    // rejects newer Wave 4F RPCs with Effect RPC unknown-tag defects, and returns 404 on /api/voice/synthesis/audio.
+    const t3Server = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/.well-known/t3/environment") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ environmentId: "env-old", label: "Old T3", capabilities: { mcpApps: true } }));
+        return;
+      }
+      if (url.pathname === "/api/auth/websocket-ticket/rpc" && req.method === "POST") {
+        if (req.headers.authorization !== `Bearer ${T3_TOKEN}`) { res.writeHead(401); res.end(); return; }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ticket: "ticket-old" }));
+        return;
+      }
+      if (url.pathname === "/api/projects") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ projects: [] }));
+        return;
+      }
+      if (url.pathname === "/api/voice/synthesis/audio") {
+        synthHits++;
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "not found" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const wss = new WebSocketServer({ server: t3Server, path: "/ws" });
+    wss.on("connection", (ws) => {
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg._tag === "Ping") { ws.send(JSON.stringify({ _tag: "Pong" })); return; }
+        if (msg._tag !== "Request") return;
+        const ok = (value: unknown) => ws.send(JSON.stringify({ _tag: "Exit", requestId: msg.id, exit: { _tag: "Success", value } }));
+        const unknownTag = (tag: string) => ws.send(JSON.stringify({
+          _tag: "Exit",
+          requestId: msg.id,
+          exit: { _tag: "Failure", cause: [{ _tag: "Die", defect: `Unknown request tag: ${tag}` }] },
+        }));
+        if (msg.tag === "server.getConfig") {
+          ok({
+            providers: [
+              {
+                instanceId: "claude-main",
+                driver: "claudeAgent",
+                displayName: "Claude",
+                enabled: true,
+                status: "ready",
+                models: [{ slug: "claude-opus-5-5", isDefault: true }],
+                usageLimits: {
+                  checkedAt: new Date().toISOString(),
+                  windows: [
+                    { id: "weekly", label: "Weekly", usedPercent: 36, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString() },
+                  ],
+                },
+              },
+            ],
+            settings: { mcpServers: {} },
+          });
+          return;
+        }
+        if (msg.tag === "server.getUsageSummary") {
+          ok({ buckets: [{ provider: "claudeAgent", totals: { uncachedInputTokens: 100_000, outputTokens: 20_000 }, costUsd: 1.5 }] });
+          return;
+        }
+        if (msg.tag === "orchestration.dispatchCommand") {
+          ws.send(JSON.stringify({
+            _tag: "Exit",
+            requestId: msg.id,
+            exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { message: `Unknown command type: ${msg.payload?.type}` } }] },
+          }));
+          return;
+        }
+        unknownTag(msg.tag);
+      });
+    });
+    await new Promise<void>((resolve) => t3Server.listen(0, "127.0.0.1", resolve));
+    const t3Port = (t3Server.address() as AddressInfo).port;
+
+    const gw = await startGateway({
+      PORT: "0",
+      HOST: "127.0.0.1",
+      HOME: homeDir,
+      USERPROFILE: homeDir,
+      THREEBOT_HOME: dir,
+      BOTS_ROOT: localBotsRoot,
+      STATIC_DIR: staticDir,
+      VAULT_FILE: path.join(dir, "vault.enc"),
+      VAULT_KEY_FILE: path.join(dir, ".vault-key"),
+      BOT_MCP_TOKEN: "old_t3_mcp_token_123456",
+      T3_URL: `http://127.0.0.1:${t3Port}`,
+      T3_TOKEN,
+    });
+
+    const req = async (p: string, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      if (!headers.has("origin")) headers.set("origin", gw.url);
+      if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+      const res = await fetch(`${gw.url}${p}`, { ...init, headers });
+      const text = await res.text();
+      let json: any = null;
+      try { json = JSON.parse(text); } catch {}
+      return { status: res.status, headers: res.headers, text, json };
+    };
+
+    try {
+      // Feature probe reads descriptor capabilities and caches unknown tags as unsupported
+      const feat = await req("/api/t3/features?probe=1");
+      assert.equal(feat.status, 200);
+      assert.equal(feat.json.features.mcpApps, "supported", "descriptor.capabilities must be unwrapped");
+      assert.equal(feat.json.features.providerInstall, "unsupported");
+      assert.equal(feat.json.features.providerAuth, "unsupported");
+      assert.equal(feat.json.features.providerUsageLimits, "unsupported");
+      assert.equal(feat.json.features.hostResources, "unsupported");
+
+      // Reads answer { supported: false }; provider auth answers CLI fallback; actions answer 501
+      assert.deepEqual((await req("/api/t3/usage-limits")).json, { supported: false, feature: "providerUsageLimits", limits: null });
+      assert.deepEqual((await req("/api/t3/host-resources")).json, { supported: false, feature: "hostResources", resources: null });
+      assert.deepEqual((await req("/api/t3/mcp-gateway")).json, { supported: false, enabled: false });
+      assert.deepEqual((await req("/api/import/agent-mcp-servers")).json, { supported: false, feature: "agentMcpServers" });
+      assert.deepEqual((await req("/api/import/agent-sessions")).json, { supported: false, feature: "agentSessions" });
+
+      const authFallback = await req("/api/t3/providers/auth/start", {
+        method: "POST",
+        body: JSON.stringify({ provider: "claudeAgent" }),
+      });
+      assert.equal(authFallback.status, 200);
+      assert.equal(authFallback.json.supported, false);
+      assert.match(authFallback.json.fallback.signIn, /claude/);
+
+      const share501 = await req("/api/t3/guest-shares", { method: "POST", body: JSON.stringify({ threadId: "t1" }) });
+      assert.equal(share501.status, 501);
+      assert.equal(share501.json.unsupported, true);
+
+      const snooze501 = await req("/api/t3/threads/t1/snooze", { method: "POST", body: JSON.stringify({ until: null }) });
+      assert.equal(snooze501.status, 501);
+      assert.equal(snooze501.json.unsupported, true);
+
+      const tags501 = await req("/api/t3/threads/t1/tags", { method: "PUT", body: JSON.stringify({ tags: ["ops"] }) });
+      assert.equal(tags501.status, 501);
+      assert.equal(tags501.json.unsupported, true);
+
+      // Read-aloud hits T3 once, caches unsupported on 404, and serves both /api/read-aloud and /api/voice/read-aloud
+      const ra1 = await req("/api/voice/read-aloud", { method: "POST", body: JSON.stringify({ text: "Hello" }) });
+      assert.equal(ra1.status, 200);
+      assert.deepEqual(ra1.json, { engine: "browser", reason: "unsupported" });
+      assert.equal(synthHits, 1);
+      const ra2 = await req("/api/read-aloud", { method: "POST", body: JSON.stringify({ text: "Hello again" }) });
+      assert.equal(ra2.status, 200);
+      assert.deepEqual(ra2.json, { engine: "browser", reason: "unsupported" });
+      assert.equal(synthHits, 1, "cached unsupported skips repeat T3 round-trips");
+
+      // Wave 4I Usage Dashboard falls back cleanly from unsupported server.getProviderUsageLimits to server.getConfig().providers[].usageLimits
+      const dash = await req("/api/usage/dashboard?lab=claude&days=7");
+      assert.equal(dash.status, 200);
+      assert.equal(dash.json.activeLab, "anthropic");
+      assert.equal(dash.json.view.hasLimit, true);
+      assert.equal(dash.json.view.limitPercent, 36);
+      assert.equal(dash.json.view.costUsd, 1.5);
+    } finally {
+      await gw.stop();
+      for (const ws of wss.clients) ws.terminate();
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      await new Promise<void>((resolve) => t3Server.close(() => resolve()));
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  it("relays full Wave 4F & 4I endpoints (SSE auth, Labs MCP Gateway, read-aloud audio, MCP/session/OpenClaw/Kinbot importers, usage dashboard)", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "threebot-wave4fi-new-"));
+    const homeDir = path.join(dir, "home");
+    const localBotsRoot = path.join(dir, "bots");
+    const staticDir = path.join(dir, "static");
+    await fs.mkdir(homeDir, { recursive: true });
+    await fs.mkdir(localBotsRoot, { recursive: true });
+    await fs.mkdir(staticDir, { recursive: true });
+    await fs.writeFile(path.join(staticDir, "index.html"), "<!doctype html><title>Threebot</title>");
+
+    // Seed OpenClaw and Kinbot workspaces inside fake HOME for workspace importer end-to-end verification
+    const openclawRoot = path.join(homeDir, ".openclaw", "workspace");
+    await fs.mkdir(path.join(openclawRoot, "memory"), { recursive: true });
+    await fs.mkdir(path.join(openclawRoot, "skills", "weather"), { recursive: true });
+    await fs.writeFile(path.join(openclawRoot, "SOUL.md"), "# Soul\nStay sharp and concise.\n");
+    await fs.writeFile(path.join(openclawRoot, "IDENTITY.md"), "- **Name:** Clawdia\n");
+    await fs.writeFile(path.join(openclawRoot, "MEMORY.md"), "Remember metric units.\n");
+    await fs.writeFile(path.join(openclawRoot, "memory", "2026-12-01.md"), "Shipped Wave 4F.\n");
+    await fs.writeFile(path.join(openclawRoot, "skills", "weather", "SKILL.md"), "---\nname: weather\ndescription: Forecast lookup\n---\nCheck local weather.\n");
+
+    const kinbotRoot = path.join(homeDir, ".kinbot");
+    await fs.mkdir(path.join(kinbotRoot, "bots", "scout", "memory"), { recursive: true });
+    await fs.writeFile(path.join(kinbotRoot, "bots", "scout", "bot.json"), JSON.stringify({ name: "Scout", color: "#ff8800" }));
+    await fs.writeFile(path.join(kinbotRoot, "bots", "scout", "instructions.md"), "Scout ahead.\n");
+    await fs.writeFile(path.join(kinbotRoot, "bots", "scout", "memory", "facts.md"), "Sky is blue.\n");
+
+    const T3_TOKEN = "mock_t3_new_token_abcdef";
+    const SAMPLE_AUDIO_B64 = Buffer.from("ID3-mock-audio").toString("base64");
+    let mcpGatewayEnabled = false;
+    const savedMcpServers: Record<string, any> = {};
+    const authStreams = new Map<string, { send: (item: unknown) => void }>();
+    const dispatchedCommands: Array<Record<string, unknown>> = [];
+    const createdProjects: Array<{ id: string; workspaceRoot: string }> = [];
+
+    const t3Server = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/.well-known/t3/environment") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ environmentId: "env-new", label: "New T3", capabilities: { voiceSynthesis: true } }));
+        return;
+      }
+      if (url.pathname === "/api/auth/websocket-ticket/rpc" && req.method === "POST") {
+        if (req.headers.authorization !== `Bearer ${T3_TOKEN}`) { res.writeHead(401); res.end(); return; }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ticket: "ticket-new" }));
+        return;
+      }
+      if (url.pathname === "/api/projects") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ projects: createdProjects }));
+        return;
+      }
+      if (url.pathname === "/api/voice/synthesis/audio" && req.method === "POST") {
+        if (req.headers.authorization !== `Bearer ${T3_TOKEN}`) { res.writeHead(401); res.end(); return; }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          audio: SAMPLE_AUDIO_B64,
+          mimeType: "audio/mpeg",
+          paragraphs: [{ start: 0, end: 1.0, text: "Hello world.", offset: 0 }],
+          words: [{ start: 0, end: 0.4, text: "Hello", offset: 0 }, { start: 0.5, end: 1.0, text: "world.", offset: 6 }],
+        }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const wss = new WebSocketServer({ server: t3Server, path: "/ws" });
+    wss.on("connection", (ws) => {
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg._tag === "Ping") { ws.send(JSON.stringify({ _tag: "Pong" })); return; }
+        if (msg._tag === "Interrupt") {
+          authStreams.delete(msg.requestId);
+          ws.send(JSON.stringify({ _tag: "Exit", requestId: msg.id ?? msg.requestId, exit: { _tag: "Success", value: null } }));
+          return;
+        }
+        if (msg._tag !== "Request") return;
+        const ok = (value: unknown) => ws.send(JSON.stringify({ _tag: "Exit", requestId: msg.id, exit: { _tag: "Success", value } }));
+        const chunk = (value: unknown) => ws.send(JSON.stringify({ _tag: "Chunk", requestId: msg.id, values: [value] }));
+
+        switch (msg.tag) {
+          case "server.getConfig":
+            ok({
+              providers: [
+                { instanceId: "claude-work", driver: "claudeAgent", displayName: "Claude", enabled: true, status: "ready", models: [{ slug: "claude-opus-5-5", isDefault: true }] },
+                { instanceId: "codex-main", driver: "codex", displayName: "Codex", enabled: true, status: "ready", models: [{ slug: "gpt-6.1-sol", isDefault: true }] },
+              ],
+              settings: { mcpServers: savedMcpServers },
+            });
+            return;
+          case "server.getSettings":
+            ok({ mcpServers: savedMcpServers, mcpGatewayEnabled });
+            return;
+          case "server.updateSettings":
+            if (typeof msg.payload?.patch?.mcpGatewayEnabled === "boolean") {
+              mcpGatewayEnabled = msg.payload.patch.mcpGatewayEnabled;
+            }
+            if (msg.payload?.patch?.mcpServers && typeof msg.payload.patch.mcpServers === "object") {
+              Object.assign(savedMcpServers, msg.payload.patch.mcpServers);
+            }
+            ok({ mcpServers: savedMcpServers, mcpGatewayEnabled });
+            return;
+          case "projects.mutate":
+            if (msg.payload?.type === "project.create") {
+              createdProjects.push({ id: msg.payload.projectId, workspaceRoot: msg.payload.workspaceRoot });
+            }
+            ok({ sequence: 1 });
+            return;
+          case "orchestration.launchThread":
+            ok({ sequence: 2 });
+            return;
+          case "orchestration.getThreadProjection":
+            ok({ thread: { id: msg.payload?.threadId, projectId: null }, messages: [], runs: [], providerTurns: [], turnItems: [] });
+            return;
+          case "provider.install.list":
+            ok({ providers: [{ provider: "claudeAgent", label: "Claude Code", installed: true, signedIn: true, authMethods: ["oauth"] }] });
+            return;
+          case "provider.auth.start":
+            ok({ sessionId: "t3-auth-1", step: { kind: "oauth", authorizationUrl: "https://auth.example.test/start", pasteCallback: false } });
+            return;
+          case "provider.auth.subscribe":
+            authStreams.set(msg.payload?.sessionId, { send: (item) => chunk(item) });
+            return;
+          case "provider.auth.complete":
+            ok({ step: { kind: "progress", message: "Verifying callback" } });
+            setTimeout(() => authStreams.get(msg.payload?.sessionId)?.send({ kind: "done", account: "dev@example.test" }), 25);
+            return;
+          case "mcpGateway.servers":
+            ok({ enabled: mcpGatewayEnabled, servers: [] });
+            return;
+          case "server.listAcpRegistryProviders":
+            ok({ providers: [{ id: "antigravity", name: "Antigravity", description: "Gemini harness", enabled: true, installed: true }] });
+            return;
+          case "server.setAcpRegistryProvider":
+            ok({ ok: true });
+            return;
+          case "server.getProviderUsageLimits":
+            ok({
+              limits: [
+                { instanceId: "claude-work", label: "Claude", window: "weekly", used: 45, limit: 100, fraction: 0.45, resetsAt: new Date(Date.now() + 2 * 86_400_000).toISOString(), resetCredits: 2 },
+              ],
+            });
+            return;
+          case "provider.consumeResetCredit":
+            ok({ consumed: true });
+            return;
+          case "guestShare.list":
+            ok({ links: [] });
+            return;
+          case "guestShare.create":
+            ok({ id: "share-1", threadId: msg.payload?.threadId, url: "https://share.example.test/s/1", mode: msg.payload?.mode ?? "read-only", expiresAt: null });
+            return;
+          case "guestShare.revoke":
+            ok({ ok: true });
+            return;
+          case "workflows.list":
+            ok({ workflows: [{ id: "wf-1", title: "Release flow", status: "running", steps: [{ id: "s1", title: "Build", status: "done" }] }] });
+            return;
+          case "voice.getSpeechTuning":
+            ok({ vocabulary: ["Threebot"], acceleration: 1.1, postPrompt: "" });
+            return;
+          case "voice.setSpeechTuning":
+            ok(msg.payload);
+            return;
+          case "server.getHostResources":
+            ok({ cpuPercent: 18, memoryUsedBytes: 4_000_000_000, memoryTotalBytes: 16_000_000_000, diskFreeBytes: 90_000_000_000, load: 0.7 });
+            return;
+          case "orchestration.dispatchCommand":
+            dispatchedCommands.push(msg.payload);
+            ok({ sequence: 3 });
+            return;
+          case "tools.agentMcpServers":
+            ok({
+              servers: [
+                { agent: "codex", name: "Linear", transport: { type: "http", url: "https://mcp.linear.app/mcp" }, valuesToEnter: ["Authorization"] },
+              ],
+            });
+            return;
+          case "agentSessions.scan":
+            ok({
+              sessions: [
+                { id: "sess-1", agent: "claude", title: "Refactor gateway", workspaceRoot: null, messageCount: 12, updatedAt: new Date().toISOString() },
+              ],
+            });
+            return;
+          case "agentSessions.import":
+            ok({ imported: [{ id: "sess-1", threadId: "imported-thread-99" }] });
+            return;
+          case "server.getUsageSummary":
+            ok({ buckets: [{ provider: "claudeAgent", totals: { uncachedInputTokens: 200_000, outputTokens: 50_000 }, costUsd: 3.25 }] });
+            return;
+          default:
+            ok({});
+        }
+      });
+    });
+    await new Promise<void>((resolve) => t3Server.listen(0, "127.0.0.1", resolve));
+    const t3Port = (t3Server.address() as AddressInfo).port;
+
+    const gw = await startGateway({
+      PORT: "0",
+      HOST: "127.0.0.1",
+      HOME: homeDir,
+      USERPROFILE: homeDir,
+      THREEBOT_HOME: dir,
+      BOTS_ROOT: localBotsRoot,
+      STATIC_DIR: staticDir,
+      VAULT_FILE: path.join(dir, "vault.enc"),
+      VAULT_KEY_FILE: path.join(dir, ".vault-key"),
+      BOT_MCP_TOKEN: "new_t3_mcp_token_123456",
+      T3_URL: `http://127.0.0.1:${t3Port}`,
+      T3_TOKEN,
+    });
+
+    const req = async (p: string, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      if (!headers.has("origin")) headers.set("origin", gw.url);
+      if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+      const res = await fetch(`${gw.url}${p}`, { ...init, headers });
+      const text = await res.text();
+      let json: any = null;
+      try { json = JSON.parse(text); } catch {}
+      return { status: res.status, headers: res.headers, text, json };
+    };
+
+    try {
+      // 1. Cross-origin POST refusal on newly mounted routes
+      const csrfDenied = await req("/api/voice/read-aloud", {
+        method: "POST",
+        headers: { origin: "https://evil.example.com" },
+        body: JSON.stringify({ text: "Hi" }),
+      });
+      assert.equal(csrfDenied.status, 403);
+
+      // 2. Feature discovery
+      const feat = await req("/api/t3/features?probe=1");
+      assert.equal(feat.status, 200);
+      assert.equal(feat.json.features.providerInstall, "supported");
+      assert.equal(feat.json.features.mcpGateway, "supported");
+      assert.equal(feat.json.features.providerUsageLimits, "supported");
+      assert.equal(feat.json.features.hostResources, "supported");
+      assert.equal(feat.json.features.readAloud, "supported");
+
+      // 3. Provider auth + SSE relay
+      const authStart = await req("/api/t3/providers/auth/start", {
+        method: "POST",
+        body: JSON.stringify({ provider: "claudeAgent", method: "oauth" }),
+      });
+      assert.equal(authStart.status, 200);
+      assert.equal(authStart.json.supported, true);
+      const authSessionId = authStart.json.session.id as string;
+
+      const sseRes = await fetch(`${gw.url}/api/t3/providers/auth/${authSessionId}/events`);
+      assert.equal(sseRes.status, 200);
+      assert.equal(sseRes.headers.get("content-type"), "text/event-stream; charset=utf-8");
+      const reader = sseRes.body!.getReader();
+      const statuses: string[] = [];
+      const readEvents = (async () => {
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += new TextDecoder().decode(value);
+          for (const m of buf.matchAll(/data: (.+)\n/g)) statuses.push(JSON.parse(m[1]!).status);
+          buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
+        }
+      })();
+      const completeRes = await req(`/api/t3/providers/auth/${authSessionId}/complete`, {
+        method: "POST",
+        body: JSON.stringify({ callbackUrl: "http://localhost:1455/cb?code=ok" }),
+      });
+      assert.equal(completeRes.status, 200);
+      await readEvents;
+      assert.equal(statuses.at(-1), "signed-in");
+
+      // 4. Labs MCP Gateway, usage limits/reset credit, ACP registry, guest shares, workflows, speech tuning, snooze/tags, host resources
+      assert.deepEqual((await req("/api/t3/mcp-gateway")).json, { supported: true, enabled: false });
+      assert.deepEqual((await req("/api/t3/mcp-gateway", { method: "PUT", body: JSON.stringify({ enabled: true }) })).json, { enabled: true });
+      assert.equal(mcpGatewayEnabled, true);
+
+      const limitsRes = await req("/api/t3/usage-limits");
+      assert.equal(limitsRes.json.supported, true);
+      assert.equal(limitsRes.json.limits[0].fraction, 0.45);
+      assert.deepEqual((await req("/api/t3/usage-limits/claude-work/reset-credit", { method: "POST", body: "{}" })).json, { consumed: true });
+
+      const acpRes = await req("/api/t3/acp-registry");
+      assert.equal(acpRes.json.providers[0].id, "antigravity");
+      assert.deepEqual((await req("/api/t3/acp-registry/antigravity", { method: "PUT", body: JSON.stringify({ enabled: false }) })).json, { id: "antigravity", enabled: false });
+
+      const shareCreated = await req("/api/t3/guest-shares", { method: "POST", body: JSON.stringify({ threadId: "t1", mode: "read-only" }) });
+      assert.equal(shareCreated.status, 200);
+      assert.equal(shareCreated.json.link.id, "share-1");
+      assert.deepEqual((await req("/api/t3/guest-shares/share-1", { method: "DELETE" })).json, { revoked: true });
+
+      const wfRes = await req("/api/t3/workflows");
+      assert.equal(wfRes.json.workflows[0].id, "wf-1");
+
+      const tuningRes = await req("/api/t3/speech-tuning");
+      assert.deepEqual(tuningRes.json.tuning.vocabulary, ["Threebot"]);
+      assert.equal((await req("/api/t3/speech-tuning", { method: "PUT", body: JSON.stringify({ vocabulary: ["Threebot", "Aegis"], acceleration: 1.2, postPrompt: "Brief." }) })).status, 200);
+
+      assert.equal((await req("/api/t3/threads/thread-1/snooze", { method: "POST", body: JSON.stringify({ until: null }) })).status, 200);
+      assert.deepEqual((await req("/api/t3/threads/thread-1/tags", { method: "PUT", body: JSON.stringify({ tags: ["Ops", "Release"] }) })).json, { tags: ["ops", "release"] });
+      assert.ok(dispatchedCommands.some((cmd) => cmd.type === "thread.snooze.set"));
+      assert.ok(dispatchedCommands.some((cmd) => cmd.type === "thread.tags.set"));
+
+      const hostRes = await req("/api/t3/host-resources");
+      assert.equal(hostRes.json.resources.cpuPercent, 18);
+
+      // 5. Read aloud synthesis relay via both /api/read-aloud and /api/voice/read-aloud
+      for (const route of ["/api/read-aloud", "/api/voice/read-aloud"]) {
+        const ra = await req(route, { method: "POST", body: JSON.stringify({ text: "Hello world." }) });
+        assert.equal(ra.status, 200);
+        assert.equal(ra.json.engine, "t3");
+        assert.equal(ra.json.audio, SAMPLE_AUDIO_B64);
+        assert.equal(ra.json.words.length, 2);
+      }
+
+      // 6. Agent MCP servers import -> saves into mcpServers via server.updateSettings
+      const mcpImportList = await req("/api/import/agent-mcp-servers");
+      assert.equal(mcpImportList.status, 200);
+      assert.equal(mcpImportList.json.supported, true);
+      assert.equal(mcpImportList.json.servers[0].name, "linear");
+      const mcpImportSave = await req("/api/import/agent-mcp-servers", {
+        method: "POST",
+        body: JSON.stringify({ items: [{ key: "codex:Linear", values: { Authorization: "Bearer lin_secret_123" } }] }),
+      });
+      assert.equal(mcpImportSave.status, 200);
+      assert.deepEqual(mcpImportSave.json.saved, ["linear"]);
+      assert.equal(savedMcpServers.linear.transport.url, "https://mcp.linear.app/mcp");
+      assert.equal(savedMcpServers.linear.transport.headers[0].sensitive, true);
+
+      // 7. Agent session import -> creates Bot preserving imported mainThreadId
+      const sessList = await req("/api/import/agent-sessions");
+      assert.equal(sessList.status, 200);
+      assert.equal(sessList.json.sessions[0].id, "sess-1");
+      const sessImport = await req("/api/import/agent-sessions", {
+        method: "POST",
+        body: JSON.stringify({ ids: ["sess-1"] }),
+      });
+      assert.equal(sessImport.status, 200);
+      const importedSlug = sessImport.json.bots[0].slug as string;
+      assert.equal(sessImport.json.bots[0].threadId, "imported-thread-99");
+      const importedBot = await req(`/api/bots/${importedSlug}`);
+      assert.equal(importedBot.status, 200);
+      assert.equal(importedBot.json.mainThreadId, "imported-thread-99");
+
+      // 8. OpenClaw & Kinbot workspace importers (preview + import via writeInside)
+      const ocPreview = await req("/api/import/workspace/preview", {
+        method: "POST",
+        body: JSON.stringify({ source: "openclaw", root: openclawRoot }),
+      });
+      assert.equal(ocPreview.status, 200);
+      assert.equal(ocPreview.json.preview.bots[0].name, "Clawdia");
+
+      const ocImport = await req("/api/import/workspace", {
+        method: "POST",
+        body: JSON.stringify({ source: "openclaw", root: openclawRoot, keys: ["."] }),
+      });
+      assert.equal(ocImport.status, 200);
+      const clawSlug = ocImport.json.imported[0].slug as string;
+      const clawAgents = await fs.readFile(path.join(localBotsRoot, clawSlug, "AGENTS.md"), "utf8");
+      assert.match(clawAgents, /Stay sharp and concise\./);
+      const clawMem = await fs.readFile(path.join(localBotsRoot, clawSlug, "memory", "MEMORY.md"), "utf8");
+      assert.match(clawMem, /Remember metric units\./);
+      const clawNote = await req(`/api/bots/${clawSlug}/memory/notes/2026-12-01.md`);
+      assert.equal(clawNote.status, 200);
+      assert.match(clawNote.json.text, /Shipped Wave 4F\./);
+      const clawSkills = await req(`/api/bots/${clawSlug}/skills`);
+      assert.equal(clawSkills.status, 200);
+      assert.ok(clawSkills.json.skills.some((s: { name: string }) => s.name === "weather"));
+
+      const kbImport = await req("/api/import/workspace", {
+        method: "POST",
+        body: JSON.stringify({ source: "kinbot", root: kinbotRoot, keys: ["bots/scout"] }),
+      });
+      assert.equal(kbImport.status, 200);
+      const scoutSlug = kbImport.json.imported[0].slug as string;
+      const scoutBot = await req(`/api/bots/${scoutSlug}`);
+      assert.equal(scoutBot.json.color, "#ff8800");
+      const scoutNote = await req(`/api/bots/${scoutSlug}/memory/notes/facts.md`);
+      assert.equal(scoutNote.status, 200);
+      assert.match(scoutNote.json.text, /Sky is blue\./);
+
+      // 9. Wave 4I Usage Dashboard using t3Ext.usageLimits() + server.getUsageSummary
+      const dash = await req("/api/usage/dashboard?lab=all&days=7");
+      assert.equal(dash.status, 200);
+      assert.equal(dash.json.view.hasLimit, true);
+      assert.equal(dash.json.view.limitPercent, 45);
+      assert.equal(dash.json.view.costUsd, 3.25);
+    } finally {
+      await gw.stop();
+      for (const ws of wss.clients) ws.terminate();
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      await new Promise<void>((resolve) => t3Server.close(() => resolve()));
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
   });
 
   it("masks secrets in outgoing Web Push payloads and preserves English push messages", async () => {

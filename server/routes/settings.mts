@@ -11,6 +11,7 @@ import type { AuditInput, ThreebotDb } from "../db.mts";
 import { desktopPatch, type Desktop } from "../desktop.mts";
 import { forViewer, viewerReach, type createDevServerScanner } from "../dev-servers.mts";
 import { onTailnet } from "../exposure.mts";
+import { isGithubFeedbackMode, normalizeGithubFeedbackMode, type GithubFeedbackMode } from "../github-feedback.mts";
 import { withFileLock } from "../file-lock.mts";
 import type { GatewayAuth } from "../gateway-auth.mts";
 import { writeJson } from "../gateway-http.mts";
@@ -46,6 +47,7 @@ export type GatewaySettings = {
   codingWork: CodingWork | null;
   desktop: Desktop | null;
   starReminderDismissed: boolean;
+  githubFeedback: GithubFeedbackMode;
   locale: string;
   themePreferences: ThemePreferences;
   updateChannel: ReleaseChannel;
@@ -142,6 +144,8 @@ export function createSettingsStore({
     desktop: null,
     // The web app's one-time "Star Threebot on GitHub" reminder, once starred or closed.
     starReminderDismissed: false,
+    // Settings → Labs: Bot-suggested GitHub issues for Threebot ("ask" | "background" | "off").
+    githubFeedback: "ask",
     locale: "en",
     themePreferences: normalizeThemePreferences(DEFAULT_THEME_PREFERENCES),
     updateChannel: defaultUpdateChannel,
@@ -171,6 +175,7 @@ export function createSettingsStore({
       ...DEFAULT_SETTINGS,
       ...raw,
       beta: betaSettings(raw.beta),
+      githubFeedback: normalizeGithubFeedbackMode(raw.githubFeedback),
       locale,
       themePreferences: normalizeThemePreferences(raw.themePreferences),
       updateChannel: channel,
@@ -286,6 +291,7 @@ export function createSettingsRoutes({
   onProjectsDisabled,
   onSettleBotsEnabled,
   onProfilesToggled,
+  onGithubFeedbackChanged,
   onAgentsMdChanged,
   isHttps,
   send,
@@ -323,6 +329,7 @@ export function createSettingsRoutes({
   onProjectsDisabled: () => void;
   onSettleBotsEnabled: () => void;
   onProfilesToggled: () => Promise<void>;
+  onGithubFeedbackChanged?: (mode: GithubFeedbackMode) => void;
   onAgentsMdChanged: () => Promise<void>;
   isHttps: (req: IncomingMessage) => boolean;
   send: SendFn;
@@ -445,6 +452,7 @@ export function createSettingsRoutes({
       if ("budgets" in patch) next.budgets = normalizeBudgetsPatch(patch.budgets);
       if ("chatPermissions" in patch && typeof patch.chatPermissions !== "boolean") return send(res, 400, { error: "chatPermissions must be true or false" });
       if ("starReminderDismissed" in patch && typeof patch.starReminderDismissed !== "boolean") return send(res, 400, { error: "starReminderDismissed must be true or false" });
+      if ("githubFeedback" in patch && !isGithubFeedbackMode(patch.githubFeedback)) return send(res, 400, { error: "githubFeedback must be ask, background, or off" });
       await writeJson(settingsStore.settingsPath, next);
       if ("updateChannel" in patch) {
         await settingsStore.getSettings().catch(() => {});
@@ -453,7 +461,8 @@ export function createSettingsRoutes({
       if (!next.beta.projects) onProjectsDisabled();
       if (next.beta.settleBotThreads && !current.beta.settleBotThreads) onSettleBotsEnabled();
       if (next.beta.profiles !== current.beta.profiles) await onProfilesToggled();
-      if ("rules" in patch || "userName" in patch || "timezone" in patch || "codingWork" in patch || "desktop" in patch || next.beta.projects !== current.beta.projects || next.beta.executor !== current.beta.executor) {
+      if (next.githubFeedback !== current.githubFeedback) onGithubFeedbackChanged?.(next.githubFeedback);
+      if ("rules" in patch || "userName" in patch || "timezone" in patch || "codingWork" in patch || "desktop" in patch || next.beta.projects !== current.beta.projects || next.beta.executor !== current.beta.executor || next.githubFeedback !== current.githubFeedback) {
         await onAgentsMdChanged();
       }
       return send(res, 200, next);
