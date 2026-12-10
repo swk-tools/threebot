@@ -48,7 +48,7 @@
       "featureList": [
         "Personal AI agents (Bots) that are real, long-lived T3 Code threads",
         "Self-hosted on your own machine or server; MIT open source",
-        "Bring your own AI: Claude, Codex, Cursor, Grok Build, OpenCode, Antigravity (Gemini), Pi, Hermes and other ACP agents, Ollama and local models, with $0 markup",
+        "Bring your own AI: Claude, Codex, Google Gemini (via Antigravity), Meta Muse Code, Cursor, Grok Build, OpenCode, Pi, Hermes and other ACP agents, Ollama and local models, with $0 markup",
         "Persistent Markdown memory per Bot plus shared memory, searchable with the memory_search tool",
         "Standing instructions and a per-Bot Skills inspector",
         "Scheduled routines with inline editing and run history",
@@ -426,9 +426,62 @@ img.pi { border-radius: 4px; }
 .chips li { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; background: #ffffff0a; box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; color: var(--muted); transition: background .2s, color .2s; }
 .chips li:hover { background: #ffffff14; color: var(--fg); }
 .chips .pi { width: 15px; height: 15px; }
-.sheet { position: relative; justify-self: center; width: min(100%, 420px); }
-.sheet::before { content: ""; position: absolute; inset: 10% -20%; z-index: -1; background: radial-gradient(closest-side, #d977571f, transparent); filter: blur(20px); }
-.sheet img { border-radius: 22px; box-shadow: 0 0 0 1px var(--line-2), 0 50px 120px -30px #000; }
+.sheet { position: relative; justify-self: center; width: min(100%, 436px); --mp-glow: #d977572e; }
+.sheet::before { content: ""; position: absolute; inset: 12% -10%; z-index: -1; border-radius: 50%; background-color: var(--mp-glow); filter: blur(64px); transition: background-color .4s var(--ease); pointer-events: none; }
+.sheet[data-provider="claude"] { --mp-glow: #d9775730; }
+.sheet[data-provider="codex"] { --mp-glow: #10a37f2b; }
+.sheet[data-provider="gemini"] { --mp-glow: #6688ff32; }
+.sheet[data-provider="meta"] { --mp-glow: #0081fb30; }
+.mp { border-radius: 22px; background: linear-gradient(180deg, #161423, #110f1b 55%, #0f0d18); box-shadow: 0 0 0 1px var(--line-strong), inset 0 1px 0 #ffffff14, 0 40px 100px -28px #000; overflow: hidden; text-align: left; }
+.mp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 14px 18px; border-bottom: 1px solid var(--line); }
+.mp-title { font-size: 16px; font-weight: 500; letter-spacing: -.01em; }
+.mp-reset { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .15s, color .15s, transform .2s var(--spring); }
+.mp-reset:hover { background: #ffffff14; color: var(--fg); }
+.mp-reset:active { transform: scale(.92); }
+.mp-reset svg { width: 15px; height: 15px; }
+.mp-body { display: grid; gap: 12px; padding: 14px 16px 16px; }
+.mp-tabs { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+.mp-tabs::-webkit-scrollbar { display: none; }
+.mp-tab { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: #ffffff08; color: var(--muted); font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .18s, color .18s, box-shadow .18s; }
+.mp-tab:hover { background: #ffffff12; color: var(--fg); }
+.mp-tab[aria-selected="true"] { background: var(--pill); color: var(--pill-fg); box-shadow: 0 2px 10px -2px #00000055; }
+.mp-tab svg { width: 15px; height: 15px; flex: none; }
+.mp-tab svg.pi-meta { width: 17px; height: 14px; }
+.mp-search-wrap { position: relative; }
+.mp-search-ico { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--faint); pointer-events: none; }
+.mp-search { width: 100%; height: 38px; padding: 0 32px 0 34px; border: 0; border-radius: 12px; background: #0a0912c7; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg); font: 400 13.5px/1 "Rubik", system-ui, sans-serif; outline: none; transition: box-shadow .18s, background .18s; }
+.mp-search::placeholder { color: var(--faint); }
+.mp-search:focus { background: #08070f; box-shadow: inset 0 0 0 1px #ffffff44, 0 0 0 2px #a97efe55; }
+.mp-clear { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: #ffffff14; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
+.mp-clear:hover { background: #ffffff24; color: var(--fg); }
+.mp-clear[hidden] { display: none; }
+.mp-clear svg { width: 12px; height: 12px; }
+.mp-list { display: grid; align-content: start; gap: 3px; min-height: 172px; max-height: 224px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #ffffff24 transparent; }
+.mp-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 8px 12px; border: 0; border-radius: 11px; background: transparent; color: var(--muted); font-size: 14.5px; text-align: left; cursor: pointer; transition: background .14s, color .14s; }
+.mp-item:hover { background: #ffffff0c; color: var(--fg); }
+.mp-item[aria-selected="true"] { background: #ffffff15; color: var(--fg); font-weight: 500; box-shadow: inset 0 0 0 1px #ffffff14; }
+.mp-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-item-prov { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 2px 8px; border-radius: 999px; background: #ffffff0d; color: var(--faint); font-size: 11.5px; font-weight: 400; }
+.mp-item-prov svg { width: 12px; height: 12px; flex: none; }
+.mp-item-check { flex: none; width: 15px; height: 15px; color: var(--fg); opacity: 0; transition: opacity .14s; }
+.mp-item[aria-selected="true"] .mp-item-check { opacity: 1; }
+.mp-empty { display: grid; place-items: center; align-content: center; gap: 6px; min-height: 164px; padding: 16px; text-align: center; color: var(--faint); font-size: 13.5px; }
+.mp-empty strong { color: var(--muted); font-weight: 500; }
+.mp-sec { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.mp-label { font-size: 12.5px; font-weight: 500; color: var(--faint); }
+.mp-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.mp-pill { height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; transition: background .15s, color .15s; }
+.mp-pill:hover { background: #ffffff0f; color: var(--fg); }
+.mp-pill[aria-checked="true"] { background: var(--pill); color: var(--pill-fg); font-weight: 500; }
+.mp-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.mp-toggle-label { font-size: 14px; color: var(--fg); }
+.mp-switch { position: relative; flex: none; width: 42px; height: 24px; padding: 3px; border: 0; border-radius: 999px; background: #ffffff24; cursor: pointer; transition: background .2s var(--ease); }
+.mp-switch::after { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--fg); box-shadow: 0 1px 4px #0006; transition: transform .22s var(--spring), background .2s; }
+.mp-switch[aria-checked="true"] { background: var(--pill); }
+.mp-switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--pill-fg); }
+.mp-status { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 24px; margin-top: 12px; font: 400 12.5px/1.4 var(--mono); color: var(--faint); text-align: center; }
+.mp-status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--done); box-shadow: 0 0 8px var(--done); flex: none; }
+.pi.pi-meta { width: 18px; height: 15px; }
 
 /* 04 · The bento */
 .bento { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
@@ -498,6 +551,28 @@ img.pi { border-radius: 4px; }
 .vs-links a { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 999px; background: #ffffff0a; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--fg); transition: background .2s; }
 .vs-links a:hover { background: #ffffff17; }
 
+/* 06 · Roadmap preview strip */
+.rm-strip { padding: clamp(24px, 3.4vw, 40px); background: radial-gradient(60% 70% at 15% 0%, #a97efe14, transparent 65%), radial-gradient(50% 60% at 90% 100%, #00c9720e, transparent 65%), linear-gradient(180deg, #14121f, var(--card) 60%); }
+.rm-strip-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.rm-strip-head .eyebrow { margin-bottom: 12px; }
+.rm-strip-head h2 { font-size: clamp(26px, 3.2vw, 40px); }
+.rm-strip-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(22px, 3.4vw, 44px); margin-top: 24px; }
+.rm-col-title { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; font: 500 12px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+.rm-col-title i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.rm-col-title.soon i { background: var(--violet); box-shadow: 0 0 10px var(--violet); }
+.rm-col-title.done i { background: var(--done); box-shadow: 0 0 10px var(--done); }
+.rm-mini-list { display: grid; gap: 10px; }
+.rm-mini { display: grid; gap: 4px; padding: 13px 15px; border-radius: 14px; background: #ffffff05; box-shadow: inset 0 0 0 1px var(--line); transition: background .18s, box-shadow .18s; }
+.rm-mini:hover { background: #ffffff09; box-shadow: inset 0 0 0 1px var(--line-2); }
+.rm-mini-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rm-mini-top b { font-size: 14.5px; font-weight: 500; color: var(--fg); }
+.rm-mini p { font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+.rm-mini code { font: 400 12.5px var(--mono); color: var(--fg); }
+.rm-tag { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font: 500 11px/1 var(--mono); white-space: nowrap; }
+.rm-tag.soon { background: #a97efe1f; color: #d3bdff; box-shadow: inset 0 0 0 1px #a97efe44; }
+.rm-tag.ver { background: #00c9721a; color: #7aeab5; box-shadow: inset 0 0 0 1px #00c97240; transition: background .15s; }
+.rm-tag.ver:hover { background: #00c9722e; }
+
 /* FAQ */
 .faq-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: clamp(28px, 5vw, 88px); align-items: start; }
 .faq-lead { display: grid; gap: 18px; justify-items: start; position: sticky; top: 100px; }
@@ -540,10 +615,10 @@ footer span { max-width: 620px; }
   .arrow { transform: rotate(90deg); }
   .b-routine { grid-template-columns: minmax(0, 1fr); }
   .b-routine .pic { padding: 0 clamp(18px, 2.4vw, 32px) clamp(18px, 2.4vw, 32px); }
-  .sheet { width: min(100%, 380px); }
+  .sheet { width: min(100%, 400px); }
   }
 @media (max-width: 860px) {
-  .models, .jobs { grid-template-columns: minmax(0, 1fr); }
+  .models, .jobs, .rm-strip-cols { grid-template-columns: minmax(0, 1fr); }
   .models .head { margin-bottom: 0; }
 }
 @media (max-width: 760px) {
@@ -604,6 +679,13 @@ footer span { max-width: 620px; }
   footer { padding-inline: 2px; }
 }
 /* Narrow phones, and the closing card (narrower than the page): Download and GitHub stay on one row */
+@media (max-width: 480px) {
+  .mp-body { padding: 12px; gap: 10px; }
+  .mp-tabs { gap: 4px; }
+  .mp-tab { height: 32px; padding: 0 9px; gap: 4px; font-size: 12.5px; }
+  .mp-tab svg { width: 13px; height: 13px; }
+  .mp-tab svg.pi-meta { width: 15px; height: 12px; }
+}
 @media (max-width: 420px) {
   .end { padding-inline: 12px; }
   .end .cta { gap: 6px; }
@@ -622,14 +704,34 @@ footer span { max-width: 620px; }
   .orb .tilt, .orb .halo, .orb .floor { transform: none; transition: none; animation: none; }
   .orb .ring i { animation: none; }
   .js .reveal, .js .seq > * { opacity: 1; transform: none; transition: none; }
-  .pill, .dlg-shapes button { transition: none; }
+  .pill, .dlg-shapes button, .sheet::before, .mp-reset, .mp-switch, .mp-switch::after { transition: none; }
 }
 </style>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+  <defs>
+    <linearGradient id="g-gemini" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4285F4"/>
+      <stop offset="0.52" stop-color="#9B72CB"/>
+      <stop offset="1" stop-color="#D96570"/>
+    </linearGradient>
+    <linearGradient id="g-meta-1" x1="0.21" y1="0.61" x2="0.90" y2="0.66">
+      <stop offset="0" stop-color="#0064e1"/>
+      <stop offset="0.4" stop-color="#0064e1"/>
+      <stop offset="0.83" stop-color="#0073ee"/>
+      <stop offset="1" stop-color="#0082fb"/>
+    </linearGradient>
+    <linearGradient id="g-meta-2" x1="0.16" y1="0.73" x2="0.16" y2="0.35">
+      <stop offset="0" stop-color="#0082fb"/>
+      <stop offset="1" stop-color="#0064e0"/>
+    </linearGradient>
+  </defs>
   <symbol id="i-claude" viewBox="0 0 256 257"><path fill="#d97757" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"/></symbol>
+  <symbol id="i-gemini" viewBox="0 0 24 24"><path fill="url(#g-gemini)" d="M12 1C12.4 7.1 16.9 11.6 23 12C16.9 12.4 12.4 16.9 12 23C11.6 16.9 7.1 12.4 1 12C7.1 11.6 11.6 7.1 12 1Z"/></symbol>
+  <symbol id="i-meta" viewBox="0 0 287.56 191"><path fill="url(#g-meta-1)" d="m31.06,125.96c0,10.98 2.41,19.41 5.56,24.51 4.13,6.68 10.29,9.51 16.57,9.51 8.1,0 15.51-2.01 29.79-21.76 11.44-15.83 24.92-38.05 33.99-51.98l15.36-23.6c10.67-16.39 23.02-34.61 37.18-46.96 11.56-10.08 24.03-15.68 36.58-15.68 21.07,0 41.14,12.21 56.5,35.11 16.81,25.08 24.97,56.67 24.97,89.27 0,19.38-3.82,33.62-10.32,44.87-6.28,10.88-18.52,21.75-39.11,21.75l0-31.02c17.63,0 22.03-16.2 22.03-34.74 0-26.42-6.16-55.74-19.73-76.69-9.63-14.86-22.11-23.94-35.84-23.94-14.85,0-26.8,11.2-40.23,31.17-7.14,10.61-14.47,23.54-22.7,38.13l-9.06,16.05c-18.2,32.27-22.81,39.62-31.91,51.75-15.95,21.24-29.57,29.29-47.5,29.29-21.27,0-34.72-9.21-43.05-23.09-6.8-11.31-10.14-26.15-10.14-43.06z"/><path fill="url(#g-meta-2)" d="m24.49,37.3c14.24-21.95 34.79-37.3 58.36-37.3 13.65,0 27.22,4.04 41.39,15.61 15.5,12.65 32.02,33.48 52.63,67.81l7.39,12.32c17.84,29.72 27.99,45.01 33.93,52.22 7.64,9.26 12.99,12.02 19.94,12.02 17.63,0 22.03-16.2 22.03-34.74l27.4-.86c0,19.38-3.82,33.62-10.32,44.87-6.28,10.88-18.52,21.75-39.11,21.75-12.8,0-24.14-2.78-36.68-14.61-9.64-9.08-20.91-25.21-29.58-39.71l-25.79-43.08c-12.94-21.62-24.81-37.74-31.68-45.04-7.39-7.85-16.89-17.33-32.05-17.33-12.27,0-22.69,8.61-31.41,21.78z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="m10.5 10.5 3 3"/></symbol>
   <symbol id="i-gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
   <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 1.6l1.95 3.95 4.35.63-3.15 3.07.74 4.34L8 11.54l-3.89 2.05.74-4.34L1.7 6.18l4.35-.63z"/></symbol>
   <symbol id="i-dl" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></symbol>
@@ -651,7 +753,8 @@ footer span { max-width: 620px; }
       <a href="#how">Product</a>
       <a href="#models" class="opt">Models</a>
       <a href="#compare" class="opt">Compare</a>
-      <a href="#film">Film</a>
+      <a href="#film" class="opt">Film</a>
+      <a href="https://threebot.dev/roadmap/">Roadmap</a>
       <a href="https://threebot.dev/docs/">Docs</a>
     </div>
     <a class="btn sm ghost" href="https://github.com/swk-tools/threebot" rel="noopener"><svg aria-hidden="true"><use href="#i-gh"/></svg><span class="hide-sm">GitHub</span><span class="stars" data-stars><svg aria-hidden="true"><use href="#i-star"/></svg><span class="sr">, </span><span data-star-count>96</span><span class="sr"> stars on GitHub</span></span></a>
@@ -718,6 +821,8 @@ footer span { max-width: 620px; }
       <ul class="names">
         <li><svg class="pi" aria-hidden="true"><use href="#i-claude"/></svg>Claude</li>
         <li><svg class="pi" aria-hidden="true"><use href="#i-openai"/></svg>Codex</li>
+        <li><svg class="pi" aria-hidden="true"><use href="#i-gemini"/></svg>Google Gemini</li>
+        <li><svg class="pi pi-meta" aria-hidden="true"><use href="#i-meta"/></svg>Meta Muse Code</li>
         <li><svg class="pi" aria-hidden="true"><use href="#i-cursor"/></svg>Cursor</li>
         <li><svg class="pi" aria-hidden="true"><use href="#i-grok"/></svg>Grok Build</li>
         <li><svg class="pi" aria-hidden="true"><use href="#i-opencode"/></svg>OpenCode</li>
@@ -831,7 +936,7 @@ footer span { max-width: 620px; }
       <div class="head reveal">
         <span class="eyebrow">03 · Models</span>
         <h2>Bring every model <span class="dim">you already pay for.</span></h2>
-        <p class="sub">A Bot is a T3 thread, so it runs on whatever T3 Code runs: your Claude or ChatGPT plan, other agent harnesses, or models on your own hardware. Pick one per Bot.</p>
+        <p class="sub">A Bot is a T3 thread, so it runs on whatever T3 Code runs: Claude, Codex, Google Gemini, Meta Muse Code, Cursor, Grok Build, OpenCode, Pi, Hermes, or local models on your own hardware. Pick one per Bot.</p>
         <div class="stats">
           <div class="stat"><b>$0</b><span>API markup</span></div>
           <div class="stat"><b>0</b><span>new accounts</span></div>
@@ -840,7 +945,8 @@ footer span { max-width: 620px; }
         <ul class="chips" aria-label="Providers">
           <li><svg class="pi" aria-hidden="true"><use href="#i-claude"/></svg>Claude</li>
           <li><svg class="pi" aria-hidden="true"><use href="#i-openai"/></svg>Codex</li>
-          <li><img class="pi" src="/welcome/img/p-antigravity.webp" width="48" height="48" alt="" loading="lazy" />Gemini via Antigravity</li>
+          <li><svg class="pi" aria-hidden="true"><use href="#i-gemini"/></svg>Google Gemini</li>
+          <li><svg class="pi pi-meta" aria-hidden="true"><use href="#i-meta"/></svg>Meta Muse Code</li>
           <li><svg class="pi" aria-hidden="true"><use href="#i-cursor"/></svg>Cursor</li>
           <li><svg class="pi" aria-hidden="true"><use href="#i-grok"/></svg>Grok Build</li>
           <li><svg class="pi" aria-hidden="true"><use href="#i-opencode"/></svg>OpenCode</li>
@@ -849,8 +955,49 @@ footer span { max-width: 620px; }
           <li><svg class="pi" aria-hidden="true"><use href="#i-ollama"/></svg>Local models</li>
         </ul>
       </div>
-      <div class="sheet reveal d1">
-        <img src="/welcome/img/model-sheet.webp" width="840" height="1336" alt="Threebot's model picker: Codex and Claude tabs, Claude Opus 5.5 selected, with reasoning levels from Low to Max" loading="lazy" />
+      <div class="sheet reveal d1" data-provider="claude" data-mp-sheet>
+        <div class="mp ui" data-mp aria-label="Interactive model picker">
+          <div class="mp-head">
+            <span class="mp-title">Model</span>
+            <button type="button" class="mp-reset" data-mp-reset aria-label="Reset model picker to default" title="Reset to default"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="mp-body">
+            <div class="mp-tabs" role="tablist" aria-label="Model providers" data-mp-tabs>
+              <button type="button" class="mp-tab" role="tab" id="mp-tab-claude" data-mp-tab="claude" aria-selected="true" aria-controls="mp-panel"><svg aria-hidden="true"><use href="#i-claude"/></svg>Claude</button>
+              <button type="button" class="mp-tab" role="tab" id="mp-tab-codex" data-mp-tab="codex" aria-selected="false" tabindex="-1" aria-controls="mp-panel"><svg aria-hidden="true"><use href="#i-openai"/></svg>Codex</button>
+              <button type="button" class="mp-tab" role="tab" id="mp-tab-gemini" data-mp-tab="gemini" aria-selected="false" tabindex="-1" aria-controls="mp-panel"><svg aria-hidden="true"><use href="#i-gemini"/></svg>Gemini</button>
+              <button type="button" class="mp-tab" role="tab" id="mp-tab-meta" data-mp-tab="meta" aria-selected="false" tabindex="-1" aria-controls="mp-panel"><svg class="pi-meta" aria-hidden="true"><use href="#i-meta"/></svg>Meta</button>
+            </div>
+            <div class="mp-search-wrap">
+              <svg class="mp-search-ico" aria-hidden="true"><use href="#i-search"/></svg>
+              <input type="text" class="mp-search" placeholder="Search models" autocomplete="off" spellcheck="false" aria-label="Search models" data-mp-search />
+              <button type="button" class="mp-clear" data-mp-clear aria-label="Clear search" hidden><svg aria-hidden="true"><use href="#i-x"/></svg></button>
+            </div>
+            <div id="mp-panel" class="mp-list" role="listbox" aria-label="Models" data-mp-list>
+              <button type="button" class="mp-item" role="option" aria-selected="true" data-mp-model="Claude Opus 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Opus 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+              <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Sonnet 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Sonnet 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+              <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Fable 5.2" data-mp-prov="claude"><span class="mp-item-name">Claude Fable 5.2</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+              <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Haiku 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Haiku 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+            </div>
+            <div class="mp-sec">
+              <span class="mp-label" id="mp-reason-label">Reasoning</span>
+              <div class="mp-pills" role="radiogroup" aria-labelledby="mp-reason-label" data-mp-reasoning>
+                <button type="button" class="mp-pill" role="radio" aria-checked="false" tabindex="-1" data-mp-effort="Low">Low</button>
+                <button type="button" class="mp-pill" role="radio" aria-checked="true" tabindex="0" data-mp-effort="Medium">Medium</button>
+                <button type="button" class="mp-pill" role="radio" aria-checked="false" tabindex="-1" data-mp-effort="High">High</button>
+                <button type="button" class="mp-pill" role="radio" aria-checked="false" tabindex="-1" data-mp-effort="Extra High">Extra High</button>
+                <button type="button" class="mp-pill" role="radio" aria-checked="false" tabindex="-1" data-mp-effort="Max">Max</button>
+                <button type="button" class="mp-pill" role="radio" aria-checked="false" tabindex="-1" data-mp-effort="Ultracode">Ultracode</button>
+                <button type="button" class="mp-pill" role="radio" aria-checked="false" tabindex="-1" data-mp-effort="Ultrathink">Ultrathink</button>
+              </div>
+            </div>
+            <div class="mp-toggle-row">
+              <span class="mp-toggle-label" id="mp-toggle-label" data-mp-toggle-label>Fast Mode</span>
+              <button type="button" class="mp-switch" role="switch" aria-checked="false" aria-labelledby="mp-toggle-label" data-mp-toggle></button>
+            </div>
+          </div>
+        </div>
+        <p class="mp-status" aria-live="polite"><span class="mp-status-dot" aria-hidden="true"></span><span data-mp-status>Claude Opus 5.5 · Medium</span></p>
       </div>
     </div>
   </section>
@@ -934,6 +1081,56 @@ footer span { max-width: 620px; }
     </div>
   </section>
 
+  <section class="sec" id="roadmap">
+    <div class="wrap">
+      <div class="card rm-strip reveal">
+        <div class="rm-strip-head">
+          <div>
+            <span class="eyebrow">06 · Roadmap</span>
+            <h2>Built in the open. <span class="dim">Shipped every week.</span></h2>
+          </div>
+          <a class="btn ghost sm" href="https://threebot.dev/roadmap/">View full roadmap &rarr;</a>
+        </div>
+        <div class="rm-strip-cols">
+          <div>
+            <div class="rm-col-title soon"><i aria-hidden="true"></i>Coming Soon&trade;</div>
+            <ul class="rm-mini-list">
+              <li class="rm-mini">
+                <div class="rm-mini-top"><b>Standalone headless T3 Code setup</b><span class="rm-tag soon">Soon&trade;</span></div>
+                <p>Install and run Threebot without pre-installing T3 Code, with guided in-app provider sign-in.</p>
+              </li>
+              <li class="rm-mini">
+                <div class="rm-mini-top"><b>Curated MCP Store &amp; Bot Templates</b><span class="rm-tag soon">Soon&trade;</span></div>
+                <p>One-click verified MCP connectors via T3's MCP Gateway and shareable Bot template packs.</p>
+              </li>
+              <li class="rm-mini">
+                <div class="rm-mini-top"><b>Sandboxed desktop per Bot</b><span class="rm-tag soon">Soon&trade;</span></div>
+                <p>Watch a Bot work or take control on its own sandboxed desktop, locally or on a linked machine.</p>
+              </li>
+            </ul>
+          </div>
+          <div>
+            <div class="rm-col-title done"><i aria-hidden="true"></i>Recently shipped</div>
+            <ul class="rm-mini-list">
+              <li class="rm-mini">
+                <div class="rm-mini-top"><b>Local <code>memory_search</code> &amp; Cross-harness Skills</b><a class="rm-tag ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.40" rel="noopener">v0.1.40</a></div>
+                <p>Dec 9, 2026 · Inline Routine editing, MCP server logos, and snapshot budget warnings.</p>
+              </li>
+              <li class="rm-mini">
+                <div class="rm-mini-top"><b>T3 Thread Groups &amp; rich card support</b><a class="rm-tag ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.38" rel="noopener">v0.1.38</a></div>
+                <p>Dec 8, 2026 · Cross-machine Thread Groups in Work and newer T3 timeline items.</p>
+              </li>
+              <li class="rm-mini">
+                <div class="rm-mini-top"><b>Animated Petdex avatars &amp; native phone craft</b><a class="rm-tag ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.37" rel="noopener">v0.1.37</a></div>
+                <p>Dec 8, 2026 · Local Petdex pet picker, edge-swipe navigation, <code>Cmd+K</code>, and Needs You inbox.</p>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="sec" id="faq">
     <div class="wrap faq-grid">
       <div class="faq-lead reveal">
@@ -993,7 +1190,7 @@ footer span { max-width: 620px; }
 </main>
 
 <footer class="wrap">
-  <span>Threebot is an independent project, built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>), and isn't affiliated with its team. Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>. · <a href="https://threebot.dev/docs/">Docs</a> · <a href="https://threebot.dev/vs/grok-bot/">vs Grok Bot</a> · <a href="https://threebot.dev/vs/openclaw/">vs OpenClaw</a> · <a href="https://threebot.dev/llms.txt">llms.txt</a> · <a href="https://threebot.dev/llms-full.txt">llms-full.txt</a> · <a href="https://github.com/swk-tools/threebot/blob/main/LICENSE" rel="noopener">MIT License</a></span>
+  <span>Threebot is an independent project, built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>), and isn't affiliated with its team. Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>. · <a href="https://threebot.dev/roadmap/">Roadmap</a> · <a href="https://threebot.dev/docs/">Docs</a> · <a href="https://threebot.dev/vs/grok-bot/">vs Grok Bot</a> · <a href="https://threebot.dev/vs/openclaw/">vs OpenClaw</a> · <a href="https://threebot.dev/llms.txt">llms.txt</a> · <a href="https://threebot.dev/llms-full.txt">llms-full.txt</a> · <a href="https://github.com/swk-tools/threebot/blob/main/LICENSE" rel="noopener">MIT License</a></span>
   <span>Screenshots are of the real app on sample data. Film music: "House Vibes" by Alejandro Magaña, Mixkit.</span>
 </footer>
 
@@ -1186,6 +1383,196 @@ footer span { max-width: 620px; }
     let visible = false;
     new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }, { threshold: .4 }).observe(jphone);
     setInterval(() => { if (visible && !touched && !document.hidden) show((current + 1) % BOTS.length); }, 6500);
+  }
+
+  /* ---------- Interactive Model Picker: latest models across Claude, Codex, Gemini & Meta ---------- */
+  const MP_PROVIDERS = {
+    claude: {
+      label: "Claude", icon: "#i-claude",
+      models: ["Claude Opus 5.5", "Claude Sonnet 5.5", "Claude Fable 5.2", "Claude Haiku 5.5"],
+      defaultModel: "Claude Opus 5.5",
+      reasoning: ["Low", "Medium", "High", "Extra High", "Max", "Ultracode", "Ultrathink"],
+      defaultReasoning: "Medium",
+      toggleLabel: "Fast Mode",
+      defaultToggle: false,
+    },
+    codex: {
+      label: "Codex", icon: "#i-openai",
+      models: ["GPT-6.2 Astra", "GPT-6.2 Sol", "GPT-6.1 Terra", "GPT-6 Luna"],
+      defaultModel: "GPT-6.2 Astra",
+      reasoning: ["Low", "Medium", "High", "Extra High", "Max"],
+      defaultReasoning: "High",
+      toggleLabel: "Priority",
+      defaultToggle: true,
+    },
+    gemini: {
+      label: "Gemini", icon: "#i-gemini",
+      models: ["Gemini 4 Neon", "Gemini 4 Hydrogen", "Gemini 4 Carbon", "Gemini 4 Argon"],
+      defaultModel: "Gemini 4 Neon",
+      reasoning: ["Low", "Medium", "High", "Extra High"],
+      defaultReasoning: "High",
+      toggleLabel: "Fast Mode",
+      defaultToggle: false,
+    },
+    meta: {
+      label: "Meta", icon: "#i-meta",
+      models: ["Muse Wonder", "Muse Spark 1.3", "Muse Ember 1.1"],
+      defaultModel: "Muse Wonder",
+      reasoning: ["Low", "Medium", "High", "Max"],
+      defaultReasoning: "High",
+      toggleLabel: "Contributor Mode",
+      defaultToggle: false,
+    },
+  };
+  const MP_ORDER = ["claude", "codex", "gemini", "meta"];
+  const mpSheet = document.querySelector("[data-mp-sheet]");
+  if (mpSheet) {
+    const mpTabsEl = mpSheet.querySelector("[data-mp-tabs]");
+    const mpSearchEl = mpSheet.querySelector("[data-mp-search]");
+    const mpClearEl = mpSheet.querySelector("[data-mp-clear]");
+    const mpListEl = mpSheet.querySelector("[data-mp-list]");
+    const mpReasonEl = mpSheet.querySelector("[data-mp-reasoning]");
+    const mpToggleLabelEl = mpSheet.querySelector("[data-mp-toggle-label]");
+    const mpToggleEl = mpSheet.querySelector("[data-mp-toggle]");
+    const mpResetEl = mpSheet.querySelector("[data-mp-reset]");
+    const mpStatusEl = mpSheet.querySelector("[data-mp-status]");
+    const freshState = () => Object.fromEntries(MP_ORDER.map((k) => [k, {
+      model: MP_PROVIDERS[k].defaultModel,
+      reasoning: MP_PROVIDERS[k].defaultReasoning,
+      toggle: MP_PROVIDERS[k].defaultToggle,
+    }]));
+    let mpState = freshState(), mpActive = "claude", mpResetTimer = 0;
+
+    const mpSummary = () => {
+      const p = MP_PROVIDERS[mpActive], s = mpState[mpActive];
+      return `${s.model} · ${s.reasoning}${s.toggle ? ` · ${p.toggleLabel}` : ""}`;
+    };
+
+    const mpRender = (announcement) => {
+      const p = MP_PROVIDERS[mpActive], s = mpState[mpActive];
+      const q = mpSearchEl.value.trim();
+      const ql = q.toLowerCase();
+      mpSheet.dataset.provider = mpActive;
+      mpClearEl.hidden = !q;
+
+      mpTabsEl.querySelectorAll("[data-mp-tab]").forEach((tab) => {
+        const on = tab.dataset.mpTab === mpActive;
+        tab.setAttribute("aria-selected", String(on));
+        tab.tabIndex = on ? 0 : -1;
+      });
+
+      const entries = q
+        ? MP_ORDER.flatMap((key) => MP_PROVIDERS[key].models
+            .filter((name) => name.toLowerCase().includes(ql) || MP_PROVIDERS[key].label.toLowerCase().includes(ql))
+            .map((name) => ({ key, name })))
+        : p.models.map((name) => ({ key: mpActive, name }));
+
+      if (!entries.length) {
+        mpListEl.innerHTML = `<div class="mp-empty" role="status"><strong>No models match "${esc(q)}"</strong><span>Try Claude, GPT, Gemini, or Muse.</span></div>`;
+      } else {
+        const activeIndex = entries.findIndex((it) => it.key === mpActive && it.name === s.model);
+        mpListEl.innerHTML = entries.map((it, idx) => {
+          const selected = it.key === mpActive && it.name === s.model;
+          const focusable = activeIndex >= 0 ? selected : idx === 0;
+          const badge = q
+            ? `<span class="mp-item-prov"><svg${it.key === "meta" ? ' class="pi-meta"' : ""} aria-hidden="true"><use href="${MP_PROVIDERS[it.key].icon}"/></svg>${MP_PROVIDERS[it.key].label}</span>`
+            : "";
+          return `<button type="button" class="mp-item" role="option" aria-selected="${selected}" tabindex="${focusable ? 0 : -1}" data-mp-model="${esc(it.name)}" data-mp-prov="${it.key}"><span class="mp-item-name">${esc(it.name)}</span>${badge}<svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>`;
+        }).join("");
+      }
+
+      mpReasonEl.innerHTML = p.reasoning.map((level) => {
+        const on = level === s.reasoning;
+        return `<button type="button" class="mp-pill" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-mp-effort="${esc(level)}">${esc(level)}</button>`;
+      }).join("");
+
+      mpToggleLabelEl.textContent = p.toggleLabel;
+      mpToggleEl.setAttribute("aria-checked", String(s.toggle));
+
+      clearTimeout(mpResetTimer);
+      if (announcement) {
+        mpStatusEl.textContent = announcement;
+        mpResetTimer = setTimeout(() => { mpStatusEl.textContent = mpSummary(); }, 2200);
+      } else {
+        mpStatusEl.textContent = mpSummary();
+      }
+    };
+
+    mpTabsEl.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-mp-tab]");
+      if (!tab) return;
+      mpActive = tab.dataset.mpTab;
+      if (mpSearchEl.value) mpSearchEl.value = "";
+      mpRender();
+    });
+    mpTabsEl.addEventListener("keydown", (e) => {
+      const tabs = [...mpTabsEl.querySelectorAll("[data-mp-tab]")];
+      const i = tabs.indexOf(document.activeElement);
+      if (i < 0 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const next = tabs[e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+      mpActive = next.dataset.mpTab;
+      if (mpSearchEl.value) mpSearchEl.value = "";
+      mpRender();
+      next.focus();
+    });
+
+    mpSearchEl.addEventListener("input", () => mpRender());
+    mpSearchEl.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && mpSearchEl.value) { e.preventDefault(); mpSearchEl.value = ""; mpRender(); }
+    });
+    mpClearEl.addEventListener("click", () => { mpSearchEl.value = ""; mpRender(); mpSearchEl.focus(); });
+
+    mpListEl.addEventListener("click", (e) => {
+      const item = e.target.closest("[data-mp-model]");
+      if (!item) return;
+      mpActive = item.dataset.mpProv;
+      mpState[mpActive].model = item.dataset.mpModel;
+      mpRender();
+    });
+    mpListEl.addEventListener("keydown", (e) => {
+      const items = [...mpListEl.querySelectorAll("[data-mp-model]")];
+      const i = items.indexOf(document.activeElement);
+      if (i < 0 || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const nextIdx = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      const target = items[nextIdx];
+      mpActive = target.dataset.mpProv;
+      mpState[mpActive].model = target.dataset.mpModel;
+      mpRender();
+      mpListEl.querySelectorAll("[data-mp-model]")[nextIdx]?.focus();
+    });
+
+    mpReasonEl.addEventListener("click", (e) => {
+      const pill = e.target.closest("[data-mp-effort]");
+      if (!pill) return;
+      mpState[mpActive].reasoning = pill.dataset.mpEffort;
+      mpRender();
+    });
+    mpReasonEl.addEventListener("keydown", (e) => {
+      const pills = [...mpReasonEl.querySelectorAll("[data-mp-effort]")];
+      const i = pills.indexOf(document.activeElement);
+      if (i < 0 || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const nextIdx = e.key === "Home" ? 0 : e.key === "End" ? pills.length - 1 : (i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + pills.length) % pills.length;
+      mpState[mpActive].reasoning = pills[nextIdx].dataset.mpEffort;
+      mpRender();
+      mpReasonEl.querySelectorAll("[data-mp-effort]")[nextIdx]?.focus();
+    });
+
+    mpToggleEl.addEventListener("click", () => {
+      mpState[mpActive].toggle = !mpState[mpActive].toggle;
+      mpRender();
+    });
+
+    mpResetEl.addEventListener("click", () => {
+      mpState = freshState();
+      mpActive = "claude";
+      mpSearchEl.value = "";
+      mpRender("Reset to Claude Opus 5.5 · Medium");
+    });
+
+    mpRender();
   }
 
   /* ---------- Real app logos go round the ball, the way its moon does ---------- */

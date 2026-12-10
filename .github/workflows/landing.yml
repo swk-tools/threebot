@@ -42,6 +42,7 @@ jobs:
           cp web/public/welcome/llms.txt _site/llms.txt
           cp web/public/welcome/llms-full.txt _site/llms-full.txt
           cp -R web/public/welcome/docs _site/docs
+          cp -R web/public/welcome/roadmap _site/roadmap
           # The comparison pages: /vs/grok-bot/ and /vs/openclaw/.
           cp -R web/public/welcome/vs _site/vs
           cp web/public/welcome/robots.txt _site/robots.txt
@@ -62,7 +63,7 @@ jobs:
           version="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null | sed 's/^v//')" || true
           if printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             sed -i "s|<b data-release-name>Threebot [^<]*</b>|<b data-release-name>Threebot $version</b>|" _site/index.html _site/welcome/index.html
-            sed -i "s|\"softwareVersion\": \"[^\"]*\"|\"softwareVersion\": \"$version\"|" _site/index.html _site/welcome/index.html _site/docs/index.html _site/welcome/docs/index.html _site/vs/*/index.html _site/welcome/vs/*/index.html
+            sed -i "s|\"softwareVersion\": \"[^\"]*\"|\"softwareVersion\": \"$version\"|" _site/index.html _site/welcome/index.html _site/docs/index.html _site/welcome/docs/index.html _site/roadmap/index.html _site/welcome/roadmap/index.html _site/vs/*/index.html _site/welcome/vs/*/index.html
             grep -c "Threebot $version</b>" _site/index.html
           else
             echo "No latest release found; keeping the version in the page."
@@ -71,7 +72,7 @@ jobs:
           if printf '%s' "$stars" | grep -Eq '^[1-9][0-9]*$'; then
             label="$(node -e 'const n = Number(process.argv[1]); process.stdout.write(n >= 1000 ? new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n) : String(n));' "$stars" 2>/dev/null)" || true
             if printf '%s' "$label" | grep -Eq '^[0-9]+(\.[0-9]+)?[KMBT]?$'; then
-              sed -i "s|<span data-star-count>[^<]*</span>|<span data-star-count>$label</span>|g" _site/index.html _site/welcome/index.html
+              sed -i "s|<span data-star-count>[^<]*</span>|<span data-star-count>$label</span>|g" _site/index.html _site/welcome/index.html _site/roadmap/index.html _site/welcome/roadmap/index.html
             fi
           else
             echo "No star count found; keeping the fallback in the page."

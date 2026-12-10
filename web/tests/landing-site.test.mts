@@ -18,6 +18,7 @@ const lacks = (text: string, pattern: RegExp, where: string) => assert.ok(!patte
 const PAGES: Record<string, string> = {
   'https://threebot.dev/': 'index.html',
   'https://threebot.dev/docs/': 'docs/index.html',
+  'https://threebot.dev/roadmap/': 'roadmap/index.html',
   'https://threebot.dev/vs/grok-bot/': 'vs/grok-bot/index.html',
   'https://threebot.dev/vs/openclaw/': 'vs/openclaw/index.html',
 };
@@ -78,7 +79,36 @@ test('the comparison pages carry an app and an FAQ, and are linked from the land
   for (const page of ['index.html', 'docs/index.html']) {
     has(read(page), /href="(https:\/\/threebot\.dev)?\/vs\/grok-bot\/"/, page);
     has(read(page), /href="(https:\/\/threebot\.dev)?\/vs\/openclaw\/"/, page);
+    has(read(page), /href="(https:\/\/threebot\.dev)?\/roadmap\/"/, page);
   }
+});
+
+test('the landing page ships an interactive Model Picker with latest Claude, Codex, Gemini and Meta models', () => {
+  const html = read('index.html');
+  has(html, /data-mp-sheet/, 'interactive model picker sheet');
+  has(html, /id="i-gemini"/, 'Gemini symbol');
+  has(html, /id="i-meta"/, 'Meta symbol');
+  for (const model of [
+    'Claude Opus 5.5', 'Claude Sonnet 5.5', 'Claude Fable 5.2', 'Claude Haiku 5.5',
+    'GPT-6.2 Astra', 'GPT-6.2 Sol', 'GPT-6.1 Terra', 'GPT-6 Luna',
+    'Gemini 4 Neon', 'Gemini 4 Hydrogen', 'Gemini 4 Carbon', 'Gemini 4 Argon',
+    'Muse Wonder', 'Muse Spark 1.3', 'Muse Ember 1.1',
+  ]) has(html, new RegExp(model.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `model ${model}`);
+  lacks(html, /model-sheet\.webp/, 'static model-sheet image replaced');
+  lacks(html, /Claude Opus 4\.|Claude Fable 5\.[01]\b|Claude Opus 5(?!\.5)\b|GPT-[45]\b|Gemini [23]\b/, 'no legacy models');
+  has(html, /Google Gemini/, 'Google Gemini listed');
+  has(html, /Meta Muse Code/, 'Meta Muse Code listed');
+});
+
+test('the roadmap page shows upcoming Soon™ work and dated shipped releases with live stars', () => {
+  const html = read('roadmap/index.html');
+  has(html, /data-filter="upcoming"/, 'upcoming filter');
+  has(html, /data-filter="shipped"/, 'shipped filter');
+  has(html, /Soon&trade;/, 'Soon™ badge');
+  has(html, /https:\/\/github\.com\/swk-tools\/threebot\/releases\/tag\/v0\.1\.40/, 'v0.1.40 release link');
+  has(html, /https:\/\/github\.com\/swk-tools\/threebot\/releases\/tag\/v0\.1\.0/, 'v0.1.0 release link');
+  has(html, /<span data-star-count>\d+(?:\.\d+)?[KMBT]?<\/span>/, 'roadmap star badge');
+  has(html, /https:\/\/api\.github\.com\/repos\/swk-tools\/threebot["']/, 'roadmap live star fetch');
 });
 
 test('every call to action offers Download and the GitHub source', () => {
@@ -131,6 +161,7 @@ test('the deploy workflow publishes the pages, the llms files and both installer
   for (const line of [
     'cp -R web/public/welcome/vs _site/vs',
     'cp -R web/public/welcome/docs _site/docs',
+    'cp -R web/public/welcome/roadmap _site/roadmap',
     'cp web/public/welcome/llms.txt _site/llms.txt',
     'cp web/public/welcome/llms-full.txt _site/llms-full.txt',
     'cp install.sh _site/install.sh',
@@ -138,6 +169,7 @@ test('the deploy workflow publishes the pages, the llms files and both installer
     'cp web/src/landing/sw-reset.js _site/sw.js',
   ]) assert.ok(workflow.includes(line), line);
   assert.match(workflow, /_site\/vs\/\*\/index\.html/, 'the release version is written into the comparison pages too');
+  assert.match(workflow, /_site\/roadmap\/index\.html/, 'the release version and stars are written into the roadmap page too');
   assert.match(workflow, /data-star-count/, 'the live star count is written into the landing page on deploy');
   assert.ok(existsSync(repo + 'install.ps1') && existsSync(repo + 'install.sh'));
   for (const file of ['llms.txt', 'llms-full.txt']) assert.match(read(file), /threebot\.dev\/install\.sh/);

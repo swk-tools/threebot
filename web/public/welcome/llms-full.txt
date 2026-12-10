@@ -3,6 +3,7 @@
 > Threebot is an open-source, self-hosted personal AI agents app built on T3 Code. Think Grok Bot, but you host it on your own machine and run it on the AI subscriptions or local models you already pay for. Every Bot is a real T3 Code thread. Free, MIT licensed, $0 markup.
 
 - Website: https://threebot.dev/
+- Roadmap: https://threebot.dev/roadmap/
 - Docs: https://threebot.dev/docs/
 - Short summary: https://threebot.dev/llms.txt
 - Repository: https://github.com/swk-tools/threebot

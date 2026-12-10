@@ -57,6 +57,7 @@ Threebot listens on `http://127.0.0.1:3780` by default.
 
 - [Full text for LLMs](https://threebot.dev/llms-full.txt): Everything on this site and every canonical guide from `docs/` in one Markdown file
 - [Landing page](https://threebot.dev/): Product overview, live demos, launch film and FAQ
+- [Roadmap](https://threebot.dev/roadmap/): Upcoming features (Soon™) and chronological release history
 - [Documentation hub](https://threebot.dev/docs/): Overview, install steps, comparisons, FAQ, and all guides
 - [README](https://github.com/swk-tools/threebot/blob/main/README.md): Project overview, screenshots, and quick start
 - [Mobile Setup — iOS](https://threebot.dev/docs/mobile-ios/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/mobile-ios.md)): Install Threebot on your iPhone or iPad as a Home Screen PWA with iOS 16.4+ Web Push notifications, secure remote access over Tailscale or Cloudflare Access, phone MCP OAuth sign-in, and share workflows.

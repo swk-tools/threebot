@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Threebot Roadmap — Upcoming Features &amp; Release History</title>
+<meta name="description" content="Public roadmap and chronological release history for Threebot, an open-source, self-hosted personal AI agents app built on T3 Code. See what's coming Soon™ and every version shipped so far." />
+<meta name="theme-color" content="#0b0a12" />
+<meta name="color-scheme" content="dark" />
+<link rel="canonical" href="https://threebot.dev/roadmap/" />
+<link rel="alternate" type="text/plain" title="LLM summary" href="https://threebot.dev/llms.txt" />
+<link rel="alternate" type="text/plain" title="LLM full text" href="https://threebot.dev/llms-full.txt" />
+<meta property="og:title" content="Threebot Roadmap — Upcoming Features &amp; Release History" />
+<meta property="og:description" content="See what's coming Soon™ to Threebot and every milestone shipped so far. Open-source, self-hosted personal AI agents on T3 Code." />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://threebot.dev/roadmap/" />
+<meta property="og:image" content="https://threebot.dev/welcome/img/og.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
+<link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />
+<link rel="preload" href="/welcome/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "@id": "https://threebot.dev/roadmap/",
+      "url": "https://threebot.dev/roadmap/",
+      "name": "Threebot Roadmap — Upcoming Features & Release History",
+      "description": "Public chronological roadmap for Threebot showing upcoming Soon™ features and dated release milestones.",
+      "inLanguage": "en",
+      "isPartOf": { "@type": "WebSite", "name": "Threebot", "url": "https://threebot.dev/" },
+      "about": { "@id": "https://threebot.dev/#app" },
+      "breadcrumb": {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Threebot", "item": "https://threebot.dev/" },
+          { "@type": "ListItem", "position": 2, "name": "Roadmap", "item": "https://threebot.dev/roadmap/" }
+        ]
+      }
+    },
+    {
+      "@type": ["SoftwareApplication", "SoftwareSourceCode"],
+      "@id": "https://threebot.dev/#app",
+      "name": "Threebot",
+      "applicationCategory": "ProductivityApplication",
+      "applicationSubCategory": "Personal AI agents",
+      "operatingSystem": "macOS, Linux, Windows, iOS (PWA), Android (PWA)",
+      "url": "https://threebot.dev/",
+      "downloadUrl": "https://github.com/swk-tools/threebot/releases/latest",
+      "softwareVersion": "0.1.40",
+      "codeRepository": "https://github.com/swk-tools/threebot",
+      "license": "https://opensource.org/licenses/MIT",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "sameAs": ["https://github.com/swk-tools/threebot", "https://github.com/swk-tools/threebot/releases"],
+      "description": "Threebot is an open-source, self-hosted personal AI agents app built on T3 Code. Think Grok Bot, but you host it on your own machine and run it on the AI subscriptions or local models you already pay for."
+    }
+  ]
+}
+</script>
+<script>document.documentElement.classList.add("js");</script>
+<style>
+@font-face { font-family: "Rubik"; font-style: normal; font-weight: 300 900; font-display: swap; src: url("/welcome/fonts/rubik.woff2") format("woff2"); }
+:root {
+  --bg: #0b0a12; --bg-2: #0e0d17; --card: #110f1b; --raise: #17152a; --elev: #1e1b33;
+  --fg: #f4f2fb; --muted: #f4f2fbb8; --faint: #f4f2fb8a; --ghost: #f4f2fb52;
+  --line: #ffffff12; --line-2: #ffffff21; --line-3: #ffffff33;
+  --violet: #A97EFE; --done: #00C972; --gold: #F5B942;
+  --ease: cubic-bezier(.2, .7, .2, 1); --spring: cubic-bezier(.34, 1.4, .5, 1);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --wrap: 1040px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { overflow-x: clip; scroll-behavior: smooth; scroll-padding-top: 80px; -webkit-text-size-adjust: 100%; background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 17px/1.58 "Rubik", -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; overflow-x: clip; }
+body::after { content: ""; position: fixed; inset: 0; z-index: 100; pointer-events: none; opacity: .045; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, p, ul, ol { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+img { display: block; max-width: 100%; height: auto; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--violet); outline-offset: 3px; border-radius: 8px; }
+::selection { background: #a97efe55; }
+.wrap { width: min(var(--wrap), 100% - 32px); margin-inline: auto; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: 12px; top: -60px; z-index: 50; padding: 10px 14px; border-radius: 10px; background: var(--fg); color: var(--bg); font-size: 14px; }
+.skip:focus { top: 12px; }
+
+/* Nav */
+.nav { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(16px) saturate(1.5); -webkit-backdrop-filter: blur(16px) saturate(1.5); border-bottom: 1px solid var(--line); }
+.nav .wrap { display: flex; align-items: center; gap: 4px; height: 64px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; margin-right: auto; font-size: 18px; font-weight: 500; letter-spacing: -.015em; }
+.brand img { width: 28px; height: 28px; }
+.nav .links { display: flex; gap: 2px; margin-right: 10px; }
+.nav .links a { padding: 7px 12px; border-radius: 999px; font-size: 14px; color: var(--muted); transition: color .15s, background .15s; }
+.nav .links a:hover, .nav .links a[aria-current="page"] { color: var(--fg); background: #ffffff0d; }
+.nav .dl { margin-left: 4px; }
+
+/* Buttons & live GitHub star badge */
+.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 46px; padding-inline: 20px; border: 0; border-radius: 999px; background: var(--fg); color: #0b0a12; font-size: 15px; font-weight: 500; letter-spacing: -.005em; white-space: nowrap; cursor: pointer; transition: transform .25s var(--spring), background .2s, box-shadow .2s; }
+.btn:hover { transform: translateY(-1px); box-shadow: 0 8px 30px -8px #ffffff40; }
+.btn:active { transform: scale(.97); }
+.btn.ghost { background: #ffffff0d; color: var(--fg); box-shadow: inset 0 0 0 1px var(--line-2); }
+.btn.ghost:hover { background: #ffffff17; box-shadow: inset 0 0 0 1px var(--line-3); }
+.btn.sm { height: 36px; padding-inline: 14px; font-size: 14px; gap: 7px; }
+.btn svg { width: 17px; height: 17px; flex: none; }
+.btn.sm svg { width: 15px; height: 15px; }
+.stars { display: inline-flex; align-items: center; gap: 5px; margin-left: 3px; padding-left: 11px; box-shadow: inset 1px 0 0 #ffffff2e; color: #f4f3fbdb; font-variant-numeric: tabular-nums; }
+.stars[hidden] { display: none; }
+.btn .stars svg { width: 13px; height: 13px; fill: currentColor; }
+.cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 28px; }
+
+/* Hero */
+.hero { position: relative; padding: clamp(44px, 6.5vw, 84px) 0 clamp(28px, 4vw, 44px); isolation: isolate; }
+.hero::before { content: ""; position: absolute; inset: -64px 0 auto; height: 640px; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(46% 56% at 50% 0%, #7867f030, transparent 70%),
+    radial-gradient(1px 1px at 14% 22%, #fffa, transparent), radial-gradient(1px 1px at 84% 14%, #fff9, transparent),
+    radial-gradient(1.5px 1.5px at 72% 36%, #fff8, transparent), radial-gradient(1px 1px at 27% 41%, #fff6, transparent),
+    radial-gradient(1px 1px at 91% 47%, #fff5, transparent); }
+.crumbs { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--faint); }
+.crumbs a:hover { color: var(--fg); }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; margin-top: 20px; font: 500 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+.eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--violet); box-shadow: 0 0 12px var(--violet); }
+h1 { margin-top: 16px; font-size: clamp(38px, 5.6vw, 68px); line-height: 1.02; font-weight: 500; letter-spacing: -.04em; text-wrap: balance; }
+h1 .dim { color: var(--ghost); }
+.sheen { background: linear-gradient(180deg, #fff 30%, #c9c4dc); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lede { max-width: 680px; margin-top: 18px; font-size: clamp(17px, 1.6vw, 19.5px); line-height: 1.58; color: var(--muted); text-wrap: pretty; }
+.lede b { color: var(--fg); font-weight: 500; }
+
+/* Filter bar */
+.rm-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 30px; padding: 10px 12px; border-radius: 18px; background: #ffffff06; box-shadow: inset 0 0 0 1px var(--line); }
+.rm-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.rm-filter { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 14px; font-weight: 500; cursor: pointer; transition: background .18s, color .18s, box-shadow .18s; }
+.rm-filter:hover { background: #ffffff0e; color: var(--fg); }
+.rm-filter[aria-pressed="true"] { background: var(--fg); color: #0b0a12; }
+.rm-filter .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.rm-filter .dot.soon { background: var(--violet); }
+.rm-filter .dot.done { background: var(--done); }
+.rm-count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; background: #ffffff14; font: 500 11.5px/1 var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+.rm-filter[aria-pressed="true"] .rm-count { background: #0b0a121c; color: #0b0a12b8; }
+.rm-suggest { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 13.5px; color: var(--muted); transition: color .15s, background .15s; }
+.rm-suggest:hover { color: var(--fg); background: #ffffff0c; }
+
+/* Immich-style vertical chronological timeline */
+.timeline { position: relative; margin-top: clamp(28px, 4vw, 44px); }
+.rm-row { position: relative; display: grid; grid-template-columns: 152px 36px minmax(0, 1fr); gap: 0 18px; align-items: start; }
+.rm-row[hidden] { display: none; }
+.rm-when { padding-top: 22px; text-align: right; }
+.rm-soon-badge { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border-radius: 999px; background: #a97efe1c; box-shadow: inset 0 0 0 1px #a97efe4a, 0 0 22px -6px #a97efe88; font: 500 12.5px/1 var(--mono); color: #dbc8ff; letter-spacing: .02em; }
+.rm-soon-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--violet); box-shadow: 0 0 8px var(--violet); }
+.rm-date { display: inline-block; font: 500 13px/1.4 var(--mono); color: var(--faint); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+
+/* Vertical spine & node */
+.rm-rail { position: relative; align-self: stretch; display: flex; justify-content: center; }
+.rm-rail::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; transform: translateX(-50%); background: var(--line-2); }
+.rm-row[data-status="upcoming"] .rm-rail::before { background: linear-gradient(180deg, #a97efe66, #a97efe44); }
+.rm-row[data-status="shipped"] .rm-rail::before { background: linear-gradient(180deg, #00c97252, #00c97226); }
+.rm-row.is-first .rm-rail::before { top: 34px; }
+.rm-row.is-last .rm-rail::before { bottom: calc(100% - 34px); }
+.rm-node { position: relative; z-index: 1; margin-top: 24px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--bg); }
+.rm-row[data-status="upcoming"] .rm-node { box-shadow: inset 0 0 0 2px var(--violet), 0 0 18px -2px #a97efe99; }
+.rm-row[data-status="upcoming"] .rm-node::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--violet); }
+.rm-row[data-status="shipped"] .rm-node { background: var(--done); color: #0b0a12; box-shadow: 0 0 0 4px #0b0a12, 0 0 16px -2px #00c97288; }
+.rm-node svg { width: 12px; height: 12px; stroke-width: 2.4; }
+
+/* Transition divider between Upcoming and Shipped */
+.rm-divider { position: relative; display: grid; grid-template-columns: 152px 36px minmax(0, 1fr); gap: 0 18px; align-items: stretch; }
+.rm-divider[hidden] { display: none; }
+.rm-divider .rm-rail { align-items: center; }
+.rm-divider .rm-rail::before { background: linear-gradient(180deg, #a97efe55, #00c97266); }
+.rm-divider-dot { position: relative; z-index: 1; width: 10px; height: 10px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 4px var(--bg), 0 0 16px #ffffff66; }
+.rm-divider-line { display: flex; align-items: center; gap: 12px; padding: 18px 0; font: 500 11.5px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+.rm-divider-line::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
+
+/* Milestone cards */
+.rm-card { position: relative; margin-bottom: 16px; padding: 20px 22px; border-radius: 20px; background: linear-gradient(180deg, #14121f, var(--card) 60%); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 #ffffff0d; transition: box-shadow .22s, background .22s; overflow: hidden; }
+.rm-card:hover { box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 #ffffff14; }
+.rm-row[data-status="upcoming"] .rm-card { background: radial-gradient(80% 100% at 0% 0%, #a97efe0d, transparent 60%), linear-gradient(180deg, #151223, var(--card) 65%); }
+.rm-row[data-status="shipped"] .rm-card { background: radial-gradient(70% 90% at 0% 0%, #00c97208, transparent 58%), linear-gradient(180deg, #13121d, var(--card) 65%); }
+.rm-card-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 14px; }
+.rm-card h3 { font-size: 18px; line-height: 1.32; font-weight: 500; letter-spacing: -.015em; color: var(--fg); }
+.rm-card p { margin-top: 8px; font-size: 15.5px; line-height: 1.56; color: var(--muted); text-wrap: pretty; }
+.rm-card code { font: 400 .86em/1.4 var(--mono); padding: 2px 6px; border-radius: 6px; background: var(--raise); color: var(--fg); }
+.rm-card p a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; }
+.rm-card p a:hover { text-decoration-color: var(--violet); }
+.rm-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+.rm-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px; font: 500 11.5px/1 var(--mono); white-space: nowrap; }
+.rm-pill.soon { background: #a97efe1c; color: #d5c0ff; box-shadow: inset 0 0 0 1px #a97efe40; }
+.rm-pill.issue { background: #ffffff0d; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-2); transition: background .15s, color .15s; }
+.rm-pill.issue:hover { background: #ffffff1a; color: var(--fg); }
+.rm-pill.ver { background: #00c9721a; color: #7beab6; box-shadow: inset 0 0 0 1px #00c97240; transition: background .15s, box-shadow .15s; }
+.rm-pill.ver:hover { background: #00c9722c; box-shadow: inset 0 0 0 1px #00c97266; }
+.rm-pill.star { background: #f5b9421c; color: #ffd984; box-shadow: inset 0 0 0 1px #f5b94248; }
+.rm-pill.star svg { width: 11px; height: 11px; fill: currentColor; }
+
+/* Closing CTA & footer */
+.end { margin-top: clamp(52px, 7vw, 88px); padding: clamp(40px, 6vw, 68px) clamp(20px, 4vw, 56px); border-radius: 28px; text-align: center; background: radial-gradient(50% 60% at 50% 0%, #7867f024, transparent 70%), linear-gradient(180deg, #14121f, var(--card)); box-shadow: inset 0 0 0 1px var(--line); }
+.end img { width: 68px; height: 68px; margin: 0 auto 20px; }
+.end h2 { font-size: clamp(28px, 3.6vw, 44px); line-height: 1.06; font-weight: 500; letter-spacing: -.03em; }
+.end p.sub { max-width: 520px; margin: 12px auto 0; font-size: 16px; color: var(--muted); }
+.see { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; margin-top: 22px; font-size: 14px; color: var(--faint); }
+.see a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.see a:hover { color: var(--fg); }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 28px; padding: 36px 0 44px; font-size: 13px; line-height: 1.6; color: var(--faint); }
+footer a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+footer a:hover { color: var(--fg); }
+footer span { max-width: 620px; }
+
+@media (max-width: 1020px) {
+  .nav .links a.opt { display: none; }
+}
+@media (max-width: 760px) {
+  body { font-size: 16px; }
+  .nav .links { display: none; }
+  .nav .btn.sm { padding-inline: 12px; }
+  .nav .hide-sm { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .nav .stars { margin-left: 0; padding-left: 0; box-shadow: none; }
+  .rm-bar { padding: 10px; }
+  .rm-row { grid-template-columns: 26px minmax(0, 1fr); gap: 6px 14px; }
+  .rm-rail { grid-column: 1; grid-row: 1 / span 2; }
+  .rm-when { grid-column: 2; grid-row: 1; padding-top: 2px; text-align: left; }
+  .rm-card { grid-column: 2; grid-row: 2; padding: 16px 18px; margin-bottom: 18px; }
+  .rm-node { margin-top: 4px; width: 20px; height: 20px; }
+  .rm-row.is-first .rm-rail::before { top: 14px; }
+  .rm-row.is-last .rm-rail::before { bottom: calc(100% - 14px); }
+  .rm-divider { grid-template-columns: 26px minmax(0, 1fr); gap: 0 14px; }
+  .rm-divider-spacer { display: none; }
+}
+@media (max-width: 420px) {
+  .end { padding-inline: 14px; }
+  .end .cta { gap: 8px; }
+  .end .cta .btn { padding-inline: 14px; gap: 6px; font-size: 14px; }
+  .end .cta .btn .stars { margin-left: 2px; padding-left: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .btn, .rm-filter, .rm-card { transition: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+  <symbol id="i-gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 1.6l1.95 3.95 4.35.63-3.15 3.07.74 4.34L8 11.54l-3.89 2.05.74-4.34L1.7 6.18l4.35-.63z"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m3.5 8.5 3 3 6-7"/></symbol>
+</svg>
+
+<nav class="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/welcome/img/mark.webp" width="28" height="28" alt="" />Threebot</a>
+    <div class="links">
+      <a href="/#how">Product</a>
+      <a href="/#models" class="opt">Models</a>
+      <a href="/roadmap/" aria-current="page">Roadmap</a>
+      <a href="/docs/">Docs</a>
+      <a href="/vs/grok-bot/" class="opt">vs Grok Bot</a>
+    </div>
+    <a class="btn sm ghost" href="https://github.com/swk-tools/threebot" rel="noopener"><svg aria-hidden="true"><use href="#i-gh"/></svg><span class="hide-sm">GitHub</span><span class="stars" data-stars><svg aria-hidden="true"><use href="#i-star"/></svg><span class="sr">, </span><span data-star-count>100</span><span class="sr"> stars on GitHub</span></span></a>
+    <a class="btn sm dl" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener">Download</a>
+  </div>
+</nav>
+
+<main id="main" class="wrap">
+  <header class="hero">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Threebot</a><span aria-hidden="true">/</span><span aria-current="page">Roadmap</span></nav>
+    <span class="eyebrow">Public roadmap</span>
+    <h1><span class="sheen">Where Threebot is going.</span> <span class="dim">And what already shipped.</span></h1>
+    <p class="lede">Upcoming milestones sit at the top under <b>Soon&trade;</b>, flowing straight into every dated release below. Built in the open on GitHub — MIT open source.</p>
+
+    <div class="rm-bar">
+      <div class="rm-filters" role="group" aria-label="Filter roadmap items" data-rm-filters>
+        <button type="button" class="rm-filter" data-filter="all" aria-pressed="true">All<span class="rm-count" data-count-all>16</span></button>
+        <button type="button" class="rm-filter" data-filter="upcoming" aria-pressed="false"><span class="dot soon" aria-hidden="true"></span>Upcoming<span class="rm-count" data-count-upcoming>8</span></button>
+        <button type="button" class="rm-filter" data-filter="shipped" aria-pressed="false"><span class="dot done" aria-hidden="true"></span>Shipped<span class="rm-count" data-count-shipped>8</span></button>
+      </div>
+      <a class="rm-suggest" href="https://github.com/swk-tools/threebot/issues" rel="noopener">Suggest a feature &#8599;</a>
+      <span class="sr" aria-live="polite" data-filter-status></span>
+    </div>
+  </header>
+
+  <section class="timeline" aria-label="Threebot roadmap timeline" data-timeline>
+    <!-- Upcoming (Soon™) -->
+    <article class="rm-row is-first" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Standalone headless T3 Code setup</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>Install and run Threebot without pre-installing T3 Code, with guided in-app provider sign-in.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Curated MCP Store &amp; Bot Templates</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>One-click verified MCP connectors via T3's MCP Gateway, agent tool imports, and shareable Bot template packs.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Multi-language support</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>Full localization across 8 languages (English, Spanish, Portuguese, French, German, Japanese, Chinese, Korean).</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Themes &amp; deep customizability</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>Open VSX and VS Code theme imports, custom CSS, typography controls, and per-Bot accent tinting.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Streamdown chat &amp; rich turn cards</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>Faster flicker-free streaming, 1-line approval receipts, interactive tool rows, and a context meter with <code>/compact</code>.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Routine fallback chains &amp; zero-token gates</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>Fallback models across providers plus local shell gate scripts that skip idle ticks for $0 tokens.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Sandboxed desktop per Bot</h3>
+          <div class="rm-badges">
+            <a class="rm-pill issue" href="https://github.com/swk-tools/threebot/issues/37" rel="noopener">#37</a>
+            <span class="rm-pill soon">Upcoming</span>
+          </div>
+        </div>
+        <p>Watch a Bot work or take control on its own sandboxed desktop, locally or on a linked machine (<a href="https://github.com/swk-tools/threebot/issues/37" rel="noopener">#37</a>).</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Nightly release channel</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>Opt-in daily builds alongside stable releases with one-click rollback.</p>
+      </div>
+    </article>
+
+    <!-- Horizon divider -->
+    <div class="rm-divider" data-rm-divider aria-hidden="true">
+      <div class="rm-divider-spacer"></div>
+      <div class="rm-rail"><span class="rm-divider-dot"></span></div>
+      <div class="rm-divider-line">Shipped releases</div>
+    </div>
+
+    <!-- Shipped milestones (newest first) -->
+    <article class="rm-row" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-12-09">Dec 9, 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Local <code>memory_search</code>, inline Routine editing &amp; Cross-harness Skills</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.40" rel="noopener">v0.1.40</a></div>
+        </div>
+        <p>MCP server logos, <code>Details &rsaquo; Skills</code> inspector, routine progress notes, snapshot budget warnings, and the Project Coordinator starter.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-12-08">Dec 8, 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>T3 Thread Groups &amp; rich card support</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.38" rel="noopener">v0.1.38</a></div>
+        </div>
+        <p>Cross-machine Thread Groups in Work, link/move/feedback cards, and newer T3 timeline items.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-12-08">Dec 8, 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Animated Petdex avatars &amp; native phone craft</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.37" rel="noopener">v0.1.37</a></div>
+        </div>
+        <p>Opt-in Petdex pet picker stored locally, edge-swipe navigation, <code>Cmd+K</code> command palette, and the Needs You triage inbox.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-12-07">Dec 7, 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Instant chat &amp; 28% smaller install</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.36" rel="noopener">v0.1.36</a></div>
+        </div>
+        <p>In-memory Bot list with compressed ETag JSON, 1-frame streaming batching, portable Bot ZIP export/import, partial quote replies, and a stuck-thread watchdog.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-12-06">Dec 6, 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Multi-machine mesh &amp; <code>threebot.dev</code> launch</h3>
+          <div class="rm-badges">
+            <span class="rm-pill star"><svg aria-hidden="true"><use href="#i-star"/></svg>100+ Stars</span>
+            <a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.35" rel="noopener">v0.1.35</a>
+          </div>
+        </div>
+        <p>Inter-machine Threebot mesh, native T3 handoffs, fleet MCP, failover, and public launch at <code>threebot.dev</code>.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-12-05">Dec 5, 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Rooms, Windows installer &amp; Node SQLite</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.34" rel="noopener">v0.1.30&ndash;34</a></div>
+        </div>
+        <p>Multi-Bot Rooms in Roundtable &amp; Panel modes, one-click Windows <code>.exe</code> installer, and zero-dep built-in <code>node:sqlite</code>.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-11">Nov 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Encrypted Vault, Connected Apps &amp; Voice</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.29" rel="noopener">v0.1.15&ndash;29</a></div>
+        </div>
+        <p>AES-256-GCM login filling without exposing passwords, voice dictation, multi-user profiles, and Bot-drawn custom vector avatars.</p>
+      </div>
+    </article>
+
+    <article class="rm-row is-last" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-11-05">Nov 5, 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>First public release</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.0" rel="noopener">v0.1.0</a></div>
+        </div>
+        <p>Bots as long-lived T3 threads, Markdown memory, scheduled Routines, and one-click Tailscale &amp; Cloudflare phone PWA.</p>
+      </div>
+    </article>
+  </section>
+
+  <div class="end">
+    <img src="/welcome/img/mark.webp" width="68" height="68" alt="" />
+    <h2>Help shape what ships next.</h2>
+    <p class="sub">Threebot is MIT open source. Open an issue, grab the latest build, or follow releases on GitHub.</p>
+    <div class="cta">
+      <a class="btn" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener"><svg aria-hidden="true"><use href="#i-dl"/></svg>Download</a>
+      <a class="btn ghost" href="https://github.com/swk-tools/threebot" rel="noopener"><svg aria-hidden="true"><use href="#i-gh"/></svg>View on GitHub<span class="stars" data-stars><svg aria-hidden="true"><use href="#i-star"/></svg><span class="sr">, </span><span data-star-count>100</span><span class="sr"> stars</span></span></a>
+    </div>
+    <p class="see">See also <a href="/">Home</a><a href="/docs/">Docs</a><a href="/vs/grok-bot/">vs Grok Bot</a><a href="/vs/openclaw/">vs OpenClaw</a><a href="https://github.com/swk-tools/threebot/releases" rel="noopener">All GitHub Releases</a></p>
+  </div>
+</main>
+
+<footer class="wrap">
+  <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
+  <span><a href="/">Home</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+</footer>
+
+<script>
+(() => {
+  // Live GitHub star count (deploy workflow also writes the fallback count into HTML).
+  const stars = (n) => {
+    const text = n >= 1000 ? new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n) : String(n);
+    for (const el of document.querySelectorAll("[data-star-count]")) el.textContent = text;
+    for (const el of document.querySelectorAll("[data-stars]")) el.hidden = n < 1;
+  };
+  fetch("https://api.github.com/repos/swk-tools/threebot").then(async (r) => {
+    if (!r.ok) return;
+    const n = (await r.json()).stargazers_count;
+    if (Number.isInteger(n) && n >= 0) stars(n);
+  }).catch(() => {});
+
+  // Timeline filter bar: All / Upcoming / Shipped (all items remain visible without JS).
+  const filtersEl = document.querySelector("[data-rm-filters]");
+  const timeline = document.querySelector("[data-timeline]");
+  const divider = document.querySelector("[data-rm-divider]");
+  const statusEl = document.querySelector("[data-filter-status]");
+  if (!filtersEl || !timeline) return;
+
+  const buttons = [...filtersEl.querySelectorAll("[data-filter]")];
+  const rows = [...timeline.querySelectorAll(".rm-row")];
+  const upcomingCount = rows.filter((r) => r.dataset.status === "upcoming").length;
+  const shippedCount = rows.filter((r) => r.dataset.status === "shipped").length;
+  const setCount = (sel, val) => { const el = filtersEl.querySelector(sel); if (el) el.textContent = String(val); };
+  setCount("[data-count-all]", rows.length);
+  setCount("[data-count-upcoming]", upcomingCount);
+  setCount("[data-count-shipped]", shippedCount);
+
+  const applyFilter = (kind, announce) => {
+    buttons.forEach((b) => { b.setAttribute("aria-pressed", String(b.dataset.filter === kind)); });
+    const visible = [];
+    for (const row of rows) {
+      const show = kind === "all" || row.dataset.status === kind;
+      row.hidden = !show;
+      row.classList.remove("is-first", "is-last");
+      if (show) visible.push(row);
+    }
+    if (visible.length) {
+      visible[0].classList.add("is-first");
+      visible[visible.length - 1].classList.add("is-last");
+    }
+    if (divider) divider.hidden = kind !== "all";
+    if (announce && statusEl) {
+      const label = kind === "all" ? "all" : kind;
+      statusEl.textContent = `Showing ${visible.length} ${label} roadmap items`;
+    }
+  };
+
+  filtersEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-filter]");
+    if (btn) applyFilter(btn.dataset.filter, true);
+  });
+  filtersEl.addEventListener("keydown", (e) => {
+    const i = buttons.indexOf(document.activeElement);
+    if (i < 0 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const next = buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+    applyFilter(next.dataset.filter, true);
+    next.focus();
+  });
+})();
+</script>
+</body>
+</html>
