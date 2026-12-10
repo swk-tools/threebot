@@ -12,7 +12,31 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = "swk-tools/threebot";
 
-export type Channel = "stable" | "preview";
+/** Supported release channels. Legacy `"preview"` is normalized to `"nightly"`. */
+export type ReleaseChannel = "stable" | "nightly";
+/** Accepted channel inputs, including legacy `"preview"` alias. */
+export type ReleaseChannelInput = ReleaseChannel | "preview";
+/** Backwards-compatible alias for `ReleaseChannel`. */
+export type Channel = ReleaseChannel;
+
+/** Normalize a configured or user-supplied release channel, mapping legacy `"preview"` to `"nightly"`. */
+export function normalizeReleaseChannel(value: unknown, fallback: ReleaseChannel = "stable"): ReleaseChannel {
+  if (typeof value !== "string") return fallback;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "nightly" || normalized === "preview") return "nightly";
+  if (normalized === "stable") return "stable";
+  return fallback;
+}
+
+/** Parse an explicit channel input, rejecting unknown channel names. */
+export function parseReleaseChannel(value: unknown): ReleaseChannel {
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "stable") return "stable";
+    if (normalized === "nightly" || normalized === "preview") return "nightly";
+  }
+  throw new Error(`Unknown release channel: ${String(value)}. Expected "stable" or "nightly".`);
+}
 type HeaderRecord = Headers | Record<string, string | undefined> | undefined;
 type Reply<Body> = ({ ok: true; status: number; headers?: HeaderRecord } & Body) | { ok: false; status: number; headers?: HeaderRecord };
 /** The parts of `fetch` this file uses, so a mirror or a test can stand in for it. */
@@ -28,9 +52,11 @@ interface GitHubRelease {
   published_at?: string | null;
   assets?: { name: string; browser_download_url: string }[];
 }
-/** A release found by findRelease: its version, download links and what GitHub says about it. */
+/** A release found by findRelease: its version, channel, download links and what GitHub says about it. */
 export interface Release {
   version: string;
+  channel: ReleaseChannel;
+  prerelease: boolean;
   archive: string;
   sums: string;
   notes: string;
@@ -62,14 +88,59 @@ export function installedRuntime(root: string = packageRoot, home: string = home
   return path.dirname(real(root)) === real(runtimePaths(home).versions);
 }
 
-const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const NUMERIC_IDENTIFIER = /^\d+$/;
+const NIGHTLY_PRERELEASE = /^nightly\.(\d{8})\.(\d+)$/;
+
+export interface ParsedNightly {
+  baseVersion: string;
+  date: string;
+  runNumber: number;
+}
+
+/** Parse a nightly prerelease version (`X.Y.Z-nightly.YYYYMMDD.N`, with optional leading `v`). */
+export function parseNightlyVersion(version: string): ParsedNightly | null {
+  const m = SEMVER.exec(String(version).replace(/^v/, ""));
+  if (!m?.[4]) return null;
+  const nightly = NIGHTLY_PRERELEASE.exec(m[4]);
+  if (!nightly) return null;
+  return { baseVersion: `${m[1]}.${m[2]}.${m[3]}`, date: nightly[1], runNumber: Number(nightly[2]) };
+}
+
+export const isNightlyVersion = (version: string): boolean => parseNightlyVersion(version) !== null;
+
+export function isPrereleaseVersion(version: string): boolean {
+  const m = SEMVER.exec(String(version).replace(/^v/, ""));
+  return Boolean(m?.[4]);
+}
+
+function comparePrerelease(a: string, b: string): number {
+  const pa = a.split("."), pb = b.split(".");
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const ia = pa[i], ib = pb[i];
+    if (ia === undefined) return -1;
+    if (ib === undefined) return 1;
+    if (ia === ib) continue;
+    const na = NUMERIC_IDENTIFIER.test(ia), nb = NUMERIC_IDENTIFIER.test(ib);
+    if (na && nb) {
+      const diff = BigInt(ia) - BigInt(ib);
+      if (diff !== 0n) return diff < 0n ? -1 : 1;
+      continue;
+    }
+    if (na !== nb) return na ? -1 : 1;
+    return ia < ib ? -1 : 1;
+  }
+  return 0;
+}
+
 export function compareVersions(a: string, b: string): number {
   const x = SEMVER.exec(String(a).replace(/^v/, "")), y = SEMVER.exec(String(b).replace(/^v/, ""));
   if (!x || !y) throw new Error(`Not a version: ${!x ? a : b}`);
   for (let i = 1; i <= 3; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) - Number(y[i]);
-  // 1.0.0-preview.1 comes before 1.0.0.
+  // Prereleases (e.g. 0.2.0-nightly.20261210.1 or 1.0.0-preview.1) come before their final release.
   if (!x[4] || !y[4]) return x[4] ? -1 : y[4] ? 1 : 0;
-  return x[4].localeCompare(y[4], "en", { numeric: true });
+  return comparePrerelease(x[4], y[4]);
 }
 
 export const assetName = (version: string) => `threebot-${version}.tar.gz`;
@@ -98,7 +169,7 @@ interface ListReleasesResult {
 
 /** GitHub's newest releases, drafts left out. Supports Conditional Requests via If-None-Match ETag to avoid rate limits. */
 async function listReleases({ env = process.env, fetchImpl = fetch, etag, cached }: ListReleasesOptions = {}): Promise<ListReleasesResult> {
-  const api = env.THREEBOT_RELEASES_URL || `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+  const api = env.THREEBOT_RELEASES_URL || `https://api.github.com/repos/${REPO}/releases?per_page=50`;
   const headers: Record<string, string> = { accept: "application/vnd.github+json", "user-agent": "threebot-updater" };
   if (etag) headers["if-none-match"] = etag;
   const res = await fetchImpl(api, { headers });
@@ -122,22 +193,43 @@ async function listReleases({ env = process.env, fetchImpl = fetch, etag, cached
 const releaseUrl = (r: GitHubRelease) => r.html_url ?? `https://github.com/${REPO}/releases/tag/v${r.tag_name.replace(/^v/, "")}`;
 
 /** Pick the release to install from a listing: the newest on the channel, or an exact version. THREEBOT_RELEASE_BASE_URL swaps the download host. */
-function pickRelease(all: GitHubRelease[], { version, channel = "stable", env = process.env }: { version?: string; channel?: Channel; env?: NodeJS.ProcessEnv }): Release | null {
-  const releases = all.filter((r) => channel === "preview" || !r.prerelease);
-  const wanted = version ? releases.find((r) => r.tag_name.replace(/^v/, "") === String(version).replace(/^v/, "")) : releases
+function pickRelease(all: GitHubRelease[], { version, channel = "stable", env = process.env }: { version?: string; channel?: ReleaseChannelInput; env?: NodeJS.ProcessEnv }): Release | null {
+  const normalizedChannel = normalizeReleaseChannel(channel, "stable");
+  const isStableCandidate = (r: GitHubRelease) => !r.prerelease && !isPrereleaseVersion(r.tag_name);
+  const releases = all.filter((r) => normalizedChannel === "nightly" || isStableCandidate(r));
+  const toRelease = (item: GitHubRelease): Release | null => {
+    const v = item.tag_name.replace(/^v/, "");
+    const base = env.THREEBOT_RELEASE_BASE_URL ? `${env.THREEBOT_RELEASE_BASE_URL.replace(/\/$/, "")}/v${v}` : null;
+    const asset = (name: string) => base ? `${base}/${name}` : item.assets?.find((a) => a.name === name)?.browser_download_url;
+    const archive = asset(assetName(v)), sums = asset("SHA256SUMS");
+    if (!archive || !sums) return null;
+    const prerelease = Boolean(item.prerelease || isPrereleaseVersion(v));
+    return {
+      version: v,
+      channel: prerelease ? "nightly" : "stable",
+      prerelease,
+      archive,
+      sums,
+      notes: item.body ?? "",
+      url: releaseUrl(item),
+      publishedAt: item.published_at ?? null,
+    };
+  };
+  if (version) {
+    const target = String(version).replace(/^v/, "");
+    const wanted = releases.find((r) => r.tag_name.replace(/^v/, "") === target);
+    return wanted ? toRelease(wanted) : null;
+  }
+  const candidates = releases
     .filter((r) => SEMVER.test(r.tag_name.replace(/^v/, "")))
-    .sort((a, b) => compareVersions(b.tag_name, a.tag_name))[0];
-  if (!wanted) return null;
-  const v = wanted.tag_name.replace(/^v/, "");
-  const base = env.THREEBOT_RELEASE_BASE_URL ? `${env.THREEBOT_RELEASE_BASE_URL.replace(/\/$/, "")}/v${v}` : null;
-  const asset = (name: string) => base ? `${base}/${name}` : wanted.assets?.find((a) => a.name === name)?.browser_download_url;
-  const archive = asset(assetName(v)), sums = asset("SHA256SUMS");
-  if (!archive || !sums) return null;
-  return { version: v, archive, sums, notes: wanted.body ?? "", url: releaseUrl(wanted), publishedAt: wanted.published_at ?? null };
+    .map(toRelease)
+    .filter((r): r is Release => r !== null)
+    .sort((a, b) => compareVersions(b.version, a.version));
+  return candidates[0] ?? null;
 }
 
-/** The release to install: the newest stable one, or an exact version. */
-export async function findRelease({ version, channel = "stable", env = process.env, fetchImpl = fetch }: { version?: string; channel?: Channel; env?: NodeJS.ProcessEnv; fetchImpl?: FetchJson } = {}): Promise<Release | null> {
+/** The release to install: the newest on the requested channel (`stable` or `nightly`, with legacy `preview` mapped to `nightly`), or an exact version. */
+export async function findRelease({ version, channel = "stable", env = process.env, fetchImpl = fetch }: { version?: string; channel?: ReleaseChannelInput; env?: NodeJS.ProcessEnv; fetchImpl?: FetchJson } = {}): Promise<Release | null> {
   const { releases } = await listReleases({ env, fetchImpl });
   return pickRelease(releases, { version, channel, env });
 }
@@ -235,8 +327,36 @@ export function updateLogger(home: string = homeDir(), { print = (line: string) 
  * so the updater has to run outside it. systemd-run also starts it with a clean environment, so pass
  * on what the updater needs.
  */
-export function startUpdater(version: string, { preview = false, cli = path.join(here, "cli.mjs"), env = process.env, platform = process.platform }: { preview?: boolean; cli?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {}): ChildProcess {
-  const args = [process.execPath, cli, "update", "--yes", ...(preview ? ["--preview"] : []), version];
+export function startUpdater(
+  version: string,
+  {
+    channel,
+    preview = false,
+    allowDowngrade = false,
+    cli = path.join(here, "cli.mjs"),
+    env = process.env,
+    platform = process.platform,
+  }: {
+    channel?: ReleaseChannelInput;
+    preview?: boolean;
+    allowDowngrade?: boolean;
+    cli?: string;
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+  } = {},
+): ChildProcess {
+  const resolvedChannel = channel !== undefined
+    ? normalizeReleaseChannel(channel)
+    : (preview ? "nightly" : undefined);
+  const args = [
+    process.execPath,
+    cli,
+    "update",
+    "--yes",
+    ...(resolvedChannel ? ["--channel", resolvedChannel] : []),
+    ...(allowDowngrade ? ["--allow-downgrade"] : []),
+    version,
+  ];
   const keep = ["PATH", "HOME", "THREEBOT_HOME", "THREEBOT_RELEASES_URL", "THREEBOT_RELEASE_BASE_URL"].filter((k) => env[k]).map((k) => `--setenv=${k}=${env[k]}`);
   const command = platform === "linux" ? ["systemd-run", "--user", "--collect", "--quiet", ...keep, ...args] : args;
   const child = spawn(command[0], command.slice(1), { detached: true, stdio: "ignore", env });
@@ -294,13 +414,14 @@ export async function prune(home: string = homeDir()): Promise<string[]> {
   return removed;
 }
 
-export const channelFor = (version: string): Channel => String(version).includes("-") ? "preview" : "stable";
+export const channelFor = (version: string): ReleaseChannel =>
+  isPrereleaseVersion(version) || String(version).includes("-") ? "nightly" : "stable";
 
 /**
  * What the app shows in Settings → Updates, and the footer's update button. The answer is stored and
  * reused until it is `ttlMs` old, so any number of tabs costs one GitHub call per period; concurrent
  * callers share one request. A failed check keeps the last good answer and waits longer each time
- * (up to `maxBackoffMs`) before trying again. A preview install follows previews.
+ * (up to `maxBackoffMs`) before trying again. A nightly install follows nightly releases by default.
  */
 /** A release as the app shows it. `notes` is the raw release body, which the app parses as untrusted text. */
 export interface ReleaseInfo { version: string; url: string; notes: string; publishedAt: string | null }
@@ -308,6 +429,7 @@ export interface ReleaseInfo { version: string; url: string; notes: string; publ
 const MAX_NOTES = 60_000;
 const releaseInfo = (r: { version: string; url: string; notes: string; publishedAt: string | null }): ReleaseInfo => ({ version: r.version, url: r.url, notes: r.notes.slice(0, MAX_NOTES), publishedAt: r.publishedAt });
 export interface UpdateStatus {
+  channel: ReleaseChannel;
   latest: ReleaseInfo | null;
   /** The release this copy runs, for "what changed" after an update. Null when GitHub doesn't list it (a dev build). */
   current: ReleaseInfo | null;
@@ -326,6 +448,7 @@ export function createUpdateChecker({
   ttlMs = DEFAULT_UPDATE_INTERVAL_MS,
   maxBackoffMs = 2 * 60 * 60 * 1000,
   version = currentVersion(),
+  channel: configuredChannel,
   now = Date.now,
   jitterRatio = 0,
   random = Math.random,
@@ -335,12 +458,16 @@ export function createUpdateChecker({
   ttlMs?: number;
   maxBackoffMs?: number;
   version?: string;
+  channel?: ReleaseChannelInput | (() => ReleaseChannelInput);
   now?: () => number;
   jitterRatio?: number;
   random?: () => number;
 } = {}) {
-  const channel = channelFor(version);
-  let value: UpdateStatus = { latest: null, current: null, updateAvailable: false, error: null, checkedAt: null };
+  const versionChannel = channelFor(version);
+  const resolveChannel = (): ReleaseChannel => configuredChannel !== undefined
+    ? normalizeReleaseChannel(typeof configuredChannel === "function" ? configuredChannel() : configuredChannel, versionChannel)
+    : versionChannel;
+  let value: UpdateStatus = { channel: resolveChannel(), latest: null, current: null, updateAvailable: false, error: null, checkedAt: null };
   let nextAt = 0, failures = 0, inflight: Promise<UpdateStatus> | null = null, inflightForced = false;
   let lastEtag: string | null = null, cachedReleases: GitHubRelease[] = [];
 
@@ -353,6 +480,7 @@ export function createUpdateChecker({
   // A forced check ("Check now") asks for the whole list: no If-None-Match, so nothing cached answers it.
   const refresh = async (force: boolean): Promise<UpdateStatus> => {
     const at = now();
+    const channel = resolveChannel();
     try {
       const { releases: all, etag } = await listReleases({ env, fetchImpl, etag: force ? null : lastEtag, cached: cachedReleases });
       lastEtag = etag;
@@ -361,19 +489,21 @@ export function createUpdateChecker({
       // The running release needs no download links, only its notes.
       const mine = all.find((r) => r.tag_name.replace(/^v/, "") === version);
       const current = mine ? releaseInfo({ version, url: releaseUrl(mine), notes: mine.body ?? "", publishedAt: mine.published_at ?? null }) : null;
-      value = { latest: latest && releaseInfo(latest), current, updateAvailable: Boolean(latest && compareVersions(latest.version, version) > 0), error: null, checkedAt: new Date(at).toISOString() };
+      const updateAvailable = Boolean(latest && (compareVersions(latest.version, version) > 0 || (channel !== versionChannel && latest.version !== version)));
+      value = { channel, latest: latest && releaseInfo(latest), current, updateAvailable, error: null, checkedAt: new Date(at).toISOString() };
       failures = 0;
       nextAt = at + intervalWithJitter(ttlMs);
     } catch (error) {
-      value = { ...value, error: error instanceof Error ? error.message : String(error), checkedAt: new Date(at).toISOString() };
+      value = { ...value, channel, error: error instanceof Error ? error.message : String(error), checkedAt: new Date(at).toISOString() };
       const backoff = Math.min(ttlMs * 2 ** failures++, maxBackoffMs);
       nextAt = at + intervalWithJitter(backoff);
     }
     return value;
   };
   return async function check({ force = false }: { force?: boolean } = {}): Promise<UpdateStatus> {
-    if (!force && now() < nextAt) return value;
-    if (inflight && (inflightForced || !force)) return inflight;
+    const channelChanged = resolveChannel() !== value.channel;
+    if (!force && !channelChanged && now() < nextAt) return value;
+    if (inflight && (inflightForced || (!force && !channelChanged))) return inflight;
     // A forced check doesn't take a conditional check's (possibly 304) answer: it runs after it.
     const run: Promise<UpdateStatus> = (inflight ?? Promise.resolve()).then(() => refresh(force)).finally(() => {
       if (inflight === run) { inflight = null; inflightForced = false; }

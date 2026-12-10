@@ -1,5 +1,6 @@
 #!/bin/sh
 # Install Threebot:  curl -fsSL https://raw.githubusercontent.com/swk-tools/threebot/main/install.sh | sh
+# Nightly channel:   curl -fsSL https://raw.githubusercontent.com/swk-tools/threebot/main/install.sh | sh -s -- --nightly
 #
 # Downloads a release from GitHub, checks it against the release's SHA256SUMS, and installs it in
 # $THREEBOT_HOME/runtime/versions/<version>, with `current` pointing at it, like T3 Code's installer.
@@ -7,6 +8,7 @@
 #
 # Settings (environment variables):
 #   THREEBOT_VERSION           exact version to install (default: newest release)
+#   THREEBOT_CHANNEL           release channel: stable or nightly (default: stable; preview aliases nightly)
 #   THREEBOT_HOME              data and installs (default: ~/.threebot)
 #   THREEBOT_INSTALL_BIN_DIR   where the `threebot` command goes (default: ~/.local/bin)
 #   THREEBOT_RELEASE_BASE_URL  download mirror; files are read from <base>/v<version>/
@@ -19,6 +21,39 @@ BASE_URL="${THREEBOT_RELEASE_BASE_URL:-https://github.com/$REPO/releases/downloa
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'threebot install: %s\n' "$*" >&2; exit 1; }
+
+CHANNEL="${THREEBOT_CHANNEL:-stable}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --nightly|--preview)
+      CHANNEL="nightly"
+      ;;
+    --stable)
+      CHANNEL="stable"
+      ;;
+    --channel)
+      [ "$#" -ge 2 ] || die "--channel requires stable or nightly"
+      shift
+      CHANNEL="$1"
+      ;;
+    --channel=*)
+      CHANNEL="${1#--channel=}"
+      ;;
+    --help|-h)
+      say "Usage: install.sh [--nightly | --stable | --channel <stable|nightly>]"
+      exit 0
+      ;;
+    *)
+      die "unknown option: $1"
+      ;;
+  esac
+  shift
+done
+case "$CHANNEL" in
+  stable) CHANNEL="stable" ;;
+  nightly|preview) CHANNEL="nightly" ;;
+  *) die "unknown channel: $CHANNEL (expected stable or nightly)" ;;
+esac
 
 fetch() { # fetch <url> <file>
   if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$2" "$1"
@@ -42,9 +77,72 @@ VERSION="${THREEBOT_VERSION:-}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 if [ -z "$VERSION" ]; then
-  fetch "https://api.github.com/repos/$REPO/releases/latest" "$TMP/latest.json" || die "couldn't find the latest release"
-  VERSION="$(sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' "$TMP/latest.json" | head -n 1)"
-  [ -n "$VERSION" ] || die "couldn't read the latest release"
+  if [ "$CHANNEL" = "nightly" ]; then
+    RELEASES_URL="${THREEBOT_RELEASES_URL:-https://api.github.com/repos/$REPO/releases?per_page=50}"
+    fetch "$RELEASES_URL" "$TMP/releases.json" || die "couldn't list releases"
+    VERSION="$(node --input-type=commonjs - "$TMP/releases.json" "${THREEBOT_RELEASE_BASE_URL:+1}" <<'EOF'
+const fs = require("node:fs");
+const list = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const mirror = process.argv[3] === "1";
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const NUM = /^\d+$/;
+const cmp = (a, b) => {
+  const x = SEMVER.exec(a), y = SEMVER.exec(b);
+  for (let i = 1; i <= 3; i++) if (+x[i] !== +y[i]) return +x[i] - +y[i];
+  if (!x[4] || !y[4]) return x[4] ? -1 : y[4] ? 1 : 0;
+  const pa = x[4].split("."), pb = y[4].split(".");
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if (pa[i] === undefined) return -1;
+    if (pb[i] === undefined) return 1;
+    if (pa[i] === pb[i]) continue;
+    const na = NUM.test(pa[i]), nb = NUM.test(pb[i]);
+    if (na && nb) return BigInt(pa[i]) < BigInt(pb[i]) ? -1 : 1;
+    if (na !== nb) return na ? -1 : 1;
+    return pa[i] < pb[i] ? -1 : 1;
+  }
+  return 0;
+};
+const hasAssets = (r, v) => {
+  if (mirror) return true;
+  const names = new Set((r.assets || []).map((a) => a && a.name));
+  return names.has(`threebot-${v}.tar.gz`) && names.has("SHA256SUMS");
+};
+const prereleases = (Array.isArray(list) ? list : [])
+  .filter((r) => r && !r.draft && typeof r.tag_name === "string")
+  .map((r) => ({ r, v: r.tag_name.replace(/^v/, "") }))
+  .filter(({ r, v }) => SEMVER.test(v) && (r.prerelease || v.includes("-")) && hasAssets(r, v));
+const nightlies = prereleases.filter(({ v }) => /-nightly\.\d{8}\.\d+$/.test(v));
+const pool = nightlies.length ? nightlies : prereleases;
+pool.sort((a, b) => cmp(b.v, a.v));
+if (pool[0]) process.stdout.write(pool[0].v);
+EOF
+)"
+    [ -n "$VERSION" ] || die "couldn't find a nightly release"
+  else
+    RELEASES_URL="${THREEBOT_RELEASES_URL:-https://api.github.com/repos/$REPO/releases/latest}"
+    fetch "$RELEASES_URL" "$TMP/latest.json" || die "couldn't find the latest release"
+    VERSION="$(node --input-type=commonjs - "$TMP/latest.json" <<'EOF'
+const fs = require("node:fs");
+const data = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+if (Array.isArray(data)) {
+  const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
+  const stables = data
+    .filter((r) => r && !r.draft && !r.prerelease && typeof r.tag_name === "string")
+    .map((r) => r.tag_name.replace(/^v/, ""))
+    .filter((v) => SEMVER.test(v))
+    .sort((a, b) => {
+      const x = a.split(".").map(Number), y = b.split(".").map(Number);
+      for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return y[i] - x[i];
+      return 0;
+    });
+  if (stables[0]) process.stdout.write(stables[0]);
+} else if (data && typeof data.tag_name === "string") {
+  process.stdout.write(data.tag_name.replace(/^v/, ""));
+}
+EOF
+)"
+    [ -n "$VERSION" ] || die "couldn't read the latest release"
+  fi
 fi
 VERSION="${VERSION#v}"
 ARCHIVE="threebot-$VERSION.tar.gz"

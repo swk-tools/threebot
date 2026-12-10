@@ -1,0 +1,288 @@
+name: Nightly Release
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish even if main has no new commits since the last nightly"
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    # 04:00 UTC daily. Scheduled runs stay disabled until the repo owner sets
+    # vars.ENABLE_NIGHTLY_RELEASES = 'true' in repository settings.
+    - cron: "0 4 * * *"
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  nightly:
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_NIGHTLY_RELEASES == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.changes.outputs.head_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            server/package-lock.json
+
+      - name: Check for new commits on main since last nightly
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_RELEASE: ${{ github.event.inputs.force || 'false' }}
+        run: |
+          node --input-type=commonjs - <<'EOF'
+          const { execFileSync } = require("node:child_process");
+          const fs = require("node:fs");
+
+          const repo = process.env.GITHUB_REPOSITORY;
+          const outFile = process.env.GITHUB_OUTPUT;
+          const force = process.env.FORCE_RELEASE === "true";
+          const headSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+          const NIGHTLY_TAG = /^v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/;
+          const STABLE_TAG = /^v\d+\.\d+\.\d+$/;
+          const raw = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`], {
+            encoding: "utf8",
+            maxBuffer: 32 * 1024 * 1024,
+          });
+          const releases = JSON.parse(raw).flat().filter((r) => r && !r.draft && typeof r.tag_name === "string");
+          const byNewest = (a, b) => Date.parse(b.published_at || b.created_at || 0) - Date.parse(a.published_at || a.created_at || 0);
+
+          const nightlies = releases.filter((r) => r.prerelease && NIGHTLY_TAG.test(r.tag_name)).sort(byNewest);
+          const stables = releases.filter((r) => !r.prerelease && STABLE_TAG.test(r.tag_name)).sort(byNewest);
+          const lastNightly = nightlies[0] ?? null;
+          const previousTag = lastNightly?.tag_name ?? stables[0]?.tag_name ?? "";
+
+          let hasChanges = true;
+          if (lastNightly && !force) {
+            try {
+              const lastSha = execFileSync("gh", ["api", `repos/${repo}/commits/${encodeURIComponent(lastNightly.tag_name)}`, "--jq", ".sha"], {
+                encoding: "utf8",
+              }).trim();
+              if (lastSha === headSha) {
+                hasChanges = false;
+                console.log(`No new commits on main since ${lastNightly.tag_name} (${headSha.slice(0, 7)}); skipping nightly release.`);
+              } else {
+                console.log(`main moved from ${lastSha.slice(0, 7)} (${lastNightly.tag_name}) to ${headSha.slice(0, 7)}; preparing nightly release.`);
+              }
+            } catch (err) {
+              console.log(`Could not resolve commit for ${lastNightly.tag_name} (${err.message}); proceeding with nightly release.`);
+            }
+          } else if (force) {
+            console.log(`Forced nightly release requested for main (${headSha.slice(0, 7)}).`);
+          } else {
+            console.log(`No previous nightly release found; preparing first nightly release for main (${headSha.slice(0, 7)}).`);
+          }
+
+          fs.appendFileSync(outFile, `has_changes=${hasChanges}\nhead_sha=${headSha}\nprevious_tag=${previousTag}\n`);
+          EOF
+
+      - name: Compute nightly version stamp
+        id: version
+        if: steps.changes.outputs.has_changes == 'true'
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          node --input-type=commonjs - <<'EOF'
+          const { execFileSync } = require("node:child_process");
+          const fs = require("node:fs");
+
+          const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          const raw = String(pkg.version || "");
+          const match = /^(\d+)\.(\d+)\.(\d+)(?:-.+)?$/.exec(raw);
+          if (!match) throw new Error(`Invalid package.json version: ${raw}`);
+
+          const [, major, minor, patch] = match;
+          const base = `${major}.${minor}.${patch}`;
+          let next = base;
+          if (!raw.includes("-")) {
+            const existing = execFileSync("git", ["ls-remote", "--tags", "origin", `refs/tags/v${base}`], { encoding: "utf8" }).trim();
+            if (existing) next = `${major}.${minor}.${Number(patch) + 1}`;
+          }
+
+          const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+          const runNumber = process.env.RUN_NUMBER;
+          if (!/^\d+$/.test(String(runNumber))) throw new Error(`Invalid RUN_NUMBER: ${runNumber}`);
+
+          const version = `${next}-nightly.${ymd}.${runNumber}`;
+          const tag = `v${version}`;
+          console.log(`Nightly version: ${version} (tag: ${tag}, package.json unchanged at ${raw})`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\n`);
+          EOF
+
+      - name: Install dependencies and build web app
+        if: steps.changes.outputs.has_changes == 'true'
+        run: npm run setup
+
+      - name: Run full verification suite
+        if: steps.changes.outputs.has_changes == 'true'
+        run: npm run check
+
+      - name: Pack nightly release artifacts without mutating main
+        if: steps.changes.outputs.has_changes == 'true'
+        env:
+          NIGHTLY_VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/pack-release.mts --out release --version "$NIGHTLY_VERSION"
+
+      - name: Publish nightly prerelease
+        id: publish
+        if: steps.changes.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_TAG: ${{ steps.version.outputs.tag }}
+          NIGHTLY_VERSION: ${{ steps.version.outputs.version }}
+          TARGET_SHA: ${{ steps.changes.outputs.head_sha }}
+          PREVIOUS_TAG: ${{ steps.changes.outputs.previous_tag }}
+        run: |
+          args=(
+            release create "$NIGHTLY_TAG"
+            "release/threebot-${NIGHTLY_VERSION}.tar.gz"
+            release/SHA256SUMS
+            release/install.ps1
+            --target "$TARGET_SHA"
+            --title "Threebot ${NIGHTLY_VERSION} (Nightly)"
+            --prerelease
+            --generate-notes
+          )
+          if [ -n "$PREVIOUS_TAG" ]; then
+            args+=(--notes-start-tag "$PREVIOUS_TAG")
+          fi
+          gh "${args[@]}"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # The Windows installer and portable bundle, attached to the nightly prerelease above. Runs after
+  # `nightly`, so a Windows failure never holds back the tarball and SHA256SUMS.
+  nightly-windows:
+    needs: nightly
+    if: (github.event_name == 'workflow_dispatch' || vars.ENABLE_NIGHTLY_RELEASES == 'true') && needs.nightly.outputs.published == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ needs.nightly.outputs.sha }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          # This node.exe ships inside the bundle and the installer: pin it.
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            server/package-lock.json
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: 1.27.4 # builds the shipped Threebot.exe; go.mod's 1.21 is only the minimum
+          cache: false
+      - name: Install Inno Setup
+        run: choco install innosetup --version=6.7.1 -y --no-progress
+      - name: Install dependencies and build the web app
+        run: |
+          npm ci --prefix web
+          npm run build --prefix web
+          npm ci --prefix server
+      - name: Build the Windows bundle and installer
+        env:
+          NIGHTLY_VERSION: ${{ needs.nightly.outputs.version }}
+        run: powershell -ExecutionPolicy Bypass -File windows/build-installer.ps1 -Version "$env:NIGHTLY_VERSION"
+      - name: Upload the Windows assets to the nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_TAG: ${{ needs.nightly.outputs.tag }}
+          NIGHTLY_VERSION: ${{ needs.nightly.outputs.version }}
+        run: |
+          $version = $env:NIGHTLY_VERSION
+          $assets = @("dist\windows\Threebot-$version-win64.zip", "dist\windows\Threebot-Setup-$version.exe")
+          $sums = foreach ($asset in $assets) { "$((Get-FileHash $asset -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $asset)" }
+          [System.IO.File]::WriteAllText("$PWD\dist\windows\SHA256SUMS-windows", (($sums -join "`n") + "`n"))
+          gh release upload "$env:NIGHTLY_TAG" @assets "dist\windows\SHA256SUMS-windows" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+
+  prune:
+    needs: nightly
+    if: (github.event_name == 'workflow_dispatch' || vars.ENABLE_NIGHTLY_RELEASES == 'true') && needs.nightly.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Prune nightly prereleases and tags older than 14 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_TAG: ${{ needs.nightly.outputs.tag }}
+          RETENTION_DAYS: "14"
+        run: |
+          node --input-type=commonjs - <<'EOF'
+          const { execFileSync } = require("node:child_process");
+
+          const repo = process.env.GITHUB_REPOSITORY;
+          const currentTag = process.env.CURRENT_TAG || "";
+          const retentionDays = Number(process.env.RETENTION_DAYS || 14);
+          const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+          const NIGHTLY_TAG = /^v\d+\.\d+\.\d+-nightly\.(\d{4})(\d{2})(\d{2})\.\d+$/;
+
+          const raw = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`], {
+            encoding: "utf8",
+            maxBuffer: 32 * 1024 * 1024,
+          });
+          const nightlies = JSON.parse(raw)
+            .flat()
+            .filter((r) => r && !r.draft && r.prerelease && typeof r.tag_name === "string" && NIGHTLY_TAG.test(r.tag_name))
+            .sort((a, b) => Date.parse(b.published_at || b.created_at || 0) - Date.parse(a.published_at || a.created_at || 0));
+
+          const keptTags = new Set();
+          if (currentTag) keptTags.add(currentTag);
+          // Always keep at least the single newest nightly so an idle repo never empties the channel
+          // or triggers a republish loop on the next scheduled run.
+          if (nightlies[0]) keptTags.add(nightlies[0].tag_name);
+
+          let prunedReleases = 0;
+          for (const release of nightlies) {
+            if (keptTags.has(release.tag_name)) continue;
+            const ts = Date.parse(release.published_at || release.created_at || "");
+            if (!Number.isFinite(ts) || ts >= cutoffMs) {
+              keptTags.add(release.tag_name);
+              continue;
+            }
+            console.log(`Pruning nightly release and tag ${release.tag_name} (published ${release.published_at || release.created_at})`);
+            execFileSync("gh", ["release", "delete", release.tag_name, "--yes", "--cleanup-tag"], { stdio: "inherit" });
+            prunedReleases++;
+          }
+
+          // Also clean up any orphaned nightly tags older than the retention window.
+          let prunedTags = 0;
+          const tagsRaw = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/git/matching-refs/tags/v`], {
+            encoding: "utf8",
+            maxBuffer: 32 * 1024 * 1024,
+          });
+          for (const ref of JSON.parse(tagsRaw).flat()) {
+            const tag = typeof ref?.ref === "string" ? ref.ref.replace(/^refs\/tags\//, "") : "";
+            const m = NIGHTLY_TAG.exec(tag);
+            if (!m || keptTags.has(tag)) continue;
+            const tagDateMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+            if (tagDateMs >= cutoffMs) continue;
+            console.log(`Pruning orphaned nightly tag ${tag}`);
+            try {
+              execFileSync("gh", ["api", "-X", "DELETE", `repos/${repo}/git/refs/tags/${encodeURIComponent(tag)}`], { stdio: "inherit" });
+              prunedTags++;
+            } catch (err) {
+              console.log(`Skipping tag ${tag}: ${err.message}`);
+            }
+          }
+
+          console.log(`Pruned ${prunedReleases} nightly release(s) and ${prunedTags} orphaned tag(s).`);
+          EOF

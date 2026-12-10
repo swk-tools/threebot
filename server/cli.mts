@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { activate, compareVersions, currentVersion, findRelease, homeDir, installRelease, installedRuntime, prune, rollback, run, runtimePaths, updateLogger } from "./release.mts";
+import { activate, channelFor, compareVersions, currentVersion, findRelease, homeDir, installRelease, installedRuntime, parseReleaseChannel, prune, rollback, run, runtimePaths, updateLogger, type ReleaseChannel } from "./release.mts";
 import { installService, restartService, serviceInstalled, serviceSpec, serviceSupported, uninstallService } from "./service.mts";
 import { randomBytes } from "node:crypto";
 import { addProfile, defaultT3SecretsDir, editProfile, profileConnections, profileDirectory, readProfiles, removeProfile, renewProfileToken } from "./profiles.mts";
@@ -37,9 +37,10 @@ Usage: threebot <command> [options]
   profile status [--json] Show T3 and gateway connection status for all profiles.
   status [--json]    Show the version, the service, T3 Code and remote access.
   update [version]   Install the newest release (or <version>) and restart the service.
-                       --check          Only say whether there is a newer release
-                       --preview        Include preview releases
-                       --yes            Don't ask before restarting
+                       --check                    Only say whether there is a newer release
+                       --channel <stable|nightly> Release channel (preview aliases nightly)
+                       --preview                  Alias for --channel nightly
+                       --yes                      Don't ask before restarting
   rollback           Go back to the version before the last update.
   service <install|uninstall|restart|status>
   tailscale <on|off|status>   Private link for your tailnet, through Tailscale Serve.
@@ -64,7 +65,7 @@ function parseArgs(argv: string[]) {
     else if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (["port", "t3-url", "name", "t3-token-file", "t3-secrets-dir"].includes(k)) flags[k] = argv[++i];
+      else if (["port", "t3-url", "name", "t3-token-file", "t3-secrets-dir", "channel"].includes(k)) flags[k] = argv[++i];
       else flags[k] = true;
     } else rest.push(a);
   }
@@ -348,15 +349,31 @@ async function status(flags: Flags) {
 
 async function update(flags: Flags, rest: string[]) {
   const from = currentVersion();
+  const fromChannel = channelFor(from);
   // An update (not --check) writes its failures to logs/update.log, the same whoever started it.
   const stop: (message: string) => never = (message) => { if (!flags.check) updateLogger(home, { print: null })(`Update failed: ${message}`); fail(message); };
-  const release = await findRelease({ version: rest[0], channel: flags.preview ? "preview" : "stable" }).catch((error) => stop(error instanceof Error ? error.message : String(error)));
-  if (!release) stop(rest[0] ? `There is no release ${rest[0]}.` : "There are no releases yet.");
-  const newer = compareVersions(release.version, from) > 0;
-  if (flags.check) return say(newer ? `Threebot ${release.version} is available (you have ${from}). ${release.url}` : `Threebot ${from} is up to date.`);
+  let explicitChannel: ReleaseChannel | null = null;
+  if ("channel" in flags) {
+    try { explicitChannel = parseReleaseChannel(flags.channel); }
+    catch (error) { stop(error instanceof Error ? error.message : String(error)); }
+  } else if (flags.nightly || flags.preview) {
+    explicitChannel = "nightly";
+  }
+  const channel: ReleaseChannel = explicitChannel ?? (rest[0] ? channelFor(rest[0]) : fromChannel);
+  const switchingChannel = explicitChannel !== null && explicitChannel !== fromChannel;
+  const release = await findRelease({ version: rest[0], channel }).catch((error) => stop(error instanceof Error ? error.message : String(error)));
+  if (!release) stop(rest[0] ? `There is no release ${rest[0]}.` : `There are no ${channel} releases yet.`);
+  const cmp = compareVersions(release.version, from);
+  const newer = cmp > 0;
+  const available = newer || (switchingChannel && release.version !== from);
+  if (flags.check) {
+    return say(available
+      ? `Threebot ${release.version} is available on the ${channel} channel (you have ${from}). ${release.url}`
+      : `Threebot ${from} is up to date (${channel} channel).`);
+  }
   if (!installedRuntime()) fail("This copy runs from a source checkout. Update it with `git pull && npm run setup`, or install a release with the installer.");
-  if (!newer && !rest[0]) return say(`Threebot ${from} is up to date.`);
-  if (compareVersions(release.version, from) < 0 && !flags["allow-downgrade"]) fail(`${release.version} is older than ${from}. Pass --allow-downgrade to go back anyway.`);
+  if (!available && !rest[0]) return say(`Threebot ${from} is up to date.`);
+  if (cmp < 0 && !flags["allow-downgrade"] && !switchingChannel) fail(`${release.version} is older than ${from}. Pass --allow-downgrade to go back anyway.`);
 
   // From here on every step is also written there.
   const log = updateLogger(home);

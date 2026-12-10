@@ -1,6 +1,12 @@
 # Install Threebot on Windows:  irm https://raw.githubusercontent.com/swk-tools/threebot/main/install.ps1 | iex
+# Nightly channel:              & ([scriptblock]::Create((irm https://raw.githubusercontent.com/swk-tools/threebot/main/install.ps1))) -Nightly
 # (Or download Threebot-Setup-<version>.exe from the releases for a one-click install.)
 # Downloads a release, checks its SHA-256, installs it in %THREEBOT_HOME%\runtime\versions.
+param(
+  [switch]$Nightly,
+  [string]$Channel = ""
+)
+
 $ErrorActionPreference = "Stop"
 $Repo = "swk-tools/threebot"
 $HomeDir = if ($env:THREEBOT_HOME) { $env:THREEBOT_HOME } else { Join-Path $env:USERPROFILE ".threebot" }
@@ -9,6 +15,13 @@ $BaseUrl = if ($env:THREEBOT_RELEASE_BASE_URL) { $env:THREEBOT_RELEASE_BASE_URL 
 
 function Say($msg) { Write-Host $msg }
 function Die($msg) { Write-Error "threebot install: $msg"; exit 1 }
+
+$ResolvedChannel = if ($Nightly) { "nightly" } elseif ($Channel) { $Channel } elseif ($env:THREEBOT_CHANNEL) { $env:THREEBOT_CHANNEL } else { "stable" }
+$ResolvedChannel = $ResolvedChannel.Trim().ToLowerInvariant()
+if ($ResolvedChannel -eq "preview") { $ResolvedChannel = "nightly" }
+if ($ResolvedChannel -ne "stable" -and $ResolvedChannel -ne "nightly") {
+  Die "unknown channel: $ResolvedChannel (expected stable or nightly)"
+}
 
 # Node check
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Die "Node.js 22.18 or newer is required: https://nodejs.org" }
@@ -22,8 +35,64 @@ $Version = $env:THREEBOT_VERSION
 $tmp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "threebot-install-$(Get-Random)")
 try {
   if (-not $Version) {
-    $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing
-    $Version = ($latest.tag_name -replace '^v','')
+    $apiHeaders = @{ "Accept" = "application/vnd.github+json"; "User-Agent" = "threebot-installer" }
+    if ($ResolvedChannel -eq "nightly") {
+      $releasesUrl = if ($env:THREEBOT_RELEASES_URL) { $env:THREEBOT_RELEASES_URL } else { "https://api.github.com/repos/$Repo/releases?per_page=50" }
+      $releasesFile = Join-Path $tmp "releases.json"
+      Invoke-WebRequest -Uri $releasesUrl -Headers $apiHeaders -OutFile $releasesFile -UseBasicParsing
+      $picker = @'
+const fs = require("node:fs");
+const list = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const mirror = process.argv[3] === "1";
+const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const NUM = /^\d+$/;
+const cmp = (a, b) => {
+  const x = SEMVER.exec(a), y = SEMVER.exec(b);
+  for (let i = 1; i <= 3; i++) if (+x[i] !== +y[i]) return +x[i] - +y[i];
+  if (!x[4] || !y[4]) return x[4] ? -1 : y[4] ? 1 : 0;
+  const pa = x[4].split("."), pb = y[4].split(".");
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if (pa[i] === undefined) return -1;
+    if (pb[i] === undefined) return 1;
+    if (pa[i] === pb[i]) continue;
+    const na = NUM.test(pa[i]), nb = NUM.test(pb[i]);
+    if (na && nb) return BigInt(pa[i]) < BigInt(pb[i]) ? -1 : 1;
+    if (na !== nb) return na ? -1 : 1;
+    return pa[i] < pb[i] ? -1 : 1;
+  }
+  return 0;
+};
+const hasAssets = (r, v) => {
+  if (mirror) return true;
+  const names = new Set((r.assets || []).map((a) => a && a.name));
+  return names.has(`threebot-${v}.tar.gz`) && names.has("SHA256SUMS");
+};
+const prereleases = (Array.isArray(list) ? list : [])
+  .filter((r) => r && !r.draft && typeof r.tag_name === "string")
+  .map((r) => ({ r, v: r.tag_name.replace(/^v/, "") }))
+  .filter(({ r, v }) => SEMVER.test(v) && (r.prerelease || v.includes("-")) && hasAssets(r, v));
+const nightlies = prereleases.filter(({ v }) => /-nightly\.\d{8}\.\d+$/.test(v));
+const pool = nightlies.length ? nightlies : prereleases;
+pool.sort((a, b) => cmp(b.v, a.v));
+if (pool[0]) process.stdout.write(pool[0].v);
+'@
+      $pickerFile = Join-Path $tmp "pick-nightly.cjs"
+      [System.IO.File]::WriteAllText($pickerFile, $picker)
+      $mirrorFlag = if ($env:THREEBOT_RELEASE_BASE_URL) { "1" } else { "0" }
+      $Version = (& node $pickerFile $releasesFile $mirrorFlag)
+      if ($LASTEXITCODE -ne 0) { Die "couldn't parse nightly releases" }
+      if ($Version) { $Version = "$Version".Trim() }
+      if (-not $Version) { Die "couldn't find a nightly release" }
+    } else {
+      $latestUrl = if ($env:THREEBOT_RELEASES_URL) { $env:THREEBOT_RELEASES_URL } else { "https://api.github.com/repos/$Repo/releases/latest" }
+      $latest = Invoke-RestMethod -Uri $latestUrl -Headers $apiHeaders -UseBasicParsing
+      if ($latest -is [System.Array]) {
+        $latest = $latest | Where-Object { -not $_.draft -and -not $_.prerelease -and ($_.tag_name -match '^v?\d+\.\d+\.\d+$') } | Select-Object -First 1
+      }
+      if ($latest -and $latest.tag_name) {
+        $Version = ($latest.tag_name -replace '^v','')
+      }
+    }
   }
   if (-not $Version) { Die "couldn't read the latest release" }
   $Version = $Version.TrimStart("v")

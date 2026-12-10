@@ -465,7 +465,7 @@ async function startSelfUpdate({ target, onExit }: { target?: string; onExit?: (
   if (!updateAvailable) return { started: false, version };
   // An available update always names its release.
   if (updating) return { started: true, version: latest!.version };
-  const child = startUpdater(latest!.version, { preview: channelFor(version) === "preview" });
+  const child = startUpdater(latest!.version, { channel: channelFor(version) });
   updating = { version: latest!.version, startedAt: Date.now() };
   child.on("exit", (code) => { updating = null; if (process.platform !== "linux") onExit?.(latest!.version, code); });
   return { started: true, version: latest!.version };
