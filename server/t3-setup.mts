@@ -176,7 +176,10 @@ export async function installT3(deps: T3SetupDeps = {}): Promise<string> {
   const childEnv: NodeJS.ProcessEnv = { ...env, NO_COLOR: "1", TERM: "dumb" };
   const timeoutMs = deps.installTimeoutMs ?? T3_INSTALL_TIMEOUT_MS;
   // Aborting kills the installer and rejects right away, even if a grandchild (curl) still holds its output open.
-  const signal = AbortSignal.timeout(timeoutMs);
+  // Use AbortController + setTimeout (cleared in finally) instead of AbortSignal.timeout, which is unref'd on Node 22.
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     await fs.writeFile(file, script, { mode: 0o700 });
     const options = { env: childEnv, signal, killSignal: "SIGKILL" as const };
@@ -192,6 +195,7 @@ export async function installT3(deps: T3SetupDeps = {}): Promise<string> {
     }
     throw error;
   } finally {
+    clearTimeout(timer);
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 
