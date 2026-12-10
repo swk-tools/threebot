@@ -466,6 +466,7 @@ img.pi { border-radius: 4px; }
 .mp-item-check { flex: none; width: 15px; height: 15px; color: var(--fg); opacity: 0; transition: opacity .14s; }
 .mp-item[aria-selected="true"] .mp-item-check { opacity: 1; }
 .mp-empty { display: grid; place-items: center; align-content: center; gap: 6px; min-height: 164px; padding: 16px; text-align: center; color: var(--faint); font-size: 13.5px; }
+.mp-empty[hidden], .mp-list[hidden] { display: none; }
 .mp-empty strong { color: var(--muted); font-weight: 500; }
 .mp-sec { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .mp-label { font-size: 12.5px; font-weight: 500; color: var(--faint); }
@@ -696,6 +697,9 @@ footer span { max-width: 620px; }
   .cta { gap: 6px; }
   .cta .btn { padding-inline: 12px; gap: 6px; font-size: 14px; }
   .cta .btn .stars { margin-left: 2px; padding-left: 8px; }
+  .mp-tabs { gap: 3px; }
+  .mp-tab { flex: 1 1 0; min-width: 0; justify-content: center; padding: 0 6px; font-size: 12px; }
+  .mp-tab svg { display: none; }
 }
 @media (hover: none) { .card::after { display: none; } }
 @media (prefers-reduced-motion: reduce) {
@@ -973,11 +977,14 @@ footer span { max-width: 620px; }
               <input type="text" class="mp-search" placeholder="Search models" autocomplete="off" spellcheck="false" aria-label="Search models" data-mp-search />
               <button type="button" class="mp-clear" data-mp-clear aria-label="Clear search" hidden><svg aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
-            <div id="mp-panel" class="mp-list" role="listbox" aria-label="Models" data-mp-list>
-              <button type="button" class="mp-item" role="option" aria-selected="true" data-mp-model="Claude Opus 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Opus 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
-              <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Sonnet 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Sonnet 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
-              <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Fable 5.2" data-mp-prov="claude"><span class="mp-item-name">Claude Fable 5.2</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
-              <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Haiku 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Haiku 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+            <div id="mp-panel" role="tabpanel" aria-labelledby="mp-tab-claude" data-mp-panel>
+              <div class="mp-list" role="listbox" aria-label="Models" data-mp-list>
+                <button type="button" class="mp-item" role="option" aria-selected="true" data-mp-model="Claude Opus 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Opus 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+                <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Sonnet 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Sonnet 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+                <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Fable 5.2" data-mp-prov="claude"><span class="mp-item-name">Claude Fable 5.2</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+                <button type="button" class="mp-item" role="option" aria-selected="false" tabindex="-1" data-mp-model="Claude Haiku 5.5" data-mp-prov="claude"><span class="mp-item-name">Claude Haiku 5.5</span><svg class="mp-item-check" aria-hidden="true"><use href="#i-check"/></svg></button>
+              </div>
+              <div class="mp-empty" role="status" data-mp-empty hidden></div>
             </div>
             <div class="mp-sec">
               <span class="mp-label" id="mp-reason-label">Reasoning</span>
@@ -1121,8 +1128,8 @@ footer span { max-width: 620px; }
                 <p>Dec 8, 2026 · Cross-machine Thread Groups in Work and newer T3 timeline items.</p>
               </li>
               <li class="rm-mini">
-                <div class="rm-mini-top"><b>Animated Petdex avatars &amp; native phone craft</b><a class="rm-tag ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.37" rel="noopener">v0.1.37</a></div>
-                <p>Dec 8, 2026 · Local Petdex pet picker, edge-swipe navigation, <code>Cmd+K</code>, and Needs You inbox.</p>
+                <div class="rm-mini-top"><b>Faster everywhere, Needs You &amp; Petdex avatars</b><a class="rm-tag ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.37" rel="noopener">v0.1.37</a></div>
+                <p>Dec 8, 2026 · 28% smaller offline install, 1-frame chat streaming, <code>Cmd+K</code>, and Petdex pets.</p>
               </li>
             </ul>
           </div>
@@ -1430,7 +1437,9 @@ footer span { max-width: 620px; }
     const mpTabsEl = mpSheet.querySelector("[data-mp-tabs]");
     const mpSearchEl = mpSheet.querySelector("[data-mp-search]");
     const mpClearEl = mpSheet.querySelector("[data-mp-clear]");
+    const mpPanelEl = mpSheet.querySelector("[data-mp-panel]");
     const mpListEl = mpSheet.querySelector("[data-mp-list]");
+    const mpEmptyEl = mpSheet.querySelector("[data-mp-empty]");
     const mpReasonEl = mpSheet.querySelector("[data-mp-reasoning]");
     const mpToggleLabelEl = mpSheet.querySelector("[data-mp-toggle-label]");
     const mpToggleEl = mpSheet.querySelector("[data-mp-toggle]");
@@ -1454,6 +1463,7 @@ footer span { max-width: 620px; }
       const ql = q.toLowerCase();
       mpSheet.dataset.provider = mpActive;
       mpClearEl.hidden = !q;
+      if (mpPanelEl) mpPanelEl.setAttribute("aria-labelledby", `mp-tab-${mpActive}`);
 
       mpTabsEl.querySelectorAll("[data-mp-tab]").forEach((tab) => {
         const on = tab.dataset.mpTab === mpActive;
@@ -1468,8 +1478,14 @@ footer span { max-width: 620px; }
         : p.models.map((name) => ({ key: mpActive, name }));
 
       if (!entries.length) {
-        mpListEl.innerHTML = `<div class="mp-empty" role="status"><strong>No models match "${esc(q)}"</strong><span>Try Claude, GPT, Gemini, or Muse.</span></div>`;
+        mpListEl.innerHTML = "";
+        mpListEl.hidden = true;
+        mpEmptyEl.hidden = false;
+        mpEmptyEl.innerHTML = `<strong>No models match "${esc(q)}"</strong><span>Try Claude, GPT, Gemini, or Muse.</span>`;
       } else {
+        mpEmptyEl.hidden = true;
+        mpEmptyEl.innerHTML = "";
+        mpListEl.hidden = false;
         const activeIndex = entries.findIndex((it) => it.key === mpActive && it.name === s.model);
         mpListEl.innerHTML = entries.map((it, idx) => {
           const selected = it.key === mpActive && it.name === s.model;
@@ -1526,9 +1542,18 @@ footer span { max-width: 620px; }
     mpListEl.addEventListener("click", (e) => {
       const item = e.target.closest("[data-mp-model]");
       if (!item) return;
-      mpActive = item.dataset.mpProv;
-      mpState[mpActive].model = item.dataset.mpModel;
+      const keepFocus = mpListEl.contains(document.activeElement);
+      const chosenProv = item.dataset.mpProv;
+      const chosenModel = item.dataset.mpModel;
+      mpActive = chosenProv;
+      mpState[mpActive].model = chosenModel;
       mpRender();
+      if (keepFocus) {
+        const next = [...mpListEl.querySelectorAll("[data-mp-model]")].find(
+          (el) => el.dataset.mpProv === chosenProv && el.dataset.mpModel === chosenModel,
+        );
+        next?.focus();
+      }
     });
     mpListEl.addEventListener("keydown", (e) => {
       const items = [...mpListEl.querySelectorAll("[data-mp-model]")];
@@ -1546,8 +1571,14 @@ footer span { max-width: 620px; }
     mpReasonEl.addEventListener("click", (e) => {
       const pill = e.target.closest("[data-mp-effort]");
       if (!pill) return;
-      mpState[mpActive].reasoning = pill.dataset.mpEffort;
+      const keepFocus = mpReasonEl.contains(document.activeElement);
+      const chosenEffort = pill.dataset.mpEffort;
+      mpState[mpActive].reasoning = chosenEffort;
       mpRender();
+      if (keepFocus) {
+        const next = [...mpReasonEl.querySelectorAll("[data-mp-effort]")].find((el) => el.dataset.mpEffort === chosenEffort);
+        next?.focus();
+      }
     });
     mpReasonEl.addEventListener("keydown", (e) => {
       const pills = [...mpReasonEl.querySelectorAll("[data-mp-effort]")];

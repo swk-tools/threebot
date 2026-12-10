@@ -769,7 +769,7 @@ ${SHARED_DOCS_CSS}
   <div class="wrap">
     <a class="brand" href="/"><img src="/welcome/img/mark.webp" width="26" height="26" alt="" />Threebot</a>
     <a href="/#how">How it works</a>
-    <a href="${SITE_ORIGIN}/roadmap/">Roadmap</a>
+    <a href="/roadmap/">Roadmap</a>
     <a href="/docs/" aria-current="page">Docs</a>
     <a href="/vs/grok-bot/">vs Grok Bot</a>
     <a href="/vs/openclaw/">vs OpenClaw</a>
@@ -794,7 +794,7 @@ ${SHARED_DOCS_CSS}
     <div class="toc-title">Guides</div>
 ${tocGuides}
     <div class="toc-sep"></div>
-    <a href="${SITE_ORIGIN}/roadmap/">Roadmap</a>
+    <a href="/roadmap/">Roadmap</a>
     <a href="/vs/grok-bot/">Threebot vs Grok Bot (full)</a>
     <a href="/vs/openclaw/">Threebot vs OpenClaw (full)</a>
     <a href="/llms.txt">llms.txt summary</a>
@@ -968,7 +968,7 @@ npm start</code></pre>
 
 <footer class="wrap">
   <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
-  <span><a href="/">Home</a> · <a href="${SITE_ORIGIN}/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+  <span><a href="/">Home</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
 </footer>
 </body>
 </html>
@@ -1024,7 +1024,7 @@ ${SHARED_DOCS_CSS}
   <div class="wrap">
     <a class="brand" href="/"><img src="/welcome/img/mark.webp" width="26" height="26" alt="" />Threebot</a>
     <a href="/#how">How it works</a>
-    <a href="${SITE_ORIGIN}/roadmap/">Roadmap</a>
+    <a href="/roadmap/">Roadmap</a>
     <a href="/docs/" aria-current="page">Docs</a>
     <a href="/vs/grok-bot/">vs Grok Bot</a>
     <a href="/vs/openclaw/">vs OpenClaw</a>
@@ -1061,7 +1061,7 @@ ${html}
 
 <footer class="wrap">
   <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
-  <span><a href="/">Home</a> · <a href="${SITE_ORIGIN}/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+  <span><a href="/">Home</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
 </footer>
 </body>
 </html>

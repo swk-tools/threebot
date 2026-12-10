@@ -275,9 +275,9 @@ footer span { max-width: 620px; }
 
     <div class="rm-bar">
       <div class="rm-filters" role="group" aria-label="Filter roadmap items" data-rm-filters>
-        <button type="button" class="rm-filter" data-filter="all" aria-pressed="true">All<span class="rm-count" data-count-all>16</span></button>
-        <button type="button" class="rm-filter" data-filter="upcoming" aria-pressed="false"><span class="dot soon" aria-hidden="true"></span>Upcoming<span class="rm-count" data-count-upcoming>8</span></button>
-        <button type="button" class="rm-filter" data-filter="shipped" aria-pressed="false"><span class="dot done" aria-hidden="true"></span>Shipped<span class="rm-count" data-count-shipped>8</span></button>
+        <button type="button" class="rm-filter" data-filter="all" aria-pressed="true">All<span class="rm-count" data-count-all>19</span></button>
+        <button type="button" class="rm-filter" data-filter="upcoming" aria-pressed="false"><span class="dot soon" aria-hidden="true"></span>Upcoming<span class="rm-count" data-count-upcoming>10</span></button>
+        <button type="button" class="rm-filter" data-filter="shipped" aria-pressed="false"><span class="dot done" aria-hidden="true"></span>Shipped<span class="rm-count" data-count-shipped>9</span></button>
       </div>
       <a class="rm-suggest" href="https://github.com/swk-tools/threebot/issues" rel="noopener">Suggest a feature &#8599;</a>
       <span class="sr" aria-live="polite" data-filter-status></span>
@@ -385,6 +385,30 @@ footer span { max-width: 620px; }
       </div>
     </article>
 
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Multi-machine phase 2 &amp; remote project Bots</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>One Threebot spanning all linked machines, including making a Bot straight from a project on another machine.</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="upcoming">
+      <div class="rm-when"><span class="rm-soon-badge">Soon&trade;</span></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>1Password as an optional Vault source</h3>
+          <div class="rm-badges"><span class="rm-pill soon">Upcoming</span></div>
+        </div>
+        <p>Read logins from a dedicated 1Password vault through a service account alongside Threebot's local Vault.</p>
+      </div>
+    </article>
+
     <!-- Horizon divider -->
     <div class="rm-divider" data-rm-divider aria-hidden="true">
       <div class="rm-divider-spacer"></div>
@@ -392,16 +416,19 @@ footer span { max-width: 620px; }
       <div class="rm-divider-line">Shipped releases</div>
     </div>
 
-    <!-- Shipped milestones (newest first) -->
+    <!-- Shipped milestones (newest first, verified against GitHub releases) -->
     <article class="rm-row" data-status="shipped">
       <div class="rm-when"><time class="rm-date" datetime="2026-12-09">Dec 9, 2026</time></div>
       <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
       <div class="rm-card">
         <div class="rm-card-top">
-          <h3>Local <code>memory_search</code>, inline Routine editing &amp; Cross-harness Skills</h3>
-          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.40" rel="noopener">v0.1.40</a></div>
+          <h3>Native Bot Skills, <code>memory_search</code> &amp; inline Routine editing</h3>
+          <div class="rm-badges">
+            <span class="rm-pill star"><svg aria-hidden="true"><use href="#i-star"/></svg>100+ Stars</span>
+            <a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.40" rel="noopener">v0.1.40</a>
+          </div>
         </div>
-        <p>MCP server logos, <code>Details &rsaquo; Skills</code> inspector, routine progress notes, snapshot budget warnings, and the Project Coordinator starter.</p>
+        <p><code>Details &rsaquo; Skills</code> cross-harness inspector, local read-only <code>memory_search</code>, inline routine editing, routine progress notes, snapshot budget warnings, MCP server logos (<code>v0.1.39</code>), and the Project Coordinator starter.</p>
       </div>
     </article>
 
@@ -410,10 +437,10 @@ footer span { max-width: 620px; }
       <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
       <div class="rm-card">
         <div class="rm-card-top">
-          <h3>T3 Thread Groups &amp; rich card support</h3>
+          <h3>T3 Thread Groups &amp; every T3 card answered inline</h3>
           <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.38" rel="noopener">v0.1.38</a></div>
         </div>
-        <p>Cross-machine Thread Groups in Work, link/move/feedback cards, and newer T3 timeline items.</p>
+        <p>Cross-machine Thread Groups in Work, link/move/feedback cards handled directly in Threebot, and newer T3 timeline items.</p>
       </div>
     </article>
 
@@ -422,10 +449,10 @@ footer span { max-width: 620px; }
       <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
       <div class="rm-card">
         <div class="rm-card-top">
-          <h3>Animated Petdex avatars &amp; native phone craft</h3>
+          <h3>Faster everywhere, Needs You inbox &amp; Petdex avatars</h3>
           <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.37" rel="noopener">v0.1.37</a></div>
         </div>
-        <p>Opt-in Petdex pet picker stored locally, edge-swipe navigation, <code>Cmd+K</code> command palette, and the Needs You triage inbox.</p>
+        <p>One-third less startup code, 28% smaller offline install, in-memory Bot list with compressed ETag JSON, 1-frame chat streaming, <code>Cmd+K</code> command palette, Needs You triage inbox, edge-swipe phone nav, and animated Petdex pets.</p>
       </div>
     </article>
 
@@ -434,10 +461,10 @@ footer span { max-width: 620px; }
       <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
       <div class="rm-card">
         <div class="rm-card-top">
-          <h3>Instant chat &amp; 28% smaller install</h3>
+          <h3>Multi-machine mesh, ZIP export &amp; Share to a Bot</h3>
           <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.36" rel="noopener">v0.1.36</a></div>
         </div>
-        <p>In-memory Bot list with compressed ETag JSON, 1-frame streaming batching, portable Bot ZIP export/import, partial quote replies, and a stuck-thread watchdog.</p>
+        <p>Inter-machine Threebot mesh with native T3 thread handoffs, fleet MCP and failover, portable Bot ZIP export/import, partial quote replies, stuck-thread watchdog, and mobile PWA Share Target.</p>
       </div>
     </article>
 
@@ -446,13 +473,10 @@ footer span { max-width: 620px; }
       <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
       <div class="rm-card">
         <div class="rm-card-top">
-          <h3>Multi-machine mesh &amp; <code>threebot.dev</code> launch</h3>
-          <div class="rm-badges">
-            <span class="rm-pill star"><svg aria-hidden="true"><use href="#i-star"/></svg>100+ Stars</span>
-            <a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.35" rel="noopener">v0.1.35</a>
-          </div>
+          <h3>Faster long chats, sidebar sections &amp; <code>threebot.dev</code></h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.35" rel="noopener">v0.1.35</a></div>
         </div>
-        <p>Inter-machine Threebot mesh, native T3 handoffs, fleet MCP, failover, and public launch at <code>threebot.dev</code>.</p>
+        <p>Compressed chat data with load-on-scroll-up, drag Bots between sidebar sections, Graphite dark theme, and public launch at <code>threebot.dev</code>.</p>
       </div>
     </article>
 
@@ -461,22 +485,34 @@ footer span { max-width: 620px; }
       <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
       <div class="rm-card">
         <div class="rm-card-top">
-          <h3>Rooms, Windows installer &amp; Node SQLite</h3>
-          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.34" rel="noopener">v0.1.30&ndash;34</a></div>
+          <h3>Native MCP servers in Settings &amp; isolated profiles</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.33" rel="noopener">v0.1.33</a></div>
         </div>
-        <p>Multi-Bot Rooms in Roundtable &amp; Panel modes, one-click Windows <code>.exe</code> installer, and zero-dep built-in <code>node:sqlite</code>.</p>
+        <p>Add, verify, toggle and OAuth sign-in T3 Code's MCP servers in Settings with write-only secret handling, simpler Bot creation (<code>v0.1.32</code>), and isolated multi-user profiles (<code>v0.1.28</code>).</p>
       </div>
     </article>
 
     <article class="rm-row" data-status="shipped">
-      <div class="rm-when"><time class="rm-date" datetime="2026-11">Nov 2026</time></div>
+      <div class="rm-when"><time class="rm-date" datetime="2026-11-18">Nov 18, 2026</time></div>
       <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
       <div class="rm-card">
         <div class="rm-card-top">
-          <h3>Encrypted Vault, Connected Apps &amp; Voice</h3>
-          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.29" rel="noopener">v0.1.15&ndash;29</a></div>
+          <h3>Windows installer, Encrypted Vault &amp; built-in SQLite</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.14" rel="noopener">v0.1.14</a></div>
         </div>
-        <p>AES-256-GCM login filling without exposing passwords, voice dictation, multi-user profiles, and Bot-drawn custom vector avatars.</p>
+        <p>One-click <code>Threebot-Setup.exe</code> Windows installer and dedicated app window, AES-256-GCM Encrypted Vault (<code>v0.1.13</code>), QR phone pairing (<code>v0.1.11</code>), and zero-dep built-in <code>node:sqlite</code> storage (<code>v0.1.17</code>).</p>
+      </div>
+    </article>
+
+    <article class="rm-row" data-status="shipped">
+      <div class="rm-when"><time class="rm-date" datetime="2026-11-14">Nov 14, 2026</time></div>
+      <div class="rm-rail" aria-hidden="true"><span class="rm-node"><svg><use href="#i-check"/></svg></span></div>
+      <div class="rm-card">
+        <div class="rm-card-top">
+          <h3>Multi-Bot Rooms &amp; in-app release notes</h3>
+          <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.7" rel="noopener">v0.1.7</a></div>
+        </div>
+        <p>Put several Bots in one Room (Roundtable and Panel modes), see linked machines, and read contributor release notes right inside the app.</p>
       </div>
     </article>
 
@@ -488,7 +524,7 @@ footer span { max-width: 620px; }
           <h3>First public release</h3>
           <div class="rm-badges"><a class="rm-pill ver" href="https://github.com/swk-tools/threebot/releases/tag/v0.1.0" rel="noopener">v0.1.0</a></div>
         </div>
-        <p>Bots as long-lived T3 threads, Markdown memory, scheduled Routines, and one-click Tailscale &amp; Cloudflare phone PWA.</p>
+        <p>Bots as long-lived T3 threads, Markdown memory, scheduled Routines, voice dictation (<code>v0.1.1</code>/<code>v0.1.4</code>), animated object avatars (<code>v0.1.3</code>), and one-click Tailscale &amp; Cloudflare phone PWA.</p>
       </div>
     </article>
   </section>
