@@ -20,6 +20,7 @@ import { forgetRecords, readView, ROOM_VIEW_BYTES, writeView } from "../lib/thre
 import { agentStatus, isProjectEnrichment } from "../lib/threadFamily";
 import { t3AppLink } from "../lib/botThreads";
 import { handoffOptions, linkAnswerPayload, pendingCardFor, setLiveThreads, shellWithCard, withPendingCard, linkFailureMessage, type HandoffOption, type LinkAnswer, type PeerLink } from "../lib/t3Cards";
+import { createTurnItemBatcher } from "../lib/turnItemBatch";
 import type { Bot, Machine, ProjectShell, Run, RuntimeRequest, ScheduledTask, Subagent, ThreadPreview, ThreadShell, TurnItem } from "../lib/types";
 import { get, set, storeShared, useApp, type Attachment, type ThreadData } from "./context";
 import { botMainThreadKey, botReferenceKey, isSnoozed, previewForThread, refreshPreviews, schedulePreviews } from "./botsSlice";
@@ -429,42 +430,30 @@ function emptyThread(): ThreadData {
   return { items: {}, runs: {}, requests: {}, subagents: {}, loaded: false };
 }
 
-// Streaming sends a turn-item.updated per token. They wait here, merged by item id, and land in
-// one store update per animation frame. Anything else that touches a thread lands them first, so
-// a run's end, a snapshot or a request is never applied before the deltas that preceded it.
-const pendingItems = new Map<string, Map<string, TurnItem>>();
-let itemFlush: { frame: number | null; timer: ReturnType<typeof setTimeout> } | null = null;
-// A hidden tab gets no animation frames; the timer still lands the text within a moment.
-const ITEM_FLUSH_FALLBACK_MS = 100;
+// Streaming sends a turn-item.updated per token. They wait in the 1-frame batcher, merged by item id,
+// and land in one store update per animation frame. Anything else that touches a thread flushes first,
+// so a run's end, a snapshot or a request is never applied before the deltas that preceded it.
+const itemBatcher = createTurnItemBatcher<TurnItem>({
+  onFlush(batch) {
+    set((s) => {
+      const threadData = { ...s.threadData };
+      for (const [threadId, items] of batch) {
+        const data = threadData[threadId] ?? emptyThread();
+        threadData[threadId] = { ...data, items: { ...data.items, ...Object.fromEntries(items) } };
+      }
+      return { threadData };
+    });
+    for (const [threadId] of batch) scheduleCache(threadId);
+  },
+});
 
 function queueItem(threadId: string, item: TurnItem) {
-  let items = pendingItems.get(threadId);
-  if (!items) pendingItems.set(threadId, items = new Map());
-  items.set(item.id, item);
-  if (itemFlush) return;
-  const frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => flushThreadItems()) : null;
-  itemFlush = { frame, timer: setTimeout(() => flushThreadItems(), ITEM_FLUSH_FALLBACK_MS) };
+  itemBatcher.queue(threadId, item.id, item);
 }
 
 /** Apply every queued turn-item update in one store update. Exported for tests. */
 export function flushThreadItems() {
-  if (itemFlush) {
-    if (itemFlush.frame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(itemFlush.frame);
-    clearTimeout(itemFlush.timer);
-    itemFlush = null;
-  }
-  if (!pendingItems.size) return;
-  const batch = [...pendingItems];
-  pendingItems.clear();
-  set((s) => {
-    const threadData = { ...s.threadData };
-    for (const [threadId, items] of batch) {
-      const data = threadData[threadId] ?? emptyThread();
-      threadData[threadId] = { ...data, items: { ...data.items, ...Object.fromEntries(items) } };
-    }
-    return { threadData };
-  });
-  for (const [threadId] of batch) scheduleCache(threadId);
+  itemBatcher.flush();
 }
 
 function patchThread(threadId: string, fn: (d: ThreadData) => ThreadData) {

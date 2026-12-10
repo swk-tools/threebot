@@ -58,7 +58,7 @@ export function renderMermaid(source: string, theme: Theme, id: string, signal?:
   return result;
 }
 
-export function MermaidDiagram({ source }: { source: string }) {
+export function MermaidDiagram({ source, streaming = false }: { source: string; streaming?: boolean }) {
   const reactId = useId();
   const id = `bot-mermaid-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [theme, setTheme] = useState<Theme>(() => typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light");
@@ -120,13 +120,14 @@ export function MermaidDiagram({ source }: { source: string }) {
   useEffect(() => {
     const controller = new AbortController();
     setState({ kind: "loading", source, theme });
+    if (streaming) return () => { controller.abort(); };
     const timer = window.setTimeout(() => {
       void renderMermaid(source, theme, id, controller.signal).then((svg) => {
         if (!controller.signal.aborted) setState({ kind: "ready", svg, source, theme });
       }).catch(() => { if (!controller.signal.aborted) setState({ kind: "error", source, theme }); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [source, theme, id, attempt]);
+  }, [source, theme, id, attempt, streaming]);
   useLayoutEffect(() => {
     copyOperation.current = null; setCopyState("idle");
     return () => { copyOperation.current = null; };

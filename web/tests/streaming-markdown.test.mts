@@ -20,7 +20,7 @@ const bundle = await buildOnce({
   ssr: { noExternal: true, external: ['mermaid', 'dompurify', 'katex', 'shiki'] }, build: { ssr: 'virtual:streaming-markdown', write: false },
 });
 const directory = await mkdtemp(join(tmpdir(), 'bot-streaming-markdown-'));
-await symlink(fileURLToPath(new URL('../node_modules/', import.meta.url)), join(directory, 'node_modules'), 'dir');
+await symlink(fileURLToPath(new URL('../node_modules/', import.meta.url)), join(directory, 'node_modules'), 'junction');
 for (const output of bundle.output) if (output.type === 'chunk') await writeFile(join(directory, output.fileName), output.code);
 after(() => rm(directory, { recursive: true, force: true }));
 const { createElement: h, Fragment, renderToStaticMarkup, RichMarkdown, markdownBlocks } = await import(pathToFileURL(join(directory, entryChunk(bundle).fileName)).href);

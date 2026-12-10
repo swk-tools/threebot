@@ -1,4 +1,18 @@
-import { Children, isValidElement, useEffect, useId, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import {
+  Children,
+  createContext,
+  isValidElement,
+  memo,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ElementType,
+  type ReactNode,
+} from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math-extended";
@@ -6,6 +20,13 @@ import type Katex from "katex";
 import { remarkBotLinks } from "../lib/remarkBotLinks";
 import { remarkProse } from "../lib/remarkProse";
 import { parseThreadLink } from "../lib/botMessages";
+import {
+  hasUnclosedCodeFence,
+  INCOMPLETE_IMAGE_URL,
+  INCOMPLETE_LINK_URL,
+  markdownBlocks,
+  stabilizeIncompleteMarkdown,
+} from "../lib/streamingMarkdown";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { MermaidDiagram } from "./MermaidDiagram";
 import "./MermaidDiagram.css";
@@ -17,10 +38,20 @@ export type RichMarkdownProps = {
   urlTransform?: Options["urlTransform"];
   /** Tables with more than three rows are sortable and filterable by default; a read-only viewer can turn that off. */
   sortableTables?: boolean;
+  /** True while assistant text is still streaming tokens; enables incomplete-markdown stabilization on the active block. */
+  isAnimating?: boolean;
+  /** Stabilize unfinished bold, italic, strikethrough, code, links, tables, and display math while streaming. Defaults to `isAnimating`. */
+  parseIncompleteMarkdown?: boolean;
 };
 
+const EMPTY_BOTS: { slug: string; name: string }[] = [];
+const StreamingMermaidContext = createContext(false);
+
+const DEFAULT_URL_TRANSFORM: NonNullable<Options["urlTransform"]> = (url) =>
+  parseThreadLink(url) || url.startsWith("bot:") ? url : defaultUrlTransform(url);
+
 function literalCode(node: ExtraProps["node"]) {
-  return node?.children.map((child) => child.type === "text" ? child.value : "").join("") ?? "";
+  return node?.children.map((child) => (child.type === "text" ? child.value : "")).join("") ?? "";
 }
 
 // KaTeX is a sixth of the app's startup code, and most chats have no formulas. Its stylesheet comes
@@ -30,7 +61,10 @@ let loadingKatex: Promise<typeof Katex> | undefined;
 function loadKatex() {
   loadingKatex ??= Promise.all([import("katex"), import("katex/dist/katex.min.css")])
     .then(([module]) => (loadedKatex = module.default))
-    .catch((error: unknown) => { loadingKatex = undefined; throw error; });
+    .catch((error: unknown) => {
+      loadingKatex = undefined;
+      throw error;
+    });
   return loadingKatex;
 }
 
@@ -39,29 +73,53 @@ function MathMarkup({ source, display }: { source: string; display: boolean }) {
   useEffect(() => {
     if (katex) return;
     let current = true;
-    void loadKatex().then((module) => { if (current) setKatex(() => module); }).catch(() => { /* The formula stays readable as text. */ });
-    return () => { current = false; };
+    void loadKatex()
+      .then((module) => {
+        if (current) setKatex(() => module);
+      })
+      .catch(() => {
+        /* The formula stays readable as text. */
+      });
+    return () => {
+      current = false;
+    };
   }, [katex]);
-  const html = useMemo(() => katex && source.length <= 20000 ? katex.renderToString(source, {
-    displayMode: display, output: "htmlAndMathml", trust: false, throwOnError: false,
-    strict: "ignore", maxExpand: 1000, maxSize: 20,
-  }) : null, [katex, source, display]);
+  const html = useMemo(
+    () =>
+      katex && source.length <= 20000
+        ? katex.renderToString(source, {
+            displayMode: display,
+            output: "htmlAndMathml",
+            trust: false,
+            throwOnError: false,
+            strict: "ignore",
+            maxExpand: 1000,
+            maxSize: 20,
+          })
+        : null,
+    [katex, source, display],
+  );
   if (html === null) return <code className="rich-math-literal">{source}</code>;
   return <span className={display ? "rich-math rich-math-display" : "rich-math"} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function RichCode({ node, children, className, ...props }: ComponentPropsWithoutRef<"code"> & ExtraProps) {
   if (className?.split(/\s+/).includes("math-inline")) return <MathMarkup source={literalCode(node)} display={false} />;
-  return <code {...props} className={className}>{children}</code>;
+  return (
+    <code {...props} className={className}>
+      {children}
+    </code>
+  );
 }
 
 function RichPre(props: ComponentPropsWithoutRef<"pre"> & ExtraProps) {
+  const streamingMermaid = useContext(StreamingMermaidContext);
   const code = props.node?.children.find((child) => child.type === "element" && child.tagName === "code");
   if (code?.type === "element") {
     const classes = code.properties.className ?? [];
     const source = literalCode(code);
     if (classes.includes("math-display")) return <MathMarkup source={source} display />;
-    if (classes.includes("language-mermaid")) return <MermaidDiagram source={source.replace(/\n$/, "")} />;
+    if (classes.includes("language-mermaid")) return <MermaidDiagram source={source.replace(/\n$/, "")} streaming={streamingMermaid} />;
   }
   return <MarkdownCodeBlock {...props} />;
 }
@@ -148,7 +206,9 @@ function RichTable({ children, node: _node, sortable = true, ...props }: Compone
             aria-label="Filter table rows"
             className="w-44 bg-transparent text-[12px] outline-none placeholder:text-faint"
           />
-          <span className="text-[11px] text-muted">{visibleRows.length} / {bodyRows.length}</span>
+          <span className="text-[11px] text-muted">
+            {visibleRows.length} / {bodyRows.length}
+          </span>
         </div>
       )}
       <div
@@ -168,7 +228,11 @@ function RichTable({ children, node: _node, sortable = true, ...props }: Compone
             <thead>
               <tr>
                 {headCells.map((cell, idx) => (
-                  <th key={idx} className="cursor-pointer select-none" onClick={() => setSort((s) => s?.col === idx ? { col: idx, dir: s.dir === "asc" ? "desc" : "asc" } : { col: idx, dir: "asc" })}>
+                  <th
+                    key={idx}
+                    className="cursor-pointer select-none"
+                    onClick={() => setSort((s) => (s?.col === idx ? { col: idx, dir: s.dir === "asc" ? "desc" : "asc" } : { col: idx, dir: "asc" }))}
+                  >
                     {isValidElement<{ children?: ReactNode }>(cell) ? cell.props.children : cell}
                     {sort?.col === idx ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
                   </th>
@@ -181,19 +245,156 @@ function RichTable({ children, node: _node, sortable = true, ...props }: Compone
           <table {...props}>{children}</table>
         )}
       </div>
-      {scrollable && <p className="md-table-hint" id={hintId}>Scroll horizontally for more columns.</p>}
+      {scrollable && (
+        <p className="md-table-hint" id={hintId}>
+          Scroll horizontally for more columns.
+        </p>
+      )}
     </div>
   );
 }
 
+function shallowEqualRecord(a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  return aKeys.every((key) => Object.hasOwn(b, key) && Object.is(a[key], b[key]));
+}
+
+type MarkdownBlockProps = {
+  text: string;
+  bots: { slug: string; name: string }[];
+  botsKey: string;
+  renderers: Components;
+  transformUrl: NonNullable<Options["urlTransform"]>;
+  stabilize: boolean;
+};
+
+const MarkdownBlock = memo(
+  function MarkdownBlock({ text, bots, renderers, transformUrl, stabilize }: MarkdownBlockProps) {
+    const unclosedMermaid = stabilize && hasUnclosedCodeFence(text)?.lang === "mermaid";
+    const content = useMemo(() => (stabilize ? stabilizeIncompleteMarkdown(text) : text), [text, stabilize]);
+    const plugins = useMemo(
+      () => [[remarkGfm, { singleTilde: false }], [remarkMath, { backslashDelimiters: true }], remarkProse, [remarkBotLinks, { bots }]] as Options["remarkPlugins"],
+      [bots],
+    );
+    const rendered = (
+      <ReactMarkdown skipHtml remarkPlugins={plugins} components={renderers} urlTransform={transformUrl}>
+        {content}
+      </ReactMarkdown>
+    );
+    return <StreamingMermaidContext value={unclosedMermaid}>{rendered}</StreamingMermaidContext>;
+  },
+  (prev, next) =>
+    prev.text === next.text &&
+    prev.stabilize === next.stabilize &&
+    prev.botsKey === next.botsKey &&
+    prev.renderers === next.renderers &&
+    prev.transformUrl === next.transformUrl,
+);
+
 /** Drop-in message renderer. Caller retains workspace/link/image navigation. */
-export function RichMarkdown({ children, bots = [], components, urlTransform, sortableTables = true }: RichMarkdownProps) {
-  const table = useMemo(() => (props: ComponentPropsWithoutRef<"table"> & ExtraProps) => <RichTable {...props} sortable={sortableTables} />, [sortableTables]);
-  const renderers = useMemo(() => ({ table, ...components, pre: RichPre, code: RichCode }), [table, components]);
-  return <ReactMarkdown
-    skipHtml
-    remarkPlugins={[[remarkGfm, { singleTilde: false }], [remarkMath, { backslashDelimiters: true }], remarkProse, [remarkBotLinks, { bots }]]}
-    components={renderers}
-    urlTransform={urlTransform ?? ((url) => parseThreadLink(url) || url.startsWith("bot:") ? url : defaultUrlTransform(url))}
-  >{children}</ReactMarkdown>;
+export function RichMarkdown({
+  children,
+  bots = EMPTY_BOTS,
+  components,
+  urlTransform,
+  sortableTables = true,
+  isAnimating = false,
+  parseIncompleteMarkdown = isAnimating,
+}: RichMarkdownProps) {
+  const botsKey = useMemo(() => (bots.length ? JSON.stringify(bots) : ""), [bots]);
+  const stableBots = useMemo(() => bots, [botsKey]);
+
+  const stableComponentsRef = useRef(components);
+  if (!shallowEqualRecord(stableComponentsRef.current as Record<string, unknown> | undefined, components as Record<string, unknown> | undefined)) {
+    stableComponentsRef.current = components;
+  }
+  const stableComponents = stableComponentsRef.current;
+
+  const table = useMemo(
+    () => (props: ComponentPropsWithoutRef<"table"> & ExtraProps) => <RichTable {...props} sortable={sortableTables} />,
+    [sortableTables],
+  );
+
+  const linkRenderer = useMemo(() => {
+    const CustomA = stableComponents?.a;
+    return function RichLink({ href, children: linkChildren, node, ...rest }: ComponentPropsWithoutRef<"a"> & ExtraProps) {
+      if (href === INCOMPLETE_LINK_URL) {
+        return (
+          <span className="md-link md-link-pending" data-incomplete-link="true">
+            {linkChildren}
+          </span>
+        );
+      }
+      if (CustomA) {
+        const Anchor = CustomA as ElementType;
+        return typeof CustomA === "string"
+          ? <Anchor {...rest} href={href}>{linkChildren}</Anchor>
+          : <Anchor {...rest} node={node} href={href}>{linkChildren}</Anchor>;
+      }
+      return (
+        <a {...rest} href={href}>
+          {linkChildren}
+        </a>
+      );
+    };
+  }, [stableComponents?.a]);
+
+  const imageRenderer = useMemo(() => {
+    const CustomImg = stableComponents?.img;
+    return function RichImage({ src, alt, node, ...rest }: ComponentPropsWithoutRef<"img"> & ExtraProps) {
+      if (src === INCOMPLETE_IMAGE_URL) {
+        return (
+          <span className="md-image-pending" data-incomplete-image="true">
+            {alt || "Loading image…"}
+          </span>
+        );
+      }
+      if (CustomImg) {
+        const Img = CustomImg as ElementType;
+        return typeof CustomImg === "string"
+          ? <Img {...rest} src={src} alt={alt} />
+          : <Img {...rest} node={node} src={src} alt={alt} />;
+      }
+      return <img {...rest} src={src} alt={alt} />;
+    };
+  }, [stableComponents?.img]);
+
+  const renderers = useMemo<Components>(
+    () => ({
+      table,
+      ...stableComponents,
+      a: linkRenderer,
+      img: imageRenderer,
+      pre: RichPre,
+      code: RichCode,
+    }),
+    [table, stableComponents, linkRenderer, imageRenderer],
+  );
+
+  const transformUrl = useMemo<NonNullable<Options["urlTransform"]>>(() => {
+    const base = urlTransform ?? DEFAULT_URL_TRANSFORM;
+    return (url, key, node) => (url === INCOMPLETE_LINK_URL || url === INCOMPLETE_IMAGE_URL ? url : base(url, key, node));
+  }, [urlTransform]);
+
+  const blocks = useMemo(() => markdownBlocks(children), [children]);
+  const shouldStabilize = Boolean(parseIncompleteMarkdown);
+
+  return (
+    <>
+      {blocks.map((block, index) => (
+        <MarkdownBlock
+          key={index}
+          text={block}
+          bots={stableBots}
+          botsKey={botsKey}
+          renderers={renderers}
+          transformUrl={transformUrl}
+          stabilize={shouldStabilize && index === blocks.length - 1}
+        />
+      ))}
+    </>
+  );
 }
