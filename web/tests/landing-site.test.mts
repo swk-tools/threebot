@@ -3,7 +3,7 @@
 // the workflow publishes. Reads the files only; nothing is built or served.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { landingPath } from '../../server/exposure.mts';
 
@@ -112,7 +112,13 @@ test('the landing page leads with Download and shows the GitHub star count in th
 
 test('the sitemap and robots.txt list every page', () => {
   const urls = [...read('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  assert.deepEqual(urls.sort(), [...Object.keys(PAGES), 'https://threebot.dev/llms.txt', 'https://threebot.dev/llms-full.txt'].sort());
+  const docGuideUrls = readdirSync(site + 'docs', { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(`${site}docs/${entry.name}/index.html`))
+    .map((entry) => `https://threebot.dev/docs/${entry.name}/`);
+  assert.deepEqual(
+    urls.sort(),
+    [...Object.keys(PAGES), ...docGuideUrls, 'https://threebot.dev/llms.txt', 'https://threebot.dev/llms-full.txt'].sort(),
+  );
   const robots = read('robots.txt');
   assert.match(robots, /^Allow: \/$/m);
   assert.match(robots, /^Sitemap: https:\/\/threebot\.dev\/sitemap\.xml$/m);
