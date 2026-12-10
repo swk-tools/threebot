@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { effortDescriptor, effortIndex, fastDescriptor, permissionIndex, PERMISSION_STEPS, selectionWithEffort, sliderHue, withOption } from "../src/lib/effortPicker.ts";
+import { effortDescriptor, effortIndex, fastSwitch, permissionIndex, PERMISSION_STEPS, selectionWithEffort, sliderHue, withOption } from "../src/lib/effortPicker.ts";
 import type { ProviderModel } from "../src/lib/types.ts";
 
 const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
@@ -51,7 +51,11 @@ test("an effort the model does not offer is ignored", () => {
 test("withOption replaces one option and fast mode is found", () => {
   const next = withOption({ instanceId: "codex", model: "sol", options: [{ id: "fastMode", value: false }] }, "fastMode", true);
   assert.deepEqual(next.options, [{ id: "fastMode", value: true }]);
-  assert.equal(fastDescriptor(model("sol"), next.options)?.currentValue, true);
+  assert.equal(fastSwitch(model("sol"), next.options)?.on, true);
+  // Codex says Fast with its service tier.
+  const tiered = { slug: "luna", name: "luna", capabilities: { optionDescriptors: [{ id: "serviceTier", label: "Speed", type: "select", options: [{ id: "default", label: "Standard" }, { id: "priority", label: "Fast" }] }] } } as ProviderModel;
+  assert.deepEqual(fastSwitch(tiered, [{ id: "serviceTier", value: "priority" }]), { id: "serviceTier", on: true, onValue: "priority", offValue: "default" });
+  assert.equal(fastSwitch(tiered, [])?.on, false);
 });
 
 test("permissions run from least to most access", () => {

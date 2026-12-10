@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEv
 import {
   effortDescriptor,
   effortIndex,
-  fastDescriptor,
+  fastSwitch,
   PERMISSION_STEPS,
   permissionIndex,
   selectionWithEffort,
@@ -47,13 +47,17 @@ export function ComposerModelPicker({ value, onModel, runtimeMode, onRuntimeMode
   const model = provider?.models.find((m) => m.slug === value?.model);
   const effort = effortDescriptor(model, value?.options);
   const effortLabel = effort?.options[effortIndex(effort)]?.label;
-  const fast = fastDescriptor(model, value?.options)?.currentValue === true;
+  const fast = fastSwitch(model, value?.options)?.on === true;
   const permission = PERMISSION_STEPS[permissionIndex(runtimeMode)];
   const PermissionIcon = permission ? PERMISSION_ICONS[permission.mode] : Lock;
+  // Closing returns focus to the chip that opened the popover, so keyboard users don't land on the page.
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const close = () => { setOpen(false); opener.current?.focus({ preventScroll: true }); };
 
   useEffect(() => {
     if (!open) return;
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); setOpen(false); } };
+    // The "All options" sheet on top handles its own Escape.
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector("[data-bot-modal]")) { event.stopPropagation(); close(); } };
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
   }, [open]);
@@ -65,7 +69,7 @@ export function ComposerModelPicker({ value, onModel, runtimeMode, onRuntimeMode
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open === "models"}
-        onClick={() => setOpen((current) => current === "models" ? false : "models")}
+        onClick={(event) => { opener.current = event.currentTarget; setOpen((current) => current === "models" ? false : "models"); }}
         className="flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
       >
         {provider && <ProviderInstanceIcon driver={provider.driver} displayName={provider.displayName} className="size-3.5 shrink-0" iconClassName="size-3.5" />}
@@ -80,7 +84,7 @@ export function ComposerModelPicker({ value, onModel, runtimeMode, onRuntimeMode
           disabled={disabled}
           aria-haspopup="dialog"
           aria-expanded={open === "permissions"}
-          onClick={() => setOpen((current) => current === "permissions" ? false : "permissions")}
+          onClick={(event) => { opener.current = event.currentTarget; setOpen((current) => current === "permissions" ? false : "permissions"); }}
           className="ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
         >
           <PermissionIcon size={13} aria-hidden="true" className={permissionTint(permission.mode)} />
@@ -89,7 +93,7 @@ export function ComposerModelPicker({ value, onModel, runtimeMode, onRuntimeMode
         </button>
       )}
       {open && <>
-        <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+        <div className="fixed inset-0 z-40" onClick={close} />
         <ModelPopover
           providers={providers}
           value={value}
@@ -98,7 +102,7 @@ export function ComposerModelPicker({ value, onModel, runtimeMode, onRuntimeMode
           onRuntimeMode={onRuntimeMode}
           permissionsOpen={open === "permissions"}
           onPermissionsOpen={(show) => setOpen(show ? "permissions" : "models")}
-          onClose={() => setOpen(false)}
+          onClose={close}
           mobile={mobile}
         />
       </>}
@@ -128,7 +132,7 @@ function ModelPopover({ providers, value, onModel, runtimeMode, onRuntimeMode, p
   const currentProvider = providers.find((p) => p.instanceId === value?.instanceId);
   const currentModel = currentProvider?.models.find((m) => m.slug === value?.model);
   const effort = effortDescriptor(currentModel, value?.options);
-  const fast = fastDescriptor(currentModel, value?.options);
+  const fast = fastSwitch(currentModel, value?.options);
   const permission = permissionIndex(runtimeMode);
 
   const toggleFavorite = (key: string) => setFavorites((prev) => {
@@ -154,7 +158,7 @@ function ModelPopover({ providers, value, onModel, runtimeMode, onRuntimeMode, p
     <div
       role="dialog"
       aria-label="Model and effort"
-      className="composer-model-popover pop-in absolute bottom-full left-1.5 z-50 mb-1 flex max-h-[min(560px,70vh)] w-[380px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-2xl border border-line bg-elevated shadow-[var(--shadow-pop)]"
+      className="composer-model-popover pop-in absolute bottom-full left-1.5 z-50 mb-1 flex max-h-[min(560px,70vh)] w-[380px] max-w-[calc(100%-0.75rem)] flex-col overflow-hidden rounded-2xl border border-line bg-elevated shadow-[var(--shadow-pop)]"
     >
       <label className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
       <Search size={14} aria-hidden="true" className="shrink-0 text-muted" />
@@ -224,18 +228,19 @@ function ModelPopover({ providers, value, onModel, runtimeMode, onRuntimeMode, p
         {fast && value && (
           <button
             type="button"
-            aria-pressed={fast.currentValue === true}
+            aria-pressed={fast.on}
             title={fast.description ?? "2x speed, increased usage"}
-            onClick={() => onModel(withOption(value, fast.id, fast.currentValue !== true))}
-            className={clsx("flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] transition-colors", fast.currentValue === true ? "bg-amber-400/15 text-amber-500" : "bg-hover text-muted hover:text-fg")}
+            onClick={() => onModel(withOption(value, fast.id, fast.on ? fast.offValue : fast.onValue))}
+            className={clsx("flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] transition-colors", fast.on ? "bg-amber-400/15 text-amber-500" : "bg-hover text-muted hover:text-fg")}
           >
-            <Zap size={13} className={fast.currentValue === true ? "fill-current" : ""} /> Fast
+            <Zap size={13} className={fast.on ? "fill-current" : ""} /> Fast
           </button>
         )}
         <ModelPicker
           value={value}
           onChange={onModel}
           title="Model options"
+          onClose={() => setFavorites(readFavoriteKeys())}
           trigger={(openSheet) => (
             <button type="button" onClick={openSheet} className="flex h-7 items-center gap-1 rounded-lg bg-hover px-2 text-[12px] text-muted hover:text-fg">
               <SlidersHorizontal size={13} /> All options

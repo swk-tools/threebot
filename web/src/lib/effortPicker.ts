@@ -9,9 +9,18 @@ export function effortDescriptor(model: ProviderModel | null | undefined, option
   return selectDescriptors.find((d) => REASONING_SELECT_DESCRIPTOR_IDS.has(d.id) && d.options.length > 1) ?? null;
 }
 
-/** The model's Fast switch, when it has one. */
-export function fastDescriptor(model: ProviderModel | null | undefined, options?: ReadonlyArray<ProviderOptionSelection> | null): BooleanDescriptor | null {
-  return getSelectedTraits(model, options).booleanDescriptors.find((d) => d.id === "fastMode") ?? null;
+export type FastSwitch = { id: string; on: boolean; onValue: string | boolean; offValue: string | boolean; description?: string };
+
+/** The model's Fast switch, when it has one: a `fastMode` flag, or Codex's `serviceTier` with a Fast tier. */
+export function fastSwitch(model: ProviderModel | null | undefined, options?: ReadonlyArray<ProviderOptionSelection> | null): FastSwitch | null {
+  const { booleanDescriptors, selectDescriptors } = getSelectedTraits(model, options);
+  const flag: BooleanDescriptor | undefined = booleanDescriptors.find((d) => d.id === "fastMode");
+  if (flag) return { id: flag.id, on: flag.currentValue === true, onValue: true, offValue: false, description: flag.description };
+  const tier = selectDescriptors.find((d) => d.id === "serviceTier");
+  const fast = tier?.options.find((o) => o.label === "Fast");
+  const standard = tier?.options.find((o) => o.id === "default") ?? tier?.options.find((o) => o.isDefault);
+  if (!tier || !fast || !standard) return null;
+  return { id: tier.id, on: (tier.currentValue ?? standard.id) !== standard.id, onValue: fast.id, offValue: standard.id };
 }
 
 /** Index of the effort the descriptor resolves to, or -1. */

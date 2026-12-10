@@ -72,9 +72,11 @@ export type ModelConfirmStep = {
   onConfirm: (selection: ModelSelection) => Promise<void>;
 };
 
-export function ModelPicker({ value, onChange, trigger, triggerRef, triggerClassName, describedBy, title = "Model", note, confirmStep }: {
+export function ModelPicker({ value, onChange, onClose, trigger, triggerRef, triggerClassName, describedBy, title = "Model", note, confirmStep }: {
   value: ModelSelection | null;
   onChange: (selection: ModelSelection) => void;
+  /** Runs when the sheet closes (favorites may have changed). */
+  onClose?: () => void;
   /** Replaces the default trigger. Call `open` to show the sheet. */
   trigger?: (open: () => void) => ReactNode;
   triggerRef?: Ref<HTMLButtonElement>;
@@ -95,7 +97,7 @@ export function ModelPicker({ value, onChange, trigger, triggerRef, triggerClass
         <ChevronRight size={15} className="go" />
       </button>
     )}
-    {open && <ModelSheet providers={providers} value={value} onChange={onChange} onClose={() => setOpen(false)} title={title} note={note} confirmStep={confirmStep} />}
+    {open && <ModelSheet providers={providers} value={value} onChange={onChange} onClose={() => { setOpen(false); onClose?.(); }} title={title} note={note} confirmStep={confirmStep} />}
   </>;
 }
 
