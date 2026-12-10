@@ -1,4 +1,4 @@
-﻿# Install Threebot on Windows:  irm https://raw.githubusercontent.com/swk-tools/threebot/main/install.ps1 | iex
+# Install Threebot on Windows:  irm https://raw.githubusercontent.com/swk-tools/threebot/main/install.ps1 | iex
 # (Or download Threebot-Setup-<version>.exe from the releases for a one-click install.)
 # Downloads a release, checks its SHA-256, installs it in %THREEBOT_HOME%\runtime\versions.
 $ErrorActionPreference = "Stop"
@@ -84,7 +84,7 @@ set THREEBOT_HOME=$HomeDir
   if (($env:Path -split ';') -notcontains $BinDir) { $env:Path = "$BinDir;$env:Path" }
   Say ""
   Say "Threebot $Version is installed."
-  Say "Next: run `threebot up` — it installs T3 Code automatically if needed, starts Threebot in the background, and guides you through setting up an AI provider."
+  Say "Next: run ``threebot up`` - it installs T3 Code automatically if needed, starts Threebot in the background, and guides you through setting up an AI provider."
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

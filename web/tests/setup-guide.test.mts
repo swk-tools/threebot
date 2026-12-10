@@ -165,6 +165,19 @@ test("buildProviderGuides ranks ready providers first and adapts install command
   const mac = app.buildProviderGuides(providers, "darwin");
   const claudeMac = mac.find((g: any) => g.driver === "claudeAgent");
   assert.match(claudeMac.steps[0].command, /install\.sh/);
+
+  assert.equal(mac.find((g: any) => g.driver === "codex").steps[1].command, "codex login");
+});
+
+test("buildProviderGuides gives terminal-only sign-in steps on a headless server", () => {
+  const guides = app.buildProviderGuides([], "linux", { headless: true });
+  const codex = guides.find((g: any) => g.driver === "codex");
+  assert.equal(codex.steps[1].command, "codex login --device-auth");
+  assert.match(codex.steps[1].note, /codex login --with-api-key/);
+  const claude = guides.find((g: any) => g.driver === "claudeAgent");
+  assert.equal(claude.steps[1].command, "claude auth login");
+  assert.match(claude.steps[1].note, /sign-in link/);
+  assert.match(guides.find((g: any) => g.driver === "antigravity").steps[0].note, /without a desktop/);
 });
 
 test("boots into T3 Code setup when needsT3Setup is true and advances after POST /api/setup/t3", async () => {

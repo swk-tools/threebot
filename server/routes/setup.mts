@@ -1,6 +1,6 @@
 // Local-only guided setup endpoints for installing/starting T3 Code and activating the local bridge.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { findT3, probeT3, setupT3, type T3SetupDeps, type T3SetupStep } from "../t3-setup.mts";
+import { findT3, isHeadless, probeT3, setupT3, type T3SetupDeps, type T3SetupStep } from "../t3-setup.mts";
 import type { SendFn } from "./router.mts";
 
 export type SetupTaskState = {
@@ -8,6 +8,8 @@ export type SetupTaskState = {
   step: T3SetupStep | null;
   message: string | null;
   error: string | null;
+  /** Setup finished and saved the token, but T3 Code isn't running yet. */
+  warning: string | null;
 };
 
 export type SetupStatus = {
@@ -19,6 +21,8 @@ export type SetupStatus = {
   t3Reachable: boolean;
   t3Version: string | null;
   platform: NodeJS.Platform;
+  /** No graphical desktop on the Threebot machine: provider sign-in has to happen from a terminal. */
+  headless: boolean;
   task: SetupTaskState;
 };
 
@@ -47,7 +51,7 @@ export function createSetupRoutes({
   platform?: NodeJS.Platform;
   deps?: T3SetupDeps;
 }) {
-  let task: SetupTaskState = { state: "idle", step: null, message: null, error: null };
+  let task: SetupTaskState = { state: "idle", step: null, message: null, error: null, warning: null };
   let running: Promise<void> | null = null;
 
   function notify() {
@@ -67,13 +71,14 @@ export function createSetupRoutes({
       t3Reachable: probed.reachable,
       t3Version: probed.version,
       platform,
+      headless: deps.headless ?? isHeadless({ platform, env: deps.env }),
       task: { ...task },
     };
   }
 
   function startSetup() {
     if (running) return running;
-    task = { state: "running", step: "checking", message: "Checking for T3 Code…", error: null };
+    task = { state: "running", step: "checking", message: "Checking for T3 Code…", error: null, warning: null };
     notify();
     const job = (async () => {
       try {
@@ -83,16 +88,18 @@ export function createSetupRoutes({
           installIfMissing: true,
           deps: { platform, ...deps },
           onProgress: (step, message) => {
-            task = { state: "running", step, message, error: null };
+            task = { state: "running", step, message, error: null, warning: null };
             notify();
           },
         });
         await activateToken(result.token);
-        task = { state: "done", step: "ready", message: "Connected to T3 Code.", error: null };
+        task = result.warning
+          ? { state: "done", step: "ready", message: "Saved the T3 token. T3 Code isn't running yet.", error: null, warning: result.warning }
+          : { state: "done", step: "ready", message: "Connected to T3 Code.", error: null, warning: null };
         notify();
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        task = { state: "error", step: task.step, message: null, error: message };
+        task = { state: "error", step: task.step, message: null, error: message, warning: null };
         notify();
       }
     })().finally(() => {
@@ -118,7 +125,7 @@ export function createSetupRoutes({
         return true;
       }
       if (hasLocalToken() && (await probeT3(t3Url, { fetchImpl: deps.fetchImpl })).reachable) {
-        task = { state: "done", step: "ready", message: "Connected to T3 Code.", error: null };
+        task = { state: "done", step: "ready", message: "Connected to T3 Code.", error: null, warning: null };
         send(res, 200, await statusFor(req), { "cache-control": "no-store" });
         return true;
       }

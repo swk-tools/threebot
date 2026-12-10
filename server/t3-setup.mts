@@ -1,7 +1,8 @@
 // On-demand T3 Code discovery, headless installation, service startup, and token issuance.
 // Reuses T3 Code's official standalone installer (https://t3.codes/install.sh | install.ps1),
 // which unpacks into ~/.t3/runtime/versions/<version> with no Node/npm dependency.
-import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +10,8 @@ import { run } from "./release.mts";
 
 export const T3_INSTALL_SH_URL = "https://t3.codes/install.sh";
 export const T3_INSTALL_PS1_URL = "https://t3.codes/install.ps1";
+/** A stalled installer download must not leave setup "running" forever. */
+export const T3_INSTALL_TIMEOUT_MS = 5 * 60_000;
 
 export type T3ProbeResult =
   | { reachable: true; environmentId: string | null; label: string | null; version: string | null }
@@ -26,7 +29,21 @@ export type T3SetupDeps = {
   sleep?: (ms: number) => Promise<void>;
   /** Override for tests or mirrors. */
   installScriptUrl?: string;
+  installTimeoutMs?: number;
+  /** Starts `t3 serve` detached when the background service can't be installed (containers, no user systemd). */
+  spawnDetached?: (command: string, args: string[], options: { env: NodeJS.ProcessEnv; logFile: string }) => void;
+  /** How long to wait for T3 to answer after starting it. */
+  startWaitMs?: number;
+  /** Where a detached `t3 serve` writes its output. */
+  serveLogFile?: string;
+  /** True when this machine has no graphical desktop (headless Linux, SSH-only VPS, containers). */
+  headless?: boolean;
 };
+
+/** True on Linux without a display server: a VPS, container or SSH-only box where nobody can click through a desktop sign-in. */
+export function isHeadless({ platform = process.platform, env = process.env }: Pick<T3SetupDeps, "platform" | "env"> = {}): boolean {
+  return platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY;
+}
 
 export type T3ProviderSummary = {
   instanceId?: unknown;
@@ -157,13 +174,23 @@ export async function installT3(deps: T3SetupDeps = {}): Promise<string> {
   const dir = await fs.mkdtemp(path.join(tmpdir(), "threebot-t3-install-"));
   const file = path.join(dir, platform === "win32" ? "install-t3.ps1" : "install-t3.sh");
   const childEnv: NodeJS.ProcessEnv = { ...env, NO_COLOR: "1", TERM: "dumb" };
+  const timeoutMs = deps.installTimeoutMs ?? T3_INSTALL_TIMEOUT_MS;
+  // Aborting kills the installer and rejects right away, even if a grandchild (curl) still holds its output open.
+  const signal = AbortSignal.timeout(timeoutMs);
   try {
     await fs.writeFile(file, script, { mode: 0o700 });
+    const options = { env: childEnv, signal, killSignal: "SIGKILL" as const };
     if (platform === "win32") {
-      await runImpl("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { env: childEnv });
+      await runImpl("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], options);
     } else {
-      await runImpl("sh", [file], { env: childEnv });
+      await runImpl("sh", [file], options);
     }
+  } catch (error) {
+    if (signal.aborted) {
+      const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
+      throw new Error(`The T3 Code installer didn't finish within ${minutes} minute${minutes === 1 ? "" : "s"}. Check this machine's internet connection and try again, or install it yourself from https://t3.codes.`);
+    }
+    throw error;
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -175,7 +202,47 @@ export async function installT3(deps: T3SetupDeps = {}): Promise<string> {
   return installed;
 }
 
-/** Ensure T3 Code is running locally; installs its user background service if not already reachable. */
+/** `t3 serve` flags that make it listen where `t3Url` points (only flags `t3 serve --help` lists). */
+export function serveArgsFor(t3Url: string): string[] {
+  const args = ["serve", "--no-browser"];
+  try {
+    const parsed = new URL(t3Url);
+    const host = parsed.hostname.replace(/^\[|\]$/g, "");
+    args.push("--host", host === "localhost" ? "127.0.0.1" : host);
+    if (parsed.port) args.push("--port", parsed.port);
+  } catch {
+    // Unparseable URLs keep T3's own defaults.
+  }
+  return args;
+}
+
+/** Start a command that outlives this process, with its output in `logFile`. */
+export function spawnDetached(command: string, args: string[], { env, logFile }: { env: NodeJS.ProcessEnv; logFile: string }): void {
+  mkdirSync(path.dirname(logFile), { recursive: true });
+  const out = openSync(logFile, "a");
+  try {
+    // Windows starts .cmd launchers (T3 Desktop's t3.cmd) only through cmd.exe.
+    const viaCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(command);
+    const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+    const child = viaCmd
+      ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${[command, ...args].map(quote).join(" ")}"`], {
+        detached: true, stdio: ["ignore", out, out], env, cwd: homedir(), windowsHide: true, windowsVerbatimArguments: true,
+      })
+      : spawn(command, args, { detached: true, stdio: ["ignore", out, out], env, cwd: homedir(), windowsHide: true });
+    // A missing binary surfaces as an unreachable T3 below, not as an unhandled error that ends the gateway.
+    child.on("error", () => {});
+    child.unref();
+  } finally {
+    closeSync(out);
+  }
+}
+
+export type StartT3Result = T3ProbeResult & { started: boolean; method: "already-running" | "service" | "serve" };
+
+/**
+ * Ensure T3 Code is running locally. Installs its user background service; where that isn't possible
+ * (Docker, a VPS without user systemd or D-Bus), starts a detached `t3 serve` instead.
+ */
 export async function startT3Service(
   t3Path: string,
   t3Url: string,
@@ -186,28 +253,52 @@ export async function startT3Service(
     waitMs = 25_000,
     pollMs = 1_000,
     env = process.env,
-  }: Pick<T3SetupDeps, "runImpl" | "fetchImpl" | "sleep" | "env"> & { waitMs?: number; pollMs?: number } = {},
-): Promise<T3ProbeResult & { started: boolean }> {
+    spawnDetached: spawnImpl = spawnDetached,
+    serveLogFile = path.join(tmpdir(), "threebot-t3-serve.log"),
+  }: Pick<T3SetupDeps, "runImpl" | "fetchImpl" | "sleep" | "env" | "spawnDetached" | "serveLogFile"> & { waitMs?: number; pollMs?: number } = {},
+): Promise<StartT3Result> {
   const initial = await probeT3(t3Url, { fetchImpl });
-  if (initial.reachable) return { ...initial, started: false };
+  if (initial.reachable) return { ...initial, started: false, method: "already-running" };
+  const childEnv = { ...env, NO_COLOR: "1", TERM: "dumb" };
+
+  const waitUntilReachable = async () => {
+    const deadline = Date.now() + waitMs;
+    while (Date.now() < deadline) {
+      const probed = await probeT3(t3Url, { fetchImpl });
+      if (probed.reachable) return probed;
+      await sleep(pollMs);
+    }
+    return null;
+  };
 
   let serviceError: unknown = null;
   try {
-    await runImpl(t3Path, ["service", "install"], { env: { ...env, NO_COLOR: "1", TERM: "dumb" } });
+    await runImpl(t3Path, ["service", "install"], { env: childEnv });
   } catch (error) {
     serviceError = error;
   }
-
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    const probed = await probeT3(t3Url, { fetchImpl });
-    if (probed.reachable) return { ...probed, started: true };
-    if (serviceError) break;
-    await sleep(pollMs);
+  if (!serviceError) {
+    const probed = await waitUntilReachable();
+    if (probed) return { ...probed, started: true, method: "service" };
+    // The service installed but is slow or broken; a second server here would fight it for the port.
+    throw new Error(`T3 Code's background service was installed but didn't answer at ${t3Url}. Check it with \`t3 service status\`, or open the T3 Code desktop app.`);
   }
 
-  const reason = serviceError instanceof Error ? ` (${serviceError.message})` : "";
-  throw new Error(`T3 Code was installed, but didn't start at ${t3Url}${reason}. Start it with \`t3 serve\` or open the T3 Code desktop app, then retry.`);
+  // No working user service manager (Docker, a VPS without user systemd or D-Bus): run `t3 serve` in the background for now.
+  let serveError: unknown = null;
+  try {
+    spawnImpl(t3Path, serveArgsFor(t3Url), { env: childEnv, logFile: serveLogFile });
+  } catch (error) {
+    serveError = error;
+  }
+  if (!serveError) {
+    const probed = await waitUntilReachable();
+    if (probed) return { ...probed, started: true, method: "serve" };
+  }
+
+  const reasons = [serviceError, serveError].filter((e): e is Error => e instanceof Error).map((e) => e.message);
+  const reason = reasons.length ? ` (${reasons.join("; ")})` : "";
+  throw new Error(`T3 Code didn't start at ${t3Url}${reason}. Start it with \`t3 serve\` (output so far: ${serveLogFile}) or open the T3 Code desktop app.`);
 }
 
 /** Ask the local `t3` CLI for a long-lived Threebot session token and write it with 0600 permissions. */
@@ -223,6 +314,8 @@ export async function issueT3Token(
   if (!token) throw new Error("`t3` didn't return a session token.");
   await fs.mkdir(path.dirname(tokenFile), { recursive: true });
   await fs.writeFile(tokenFile, token + "\n", { mode: 0o600 });
+  // `mode` only applies when the file is created; tighten a token file an older setup left readable.
+  await fs.chmod(tokenFile, 0o600).catch(() => {});
   return token;
 }
 
@@ -231,25 +324,36 @@ export type SetupT3Result = {
   token: string;
   installed: boolean;
   started: boolean;
+  /** How T3 was started on this run, if it was. */
+  method: StartT3Result["method"] | null;
+  /** Whether T3 Code answered at the end of setup. */
+  reachable: boolean;
   version: string | null;
+  /** Set when the token was saved but T3 Code isn't running yet. */
+  warning: string | null;
 };
 
 /**
  * Full guided setup for a local T3 Code backend:
  * 1. Find `t3` (or download & install it if missing and `installIfMissing` is true)
- * 2. Start T3's background service if `t3Url` is local and not already answering
- * 3. Issue a Threebot session token and save it to `tokenFile`
+ * 2. Start T3 if `t3Url` is local, not answering, and `startIfStopped` is true: its background
+ *    service, else a detached `t3 serve` (containers and VPSes without user systemd)
+ * 3. Issue a Threebot session token and save it to `tokenFile`. `t3 auth session issue` works
+ *    while T3 is stopped, so a failed start still saves the token and reports a warning.
  */
 export async function setupT3({
   t3Url,
   tokenFile,
   installIfMissing = true,
+  startIfStopped = true,
   onProgress = () => {},
   deps = {},
 }: {
   t3Url: string;
   tokenFile: string;
   installIfMissing?: boolean;
+  /** False for people who run T3 Desktop or their own `t3 serve` and don't want a T3 background service. */
+  startIfStopped?: boolean;
   onProgress?: (step: T3SetupStep, message: string) => void;
   deps?: T3SetupDeps;
 }): Promise<SetupT3Result> {
@@ -269,24 +373,41 @@ export async function setupT3({
   }
 
   let started = false;
-  let version: string | null = null;
-  if (isLoopbackT3Url(t3Url)) {
-    const probed = await probeT3(t3Url, { fetchImpl: deps.fetchImpl });
-    if (probed.reachable) {
-      version = probed.version;
-    } else {
+  let method: SetupT3Result["method"] = null;
+  let warning: string | null = null;
+  const probed = await probeT3(t3Url, { fetchImpl: deps.fetchImpl });
+  let reachable = probed.reachable;
+  let version = probed.version;
+  if (!reachable && isLoopbackT3Url(t3Url)) {
+    if (startIfStopped) {
       onProgress("starting", "Starting the T3 Code background service…");
-      const result = await startT3Service(t3Path, t3Url, deps);
-      started = result.started;
-      version = result.version;
+      try {
+        const result = await startT3Service(t3Path, t3Url, {
+          ...deps,
+          waitMs: deps.startWaitMs,
+          serveLogFile: deps.serveLogFile ?? path.join(path.dirname(tokenFile), "logs", "t3-serve.log"),
+        });
+        started = result.started;
+        method = result.method;
+        reachable = result.reachable;
+        version = result.version;
+      } catch (error) {
+        warning = error instanceof Error ? error.message : String(error);
+      }
+    } else {
+      warning = `T3 Code doesn't answer at ${t3Url}. Open the T3 Code desktop app or run \`t3 serve\` before creating Bots.`;
     }
-  } else {
-    const probed = await probeT3(t3Url, { fetchImpl: deps.fetchImpl });
-    version = probed.version;
   }
 
   onProgress("token", "Connecting Threebot to T3 Code…");
-  const token = await issueT3Token(t3Path, tokenFile, deps);
-  onProgress("ready", "Connected to T3 Code.");
-  return { t3Path, token, installed, started, version };
+  let token: string;
+  try {
+    token = await issueT3Token(t3Path, tokenFile, deps);
+  } catch (error) {
+    if (!warning) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${warning} Threebot also couldn't get a T3 token: ${message}`);
+  }
+  onProgress("ready", warning ? "Saved the T3 token. T3 Code isn't running yet." : "Connected to T3 Code.");
+  return { t3Path, token, installed, started, method, reachable, version, warning };
 }

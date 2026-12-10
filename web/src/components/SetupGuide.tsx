@@ -118,7 +118,24 @@ function ProviderCard({ guide, expanded, onToggle, t3Url }: { guide: ProviderGui
   );
 }
 
-export function ProviderSetupBody({ platform: serverPlatform, t3Url, onDone }: { platform?: string | null; t3Url?: string | null; onDone?: () => void }) {
+/** Remote-friendly hints for a Threebot machine with no desktop (headless Linux, a VPS, a container). */
+function HeadlessHint() {
+  return (
+    <div className="rounded-2xl border border-line bg-card px-4 py-3 text-[12.5px] text-muted">
+      <div className="flex items-center gap-1.5 font-medium text-fg">
+        <Terminal size={14} aria-hidden="true" /> This machine has no desktop
+      </div>
+      <p className="mt-1">
+        Run the commands below in an SSH session on the machine running Threebot. Sign-in links can be opened on your phone or laptop,
+        and API keys work too. To open Threebot from your computer, tunnel it over SSH:
+      </p>
+      <CopyCommand command="ssh -L 3780:127.0.0.1:3780 you@your-server" />
+      <p className="mt-1">Then open http://127.0.0.1:3780 on your computer, or run <code>threebot tailscale on</code> on the server.</p>
+    </div>
+  );
+}
+
+export function ProviderSetupBody({ platform: serverPlatform, t3Url, headless = false, onDone }: { platform?: string | null; t3Url?: string | null; headless?: boolean; onDone?: () => void }) {
   const providers = useApp((s) => s.providers);
   const allProviders = useApp((s) => s.allProviders);
   const settings = useApp((s) => s.settings);
@@ -126,7 +143,7 @@ export function ProviderSetupBody({ platform: serverPlatform, t3Url, onDone }: {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const platform = detectSetupPlatform(serverPlatform);
-  const guides = useMemo(() => buildProviderGuides(allProviders, platform), [allProviders, platform]);
+  const guides = useMemo(() => buildProviderGuides(allProviders, platform, { headless }), [allProviders, platform, headless]);
 
   // Expand the first actionable provider card automatically when none are ready yet.
   useEffect(() => {
@@ -172,6 +189,8 @@ export function ProviderSetupBody({ platform: serverPlatform, t3Url, onDone }: {
           {checking ? "Checking…" : "Check providers"}
         </Pill>
       </div>
+
+      {headless && <HeadlessHint />}
 
       <div className="space-y-2">
         {guides.map((guide) => (
@@ -219,7 +238,7 @@ export function ProviderSetupDialog() {
   return (
     <Modal onClose={close} title="Set up an AI provider" className="w-[560px] max-w-full">
       <div className="dialog-body p-4">
-        <ProviderSetupBody platform={setup?.platform} t3Url={setup?.t3Url} onDone={close} />
+        <ProviderSetupBody platform={setup?.platform} t3Url={setup?.t3Url} headless={setup?.headless} onDone={close} />
       </div>
     </Modal>
   );
@@ -390,6 +409,12 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
                 </div>
                 <p className="mt-1">Open Threebot locally on the machine running it, or run this command in a terminal there:</p>
                 <CopyCommand command="threebot up" />
+                {status.headless && (
+                  <p className="mt-2">
+                    No desktop there? Tunnel it over SSH (<code>ssh -L 3780:127.0.0.1:3780 you@your-server</code>) and open
+                    http://127.0.0.1:3780 here to finish setup.
+                  </p>
+                )}
                 <div className="mt-3">
                   <Pill variant="soft" onClick={() => void loadStatus()}>Check again</Pill>
                 </div>
@@ -419,12 +444,23 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
         {/* Step 2: Connect an AI provider */}
         {activeStep === 2 && (
           <section className="mt-6">
+            {status?.task.warning && (
+              <div role="alert" className="mb-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-[12.5px] text-amber-300">
+                <div className="font-medium">Threebot saved its T3 token, but T3 Code isn't running yet.</div>
+                <p className="mt-1 text-muted">{status.task.warning}</p>
+                <p className="mt-1 text-muted">Start it in a terminal on this machine (keep it running with tmux, systemd or your container's start command):</p>
+                <CopyCommand command="t3 serve --no-browser" />
+                <div className="mt-2">
+                  <Pill variant="soft" onClick={() => void loadStatus()}>Check again</Pill>
+                </div>
+              </div>
+            )}
             {!providersLoaded && connection !== "open" ? (
               <div role="status" className="flex items-center justify-center gap-2 rounded-2xl border border-line bg-card p-6 text-[13.5px] text-muted">
                 <Spinner size={15} /> Connecting to T3 Code…
               </div>
             ) : (
-              <ProviderSetupBody platform={status?.platform} t3Url={status?.t3Url} />
+              <ProviderSetupBody platform={status?.platform} t3Url={status?.t3Url} headless={status?.headless} />
             )}
             {onSkip && (
               <div className="mt-4 flex justify-center">
@@ -439,7 +475,7 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
         {/* Step 3: Ready for first Bot */}
         {activeStep === 3 && (
           <section className="mt-6 rounded-2xl border border-line bg-card p-5">
-            <ProviderSetupBody platform={status?.platform} t3Url={status?.t3Url} />
+            <ProviderSetupBody platform={status?.platform} t3Url={status?.t3Url} headless={status?.headless} />
             <div className="mt-5 flex justify-center">
               <Pill className="h-10 px-5 text-[14px]" onClick={() => { useApp.setState({ setupFlowActive: false }); openDialog("new-bot"); }}>
                 Meet your first Bot

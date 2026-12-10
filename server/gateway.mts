@@ -208,7 +208,7 @@ async function configuredRoutes() {
   return sources.reduceRight<Awaited<ReturnType<typeof readRoutes>>>((routes, source) => Object.assign(routes, source), {});
 }
 const remoteOnly = process.env.THREEBOT_REMOTE_ONLY === "1" || (!localToken && Object.keys(await configuredRoutes()).length > 0);
-if (!localToken && secondaryProfile) {
+if (!localToken && !remoteOnly && secondaryProfile) {
   console.error("No T3 token: set T3_TOKEN or T3_TOKEN_FILE");
   process.exit(1);
 }

@@ -113,6 +113,8 @@ export type SetupTaskState = {
   step: "checking" | "installing" | "starting" | "token" | "ready" | null;
   message: string | null;
   error: string | null;
+  /** Setup saved the token, but T3 Code isn't running yet. */
+  warning?: string | null;
 };
 export type SetupStatus = {
   needsT3: boolean;
@@ -123,6 +125,8 @@ export type SetupStatus = {
   t3Reachable: boolean;
   t3Version: string | null;
   platform: string;
+  /** The Threebot machine has no graphical desktop (headless Linux, a VPS, a container). */
+  headless?: boolean;
   task: SetupTaskState;
 };
 

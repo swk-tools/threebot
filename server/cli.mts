@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { addProfile, defaultT3SecretsDir, editProfile, profileConnections, profileDirectory, readProfiles, removeProfile, renewProfileToken } from "./profiles.mts";
 import { createAccessStore, createTailscale, findCloudflared, hashPassword, installCloudflared, MIN_PASSWORD, pickServePort, serveOwner, tailnetUrl } from "./remote-access.mts";
 import { antigravityBridgeStatus, installAntigravityBridge, uninstallAntigravityBridge } from "./harness-bridge.mts";
-import { findT3, isLoopbackT3Url, probeT3, setupT3, startT3Service } from "./t3-setup.mts";
+import { findT3, isHeadless, isLoopbackT3Url, probeT3, setupT3, startT3Service } from "./t3-setup.mts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HELP = `threebot ${currentVersion()}
@@ -23,7 +23,8 @@ Usage: threebot <command> [options]
                        Installs and starts T3 Code automatically if it isn't on this machine yet.
                        --port <n>       Port for the app (default 3780)
                        --t3-url <url>   T3 Code server (default http://127.0.0.1:3773)
-                       --no-install-t3  Don't download T3 Code automatically if it's missing
+                       --no-install-t3  Don't download or start T3 Code automatically
+                       --no-start-t3    Don't start T3 Code's background service (you run T3 Desktop or \`t3 serve\`)
                        --no-service     Write the settings only; start it yourself with \`threebot serve\`
                        --tailscale      Also reach it from your devices over Tailscale
   serve              Run the gateway in this terminal.
@@ -172,33 +173,41 @@ PORT=${port}
   // A T3 token lets the gateway drive T3 Code. Reuse one, or install/start T3 Code and ask for one.
   const haveToken = process.env.T3_TOKEN || settings().T3_TOKEN || (existsSync(settings().T3_TOKEN_FILE || tokenFile) && readFileSync(settings().T3_TOKEN_FILE || tokenFile, "utf8").trim());
   const installIfMissing = flags["install-t3"] !== false;
+  // Opting out of installing also opts out of starting: people on T3 Desktop or their own `t3 serve`
+  // shouldn't end up with a T3 background service they didn't ask for.
+  const startT3 = installIfMissing && flags["start-t3"] !== false;
+  const notRunning = `Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 serve\`, \`t3 service install\` or the desktop app) before creating Bots.`;
   if (!haveToken) {
+    const tokenPath = settings().T3_TOKEN_FILE || tokenFile;
     const result = await setupT3({
       t3Url,
-      tokenFile: settings().T3_TOKEN_FILE || tokenFile,
+      tokenFile: tokenPath,
       installIfMissing,
+      startIfStopped: startT3,
       onProgress: (_step, message) => say(message),
+      deps: { serveLogFile: path.join(home, "logs", "t3-serve.log") },
     });
     if (result.installed) say(`Installed T3 Code (${result.t3Path})`);
-    if (result.started) say(`Started T3 Code at ${t3Url}`);
-    say(`Saved the T3 token to ${settings().T3_TOKEN_FILE || tokenFile} (valid for a year)`);
+    if (result.method === "service") say(`Started T3 Code's background service at ${t3Url}`);
+    if (result.method === "serve") {
+      say(`Started T3 Code at ${t3Url} with \`t3 serve\` (this machine has no user service manager).`);
+      say("It stops on reboot: run it under tmux, systemd or your container's start command to keep it running.");
+    }
+    say(`Saved the T3 token to ${tokenPath} (valid for a year)`);
+    if (result.warning) say(`Warning: ${result.warning}`);
   } else {
     const probed = await probeT3(t3Url);
-    if (!probed.reachable && isLoopbackT3Url(t3Url)) {
-      const t3 = findT3();
-      if (t3) {
-        try {
-          say("Starting the T3 Code background service…");
-          await startT3Service(t3, t3Url);
-          say(`Started T3 Code at ${t3Url}`);
-        } catch {
-          say(`Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 up\` or the desktop app) before creating Bots.`);
-        }
-      } else {
-        say(`Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 up\` or the desktop app) before creating Bots.`);
+    const t3 = probed.reachable || !isLoopbackT3Url(t3Url) || !startT3 ? null : findT3();
+    if (t3) {
+      try {
+        say("Starting T3 Code…");
+        const started = await startT3Service(t3, t3Url, { serveLogFile: path.join(home, "logs", "t3-serve.log") });
+        say(`Started T3 Code at ${t3Url}${started.method === "serve" ? " with `t3 serve` (it stops on reboot)" : ""}`);
+      } catch (error) {
+        say(`Warning: ${error instanceof Error ? error.message : String(error)}`);
       }
     } else if (!probed.reachable) {
-      say(`Warning: T3 Code doesn't answer at ${t3Url}. Start it (\`t3 up\` or the desktop app) before creating Bots.`);
+      say(notRunning);
     }
   }
 
@@ -216,6 +225,14 @@ PORT=${port}
   say(`\nThreebot ${h.version} is running: http://127.0.0.1:${port}`);
   say("Open it to finish connecting an AI provider (Claude, Codex, Antigravity, OpenCode, etc.) and create your first Bot.");
   if (process.platform === "linux") say("On a server, run `loginctl enable-linger $USER` so it keeps running after you log out.");
+  if (isHeadless()) {
+    say("\nNo desktop here? Open it from your computer over SSH:");
+    say(`  ssh -L ${port}:127.0.0.1:${port} you@this-server   then open http://127.0.0.1:${port}`);
+    say("Sign in to an AI provider from this terminal (sign-in links open on any device):");
+    say("  Claude:   claude auth login");
+    say("  Codex:    codex login --device-auth   (or: printenv OPENAI_API_KEY | codex login --with-api-key)");
+    say("  OpenCode: opencode auth login         (paste an API key)");
+  }
   say("Reach it from your phone: Settings → Remote access, or `threebot tailscale on`.");
 }
 

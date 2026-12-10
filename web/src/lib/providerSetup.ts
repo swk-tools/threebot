@@ -27,7 +27,8 @@ type ProviderRecipe = {
   defaultName: string;
   summary: string;
   docsUrl: string;
-  steps: (platform: SetupPlatform) => ProviderGuideStep[];
+  /** `headless`: the Threebot machine has no desktop, so sign-in must work from an SSH terminal. */
+  steps: (platform: SetupPlatform, headless: boolean) => ProviderGuideStep[];
 };
 
 const RECIPES: ProviderRecipe[] = [
@@ -36,7 +37,7 @@ const RECIPES: ProviderRecipe[] = [
     defaultName: "Claude",
     summary: "Use your Claude Pro / Max subscription or an Anthropic API key.",
     docsUrl: "https://docs.anthropic.com/en/docs/claude-code/overview",
-    steps: (platform) => [
+    steps: (platform, headless) => [
       {
         label: "Install Claude Code",
         command: platform === "win32"
@@ -46,7 +47,9 @@ const RECIPES: ProviderRecipe[] = [
       {
         label: "Sign in",
         command: "claude auth login",
-        note: "Or run `claude` once in a terminal to sign in with your Claude account.",
+        note: headless
+          ? "With no browser here, it prints a sign-in link: open it on your phone or laptop, then paste the code back into this terminal. For API billing instead of a subscription, use `claude auth login --console`."
+          : "Or run `claude` once in a terminal to sign in with your Claude account.",
       },
     ],
   },
@@ -55,15 +58,21 @@ const RECIPES: ProviderRecipe[] = [
     defaultName: "Codex",
     summary: "Use your ChatGPT Plus / Pro subscription or an OpenAI API key.",
     docsUrl: "https://developers.openai.com/codex/cli",
-    steps: () => [
+    steps: (_platform, headless) => [
       {
         label: "Install Codex CLI",
         command: "npm install -g @openai/codex",
       },
-      {
-        label: "Sign in",
-        command: "codex login",
-      },
+      headless
+        ? {
+          label: "Sign in",
+          command: "codex login --device-auth",
+          note: "Shows a link and a code to enter on any device. To use an API key instead: `printenv OPENAI_API_KEY | codex login --with-api-key`.",
+        }
+        : {
+          label: "Sign in",
+          command: "codex login",
+        },
     ],
   },
   {
@@ -71,10 +80,12 @@ const RECIPES: ProviderRecipe[] = [
     defaultName: "Antigravity",
     summary: "Use Gemini 4 & Google AI plans through Antigravity.",
     docsUrl: "https://antigravity.google",
-    steps: () => [
+    steps: (_platform, headless) => [
       {
         label: "Install & sign in to Antigravity",
-        note: "Install Antigravity and sign in with your Google account so the `agy` CLI is available.",
+        note: headless
+          ? "Antigravity signs in through its desktop app. On a machine without a desktop, Claude, Codex or OpenCode can sign in from a terminal instead."
+          : "Install Antigravity and sign in with your Google account so the `agy` CLI is available.",
       },
     ],
   },
@@ -83,7 +94,7 @@ const RECIPES: ProviderRecipe[] = [
     defaultName: "OpenCode",
     summary: "Use API keys (OpenRouter, Anthropic, OpenAI) or Ollama / local models.",
     docsUrl: "https://opencode.ai",
-    steps: (platform) => [
+    steps: (platform, headless) => [
       {
         label: "Install OpenCode",
         command: platform === "win32"
@@ -93,7 +104,9 @@ const RECIPES: ProviderRecipe[] = [
       {
         label: "Connect a provider or local model",
         command: "opencode auth login",
-        note: "Then enable OpenCode in T3 Code settings if it is turned off.",
+        note: headless
+          ? "Pick a provider and paste its API key; no browser needed. Then enable OpenCode in T3 Code settings if it is turned off."
+          : "Then enable OpenCode in T3 Code settings if it is turned off.",
       },
     ],
   },
@@ -158,7 +171,11 @@ function detailFor(provider: Provider, state: ProviderGuide["state"]): string | 
  * Merge live T3 Code provider statuses with actionable setup guides.
  * Ready providers appear first, followed by enabled providers needing setup, then disabled ones.
  */
-export function buildProviderGuides(allProviders: readonly Provider[], platform: SetupPlatform): ProviderGuide[] {
+export function buildProviderGuides(
+  allProviders: readonly Provider[],
+  platform: SetupPlatform,
+  { headless = false }: { headless?: boolean } = {},
+): ProviderGuide[] {
   const cards: ProviderGuide[] = [];
   const seenDrivers = new Set<string>();
 
@@ -175,7 +192,7 @@ export function buildProviderGuides(allProviders: readonly Provider[], platform:
       statusLabel: statusLabelFor(provider, state),
       detail: detailFor(provider, state),
       modelCount: provider.models?.length ?? 0,
-      steps: recipe ? recipe.steps(platform) : [],
+      steps: recipe ? recipe.steps(platform, headless) : [],
       docsUrl: recipe?.docsUrl,
     });
   }
@@ -192,7 +209,7 @@ export function buildProviderGuides(allProviders: readonly Provider[], platform:
       statusLabel: "Not configured",
       detail: null,
       modelCount: 0,
-      steps: recipe.steps(platform),
+      steps: recipe.steps(platform, headless),
       docsUrl: recipe.docsUrl,
     });
   }
