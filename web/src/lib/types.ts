@@ -81,6 +81,8 @@ export type ThreadPreview = { kind: "text" | "attachment" | "question" | "sent";
 
 export type ThreadMeta = { reactions: Record<string, string[]>; voiceCalls: { at: string; seconds: number }[] };
 
+export type GithubFeedbackMode = "ask" | "background" | "off";
+
 export type Settings = {
   userName: string;
   theme: "system" | "light" | "dark";
@@ -103,6 +105,8 @@ export type Settings = {
   desktop?: { url: string; howTo: string } | null;
   /** The "Star Threebot on GitHub" reminder was starred or closed: it never shows again. */
   starReminderDismissed?: boolean;
+  /** Settings → Beta: Bot-suggested GitHub issues for Threebot ("ask" | "background" | "off"). */
+  githubFeedback?: GithubFeedbackMode;
 };
 
 export type ProviderOptionSelection = { id: string; value: string | boolean };

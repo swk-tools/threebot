@@ -1,5 +1,5 @@
 import type { CloudTranscription, CloudTranscriptionPatch } from "./cloudSpeech";
-import type { AdoptableProject, Bot, Machine, Settings, ThreadMeta, ThreadPreview } from "./types";
+import type { AdoptableProject, Bot, GithubFeedbackMode, Machine, Settings, ThreadMeta, ThreadPreview } from "./types";
 
 type Session = { authenticated: boolean; passwordRequired: boolean; accessLogin: boolean };
 
@@ -72,6 +72,32 @@ export type AuditEntry = {
   runId: string | null;
   threadId: string | null;
   details: Record<string, unknown> | null;
+};
+
+export type FeedbackKind = "bug" | "feature" | "feedback";
+export type GhAuthStatus = { installed: boolean; authenticated: boolean; login: string | null };
+export type FeedbackProposal = {
+  id: string;
+  threadId: string;
+  botSlug: string | null;
+  botName: string | null;
+  kind: FeedbackKind;
+  title: string;
+  body: string;
+  repo: string;
+  status: "pending" | "sent" | "dismissed";
+  issueUrl: string | null;
+  issueNumber: number | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  prefilledUrl: string;
+};
+export type FeedbackResponse = {
+  mode: GithubFeedbackMode;
+  repo: string;
+  gh: GhAuthStatus;
+  proposals: FeedbackProposal[];
 };
 
 export type ProfileColor = "slate" | "blue" | "green" | "purple" | "rose" | "amber";
@@ -168,6 +194,17 @@ export const api = {
   config: (signal?: AbortSignal) => req<{ botsRoot: string; accessLogout?: boolean; executorUrl?: string | null; needsT3Setup?: boolean }>("/api/config", { signal }),
   setupStatus: (signal?: AbortSignal) => req<SetupStatus>("/api/setup", { signal, cache: "no-store" }),
   setupT3: () => req<SetupStatus>("/api/setup/t3", { method: "POST", body: "{}" }),
+  feedback: (threadId?: string, fresh = false, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (threadId) params.set("thread", threadId);
+    if (fresh) params.set("fresh", "1");
+    const qs = params.toString();
+    return req<FeedbackResponse>(`/api/feedback${qs ? `?${qs}` : ""}`, { signal, cache: "no-store" });
+  },
+  sendFeedback: (id: string, input: { title?: string; body?: string; enableBackground?: boolean } = {}) =>
+    req<{ proposal: FeedbackProposal; mode: GithubFeedbackMode; gh: GhAuthStatus }>(`/api/feedback/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(input) }),
+  dismissFeedback: (id: string, input: { disableForever?: boolean } = {}) =>
+    req<{ proposal: FeedbackProposal; mode: GithubFeedbackMode }>(`/api/feedback/${encodeURIComponent(id)}/dismiss`, { method: "POST", body: JSON.stringify(input) }),
   settings: (signal?: AbortSignal) => req<Settings>("/api/settings", { signal }),
   saveSettings: (patch: Partial<Settings>) => req<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(patch) }),
   cloudTranscription: () => req<CloudTranscription>("/api/voice/cloud", { cache: "no-store" }),

@@ -29,6 +29,23 @@ export type AuditInput = {
   details?: Record<string, unknown> | null;
 };
 
+export type FeedbackProposalRow = {
+  id: string;
+  threadId: string;
+  botSlug: string | null;
+  botName: string | null;
+  kind: "bug" | "feature" | "feedback";
+  title: string;
+  body: string;
+  repo: string;
+  status: "pending" | "sent" | "dismissed";
+  issueUrl: string | null;
+  issueNumber: number | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export function createDatabase(dbPath: string) {
   mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
@@ -96,6 +113,25 @@ export function createDatabase(dbPath: string) {
     );
     CREATE INDEX IF NOT EXISTS idx_audit_log_bot_at ON audit_log (bot_slug, at DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_log_at ON audit_log (at DESC);
+
+    CREATE TABLE IF NOT EXISTS feedback_proposals (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      bot_slug TEXT,
+      bot_name TEXT,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      status TEXT NOT NULL,
+      issue_url TEXT,
+      issue_number INTEGER,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_feedback_proposals_thread_updated ON feedback_proposals (thread_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_feedback_proposals_status_updated ON feedback_proposals (status, updated_at DESC);
   `);
 
   function transaction<T>(fn: () => T): T {
@@ -250,6 +286,74 @@ export function createDatabase(dbPath: string) {
     }
   }
 
+  type RawFeedbackRow = {
+    id: string; thread_id: string; bot_slug: string | null; bot_name: string | null;
+    kind: "bug" | "feature" | "feedback"; title: string; body: string; repo: string;
+    status: "pending" | "sent" | "dismissed"; issue_url: string | null; issue_number: number | null;
+    error: string | null; created_at: string; updated_at: string;
+  };
+  const mapFeedbackRow = (row: RawFeedbackRow): FeedbackProposalRow => ({
+    id: row.id,
+    threadId: row.thread_id,
+    botSlug: row.bot_slug,
+    botName: row.bot_name,
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    repo: row.repo,
+    status: row.status,
+    issueUrl: row.issue_url,
+    issueNumber: row.issue_number,
+    error: row.error,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  });
+
+  function saveFeedbackProposal(row: FeedbackProposalRow): FeedbackProposalRow {
+    db.prepare(`
+      INSERT INTO feedback_proposals (id, thread_id, bot_slug, bot_name, kind, title, body, repo, status, issue_url, issue_number, error, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        body = excluded.body,
+        status = excluded.status,
+        issue_url = excluded.issue_url,
+        issue_number = excluded.issue_number,
+        error = excluded.error,
+        updated_at = excluded.updated_at
+    `).run(
+      row.id, row.threadId, row.botSlug, row.botName, row.kind, row.title, row.body, row.repo,
+      row.status, row.issueUrl, row.issueNumber, row.error, row.createdAt, row.updatedAt,
+    );
+    return row;
+  }
+
+  function getFeedbackProposal(id: string): FeedbackProposalRow | null {
+    const row = db.prepare("SELECT * FROM feedback_proposals WHERE id = ?").get(id) as RawFeedbackRow | undefined;
+    return row ? mapFeedbackRow(row) : null;
+  }
+
+  function listFeedbackProposals({ threadId, includeDismissed = false, limit = 50 }: { threadId?: string; includeDismissed?: boolean; limit?: number } = {}): FeedbackProposalRow[] {
+    const capped = Math.max(1, Math.min(200, Number(limit) || 50));
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (threadId) {
+      clauses.push("thread_id = ?");
+      params.push(threadId);
+    }
+    if (!includeDismissed) {
+      clauses.push("status != 'dismissed'");
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    params.push(capped);
+    const rows = db.prepare(`SELECT * FROM feedback_proposals ${where} ORDER BY updated_at DESC LIMIT ?`).all(...params) as RawFeedbackRow[];
+    return rows.map(mapFeedbackRow);
+  }
+
+  function dismissAllPendingFeedback(updatedAt: string = new Date().toISOString()) {
+    db.prepare("UPDATE feedback_proposals SET status = 'dismissed', updated_at = ? WHERE status = 'pending'").run(updatedAt);
+  }
+
   return {
     raw: db,
     transaction,
@@ -258,6 +362,10 @@ export function createDatabase(dbPath: string) {
     recordSnapshotTime,
     recordAudit,
     listAudit,
+    saveFeedbackProposal,
+    getFeedbackProposal,
+    listFeedbackProposals,
+    dismissAllPendingFeedback,
     migrateFromJson,
     close: () => db.close(),
   };

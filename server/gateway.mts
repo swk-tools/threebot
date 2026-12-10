@@ -21,11 +21,13 @@ import { createEnvironmentRouter, environmentPath } from "./environment-routes.m
 import { executorConfiguration } from "./executor-config.mts";
 import { landingPath } from "./exposure.mts";
 import { createFileSnapshots } from "./file-snapshots.mts";
+import { withFileLock } from "./file-lock.mts";
 import { writeInside } from "./fs-safe.mts";
 import { createGatewayAuth, isHttps } from "./gateway-auth.mts";
 import { createGatewayCluster, createGatewayNodeSync } from "./gateway-cluster.mts";
-import { createStaticServer, readBody, readIfExists, readRaw, requireJson, send, sendBotImage } from "./gateway-http.mts";
+import { createStaticServer, readBody, readIfExists, readRaw, requireJson, send, sendBotImage, writeJson } from "./gateway-http.mts";
 import { createGatewayMcpServices, createGatewayMonitors } from "./gateway-services.mts";
+import { createFeedbackService, createFeedbackTools } from "./github-feedback.mts";
 import { agentLabel, safeFileName } from "./importers.mts";
 import { INSTRUCTION_LIMITS, sanitizeInstructions, saveInstructions } from "./instructions.mts";
 import { pairedRoutesFile, readRoutes } from "./machines.mts";
@@ -54,6 +56,7 @@ import { createCatalogRoutes } from "./routes/catalog.mts";
 import { createDocsRoutes } from "./routes/docs.mts";
 import { createEventStream } from "./routes/events.mts";
 import { createExecutorRoutes } from "./routes/executor.mts";
+import { createFeedbackRoutes } from "./routes/feedback.mts";
 import { createFileSnapshotRoutes } from "./routes/files.mts";
 import { createImportRoutes } from "./routes/importers.mts";
 import { createClusterPeerRoutes, createMachineRoutes } from "./routes/machines.mts";
@@ -364,9 +367,29 @@ const threadPreviews = createThreadPreviews({
   },
 });
 
+const feedbackService = createFeedbackService({
+  db,
+  getMode: async () => (await settingsStore.settingsOrDefaults()).githubFeedback,
+  async setMode(mode) {
+    await withFileLock(settingsStore.settingsPath, async () => {
+      const current = await settingsStore.getSettings();
+      if (current.githubFeedback === mode) return;
+      await writeJson(settingsStore.settingsPath, { ...current, githubFeedback: mode });
+      if (mode === "off") db.dismissAllPendingFeedback();
+      await botWorkspace.refreshAllAgentsMd();
+    });
+    events.emit("feedback", { action: "mode", mode });
+  },
+  version,
+  onChange: (event) => events.emit("feedback", event),
+  recordAudit,
+});
+const feedbackTools = createFeedbackTools({ service: feedbackService, log: (line) => console.log(line) });
+const feedbackRoutes = createFeedbackRoutes({ service: feedbackService, send, readBody, requireJson });
+
 const { docsRegistry, botTools, executorProxyRoutes } = createGatewayMcpServices({
   appDir, appUrl, version, t3SecretsDir: cfg.t3SecretsDir, vaultKeyFile: cfg.vaultKeyFile, vault, projects,
-  settingsStore, botWorkspace, executorConfig, mcpTokenBroker, listServerTabs, typeIntoTab, recordAudit,
+  settingsStore, botWorkspace, executorConfig, mcpTokenBroker, listServerTabs, typeIntoTab, feedbackTools, recordAudit,
 });
 
 const serveStatic = createStaticServer(cfg.staticDir);
@@ -634,7 +657,12 @@ const settingsRoutes = createSettingsRoutes({
   watchdogNotices: monitors.watchdogNotices, db, recordAudit, devServers, telemetry: monitors.telemetry,
   usagePass: monitors.usagePass, t3rpc, withTimeout, siteIcons, threadPreviews, threadMeta, secretMasker,
   onProjectsDisabled: () => projectRoutes.closeStreams(), onSettleBotsEnabled: settleBots,
-  onProfilesToggled: () => profileRoutes.syncProfileGateways(), onAgentsMdChanged: botWorkspace.refreshAllAgentsMd,
+  onProfilesToggled: () => profileRoutes.syncProfileGateways(),
+  onGithubFeedbackChanged: (mode) => {
+    if (mode === "off") db.dismissAllPendingFeedback();
+    events.emit("feedback", { action: "mode", mode });
+  },
+  onAgentsMdChanged: botWorkspace.refreshAllAgentsMd,
   isHttps, send, readBody, requireJson,
 });
 
@@ -677,7 +705,7 @@ const setupRoutes = createSetupRoutes({
 
 // ---------- HTTP server & WebSocket upgrades ----------
 const authenticatedHandlers = [
-  machineRoutes.handle, tailscaleServiceRoutes.handle, mcpRoutes.handle, setupRoutes.handle,
+  machineRoutes.handle, tailscaleServiceRoutes.handle, mcpRoutes.handle, setupRoutes.handle, feedbackRoutes.handle,
   profileRoutes.handle, executorRoutes.handle, updateRoutes.handle, voiceRoutes.handle,
   readAloudRoutes.handle, t3ExtensionRoutes.handle, importRoutes.handle, usageDashboardRoutes.handle,
   settingsRoutes.handle, vaultRoutes.handle, pushRoutes.handle, routineHistoryRoutes.handle,

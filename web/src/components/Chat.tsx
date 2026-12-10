@@ -6,6 +6,7 @@ import { Avatar } from "./Avatar";
 import { botTextColor, bubbleColors } from "../lib/character";
 import { BotMention, BotEvent, MENTION_FOCUS } from "./BotMention";
 import { WatchdogNotice } from "./WatchdogNotice";
+import { ThreadFeedbackCards } from "./FeedbackCard";
 import { ApprovalCard, AutomatedCard, DateSep, ErrorLine, EventLine, FileCard, MessageTime, PageCard, QuestionCard, RoutineReportLine, SecretCard, SubagentCard, ToolImage, useBotsByThread } from "./Cards";
 import { McpSignInCard } from "./McpSignInCard";
 import { RequestCard, TimelineLine, UnknownItemLine } from "./T3Cards";
@@ -404,6 +405,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
           {threadId && !archived && <PendingMemoryTaint bot={bot} threadId={threadId} items={items} runCount={runs.length} />}
           {threadId && <ConversationWork threadId={threadId} readOnly={archived} />}
           {threadId && <WatchdogNotice bot={bot} threadId={threadId} currentThreadId={threadId} active={!offline && data?.stale !== true && (working || !!shell?.pendingRuntimeRequest)} />}
+          {threadId && <ThreadFeedbackCards threadId={threadId} readOnly={archived} />}
           {threadId && !archived && <ChildApprovals bot={bot} threadId={threadId} />}
           {threadId && <ForceStop threadId={threadId} items={items} readOnly={archived} />}
           {working && <WorkingLine threadId={threadId} shape={identity.shape} color={identity.color} picture={identity.avatarImage} petdex={identity.avatarPetdex} phrases={phrases} />}

@@ -18,6 +18,7 @@ import { MachinesPane } from "./MachinesPane";
 import { BotImportPreview } from "./BotArchive";
 import { McpServersPane } from "./McpServers";
 import { ThemeCustomizer } from "./ThemeCustomizer";
+import { GithubFeedbackSettings } from "./FeedbackCard";
 import { setSquareCorners, squareCorners } from "../lib/corners";
 import { loadThemePreferences, saveThemePreferences } from "../lib/themeEngine";
 import { LOCALE_LIST, useLocale, useT, type MessageKey } from "../i18n";
@@ -613,6 +614,12 @@ function Beta({ s }: { s: Settings }) {
       </Group>
       <Group title="Cloud transcription">
         <CloudDictationRows />
+      </Group>
+      <Group title="GitHub issue feedback">
+        <GithubFeedbackSettings
+          mode={s.githubFeedback ?? "ask"}
+          onChange={(githubFeedback) => void save({ githubFeedback })}
+        />
       </Group>
     </>
   );

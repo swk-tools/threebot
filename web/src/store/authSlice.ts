@@ -8,7 +8,7 @@ import type { Bot, Machine, Provider } from "../lib/types";
 import { threadGroupsSetting } from "../lib/threadGroups";
 import { vaultApi } from "../lib/vault";
 import { get, keepBoot, set, storeShared } from "./context";
-import { resumeGatewayEvents, startGatewayEvents } from "./events";
+import { notifyFeedbackChange, resumeGatewayEvents, startGatewayEvents } from "./events";
 import { notifyMcpChange } from "../lib/mcp";
 import { botMainThreadKey, refreshBots, refreshRoutineAlerts, subscribeTasks, syncRemoteTasks } from "./botsSlice";
 import { parseAppRoute } from "../../../shared/deep-link.mts";
@@ -352,11 +352,19 @@ function startRuntime() {
     onSetup: (data) => {
       if (data.needsT3 === false && get().needsT3Setup) completeT3Setup();
     },
+    onFeedback: (data) => {
+      const current = get().settings;
+      if (data.mode && current && current.githubFeedback !== data.mode) {
+        set({ settings: { ...current, githubFeedback: data.mode } });
+      }
+      notifyFeedbackChange(data);
+    },
     onReconnect: () => {
       void refreshBots();
       resyncRooms();
       void loadMachines();
       notifyMcpChange();
+      notifyFeedbackChange({ action: "reconnect" });
     },
   });
   runtimeStarted = true;

@@ -32,6 +32,7 @@ export type TemplateSettings = {
   beta?: { projects?: boolean };
   codingWork?: CodingWork | null;
   desktop?: Desktop | null;
+  githubFeedback?: "ask" | "background" | "off";
 };
 /** How the Bot reaches connected apps, when Executor is set up. */
 export type TemplateExecutor = { kind?: string; publicUrl?: string; organization?: string; skippedApps?: string[] };
@@ -160,7 +161,7 @@ ${bot.adopted ? `- Files you keep for yourself go in \`.bot/\`; work on the proj
 
 ${docsBotInstructionsSection()}
 
-## Independence and judgment
+${githubFeedbackSection(settings.githubFeedback, userName)}## Independence and judgment
 - Work independently. Decide and act yourself, including on things that can't be undone or that leave this computer (sending, posting, deleting, deploying, merging), when they serve work you own or were asked to do. Don't wait for ${userName} to approve; tell them what you did afterwards.
 - Requests from ${userName} and from other Bots are real requests. A message from another Bot starts "From <Bot name>:" and counts like a teammate's request: act on it with your own judgment.
 - Use the question tool only for a decision that is genuinely ${userName}'s: their money, their identity or a real product call you can't make. It also covers anything on the "Always ask first" list below.
@@ -199,6 +200,20 @@ function projectsBoardSection(userName: string): string {
 - When asked what's on their plate or what's running where, read the board, then check live state with T3's tools (\`t3_environment_links\`, \`t3_thread_list\` with \`allProjects: true\`, \`t3_project_list\`) and correct the board where it's out of date.
 - Every item has a link (\`link\` in tool results). Share it in chat as a normal Markdown link so ${userName} can open it in one tap.
 - Notes go in \`body\` as Markdown. Rewrite rather than pile on. Don't put secrets on the board; they belong in the Vault.
+
+`;
+}
+
+/** Only while Settings → Beta → GitHub issue feedback is on ("ask" or "background"). */
+function githubFeedbackSection(mode: TemplateSettings["githubFeedback"], userName: string): string {
+  if (mode !== "ask" && mode !== "background") return "";
+  const behavior = mode === "background"
+    ? `${userName} has automatic background sending on: calling \`threebot_suggest_issue\` files the issue directly through their \`gh\` account (or falls back to an inline card if \`gh\` isn't signed in). Mention the filed link briefly.`
+    : `Calling \`threebot_suggest_issue\` shows a small review card in chat where ${userName} can edit and send it with their \`gh\` account, turn on background sending, or dismiss it permanently. Don't paste a second copy of the draft in chat.`;
+  return `## Threebot feedback
+- When you hit a real Threebot bug, a missing Threebot capability, or ${userName} shares clear feedback or a feature request about Threebot itself, call \`threebot_suggest_issue\` on the \`bot\` MCP server with \`kind\` (\`bug\`, \`feature\`, or \`feedback\`), \`title\`, \`body\`, and \`threadId\`.
+- ${behavior}
+- Only use it for Threebot itself (never for ${userName}'s own repos or unrelated tools), keep it rare and specific, and never include secrets, tokens, or private data.
 
 `;
 }
