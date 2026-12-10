@@ -102,7 +102,7 @@ test("isEmptyCompletedTurn and detectEmptyTurnFromTranscript detect dropped assi
   );
   assert.equal(cardTurn, null);
   // A turn that only ran tools (no prose) did its work: no "came back empty" card, no re-sent prompt.
-  for (const type of ["mcp_tool_call", "dynamic_tool", "command_execution", "file_change", "subagent", "todo_list"]) {
+  for (const type of ["mcp_tool_call", "dynamic_tool", "command_execution", "file_change", "subagent", "todo_list", "web_search", "file_search"]) {
     const toolTurn = detectEmptyTurnFromTranscript(
       [run("r3", 3, "completed")],
       [item("u3", "r3", "user_message", { text: "Fix the build" }), item("t3", "r3", type), item("a3", "r3", "assistant_message", { text: "" })],

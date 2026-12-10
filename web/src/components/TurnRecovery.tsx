@@ -45,6 +45,8 @@ const VISIBLE_TURN_ITEM_TYPES: ReadonlySet<string> = new Set([
   "file_change",
   "subagent",
   "todo_list",
+  "web_search",
+  "file_search",
 ]);
 
 /**
