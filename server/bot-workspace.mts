@@ -1,0 +1,1074 @@
+// Bot workspace lifecycle: registry + gateway-owned policy store, MCP config writers,
+// AGENTS.md rendering, instructions read/write, Codex trust, memory watcher with owner-lock
+// guard, and Bot creation / adoption / release / removal.
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, promises as fs, watch } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import {
+  BRIDGE_CONFIG,
+  CLAUDE_FILE,
+  CODEX_FILE,
+  CONFIG_FILES,
+  LOCAL_ENVIRONMENT,
+  archiveAdoptedData,
+  excludePatterns,
+  gitRepo,
+  mergeJsonFile,
+  planAdoption,
+  projectAgentsMd,
+  readAdopted,
+  registerAdopted,
+  samePath,
+  undoAdoptionFiles,
+  unregisterAdopted,
+  updateAdopted,
+  withProjectAgents,
+  within,
+  writeExcludeBlock,
+  type AdoptedBot,
+  type AdoptedFile,
+} from "./adopted-bots.mts";
+import { avatarColorPatch } from "../shared/avatar-color.mts";
+import { avatarImagePatch, decodeAvatarImage, storeAvatarImage } from "./avatar-images.mts";
+import { avatarPetdexPatch, decodePetdexSheet } from "./avatar-petdex.mts";
+import { ensureBotGitRepo } from "./bot-git.mts";
+import { clearBotMcpViaT3, syncBotMcpViaT3 } from "./bot-mcp-t3.mts";
+import {
+  applyBotPolicy,
+  createBotPolicyStore,
+  splitBotPatch,
+  stripBotPolicyFields,
+  type BotPolicyStore,
+} from "./bot-policy.mts";
+import { mergeManaged, renderAgentsMd, type TemplateSettings } from "./bot-template.mts";
+import { tokenForBot, tokenMatches } from "./bot-token.mts";
+import type { AuditInput, ThreebotDb } from "./db.mts";
+import type { EnvironmentPool } from "./environment-pool.mts";
+import { executorMcpDefinition, type ExecutorConfiguration, type ExecutorProfile } from "./executor-config.mts";
+import { withFileLock } from "./file-lock.mts";
+import type { FileSnapshots } from "./file-snapshots.mts";
+import { isPathInside, writeInside } from "./fs-safe.mts";
+import { readJson, SLUG_RE, slugify } from "./gateway-http.mts";
+import { syncT3AntigravityBridge } from "./harness-bridge.mts";
+import {
+  ADOPTED_INSTRUCTIONS,
+  instructionTextError,
+  readAdoptedInstructions,
+  readInstructions,
+  readTextIfExists,
+  sanitizeInstructions,
+  saveInstructions,
+  type InstructionsTarget,
+} from "./instructions.mts";
+import { createMainBotRegistry, type Bot, type BotPatch } from "./main-bot.mts";
+import type { Machine } from "./machines.mts";
+import type { McpTokenBroker } from "./mcp-token-broker.mts";
+import {
+  memoryFilePath,
+  memorySignature,
+  readSnapshot,
+  saveMemoryFile,
+  type MemorySaveResult,
+  type MemorySnapshot,
+} from "./memory.mts";
+import { extractOwnerLockedLines, guardMemoryWrite } from "./memory-guard.mts";
+import { isAllowedSyncPath } from "./node-sync.mts";
+import { objectAvatarPatch } from "./object-avatars.mts";
+import {
+  adoptRemoteProject,
+  createRemoteBotOnEnvironment,
+  remotePlacementPatch,
+  takenProjects,
+} from "./remote-bots.mts";
+import { executorProxyMcpDefinition } from "./routes/executor-proxy.mts";
+import type { EventStream } from "./routes/events.mts";
+import type { T3Client } from "./t3rpc.mts";
+import type { BotThread } from "./auto-update.mts";
+import type { McpAuth } from "./vault-mcp.mts";
+
+/** A new Bot as the app posts it. objectAvatarPatch and decodeAvatarImage check the avatar fields. */
+export type NewBot = {
+  name?: string;
+  label?: string;
+  shape?: string;
+  color?: string;
+  material?: unknown;
+  avatarDefinition?: unknown;
+  avatarImage?: unknown;
+  avatarPetdex?: unknown;
+  section?: string | null;
+  pinned?: unknown;
+  primary?: unknown;
+  model?: unknown;
+  instructions?: string;
+  [key: string]: unknown;
+};
+
+export type AdoptRequest = NewBot & { projectId?: unknown; threadId?: unknown; environmentId?: unknown };
+export type McpServer = { type: string; url: string | undefined; headers: Record<string, string> };
+/** A T3 project as /api/projects lists it; only the fields used here. */
+export type T3ProjectRow = { id: string; title?: string; workspaceRoot?: string; deletedAt?: string | null; archivedAt?: string | null };
+
+/** A palette name or any hex spelling, stored as a name or "#rrggbb"; anything else is a 400. */
+const colorPatch = <T extends { color?: unknown }>(patch: T): T =>
+  patch && patch.color !== undefined ? { ...patch, color: avatarColorPatch(patch.color) } : patch;
+
+function resolvePolicyFile(botsRoot: string, vaultKeyFile: string, dataRoot: string): string {
+  const candidates = [path.dirname(vaultKeyFile), dataRoot, path.dirname(path.resolve(botsRoot))];
+  for (const dir of candidates) {
+    if (!isPathInside(botsRoot, dir, { allowRoot: true })) {
+      return path.join(dir, "bot-policies.json");
+    }
+  }
+  return path.join(path.dirname(path.resolve(botsRoot)), ".threebot-bot-policies.json");
+}
+
+export interface BotWorkspaceDeps {
+  here: string;
+  dataRoot: string;
+  botsRoot: string;
+  appDir: string;
+  port: number;
+  botMcpUrl: string;
+  botMcpToken: string;
+  vaultKeyFile: string;
+  db: ThreebotDb;
+  events: EventStream;
+  executorConfig: ExecutorConfiguration;
+  executorLabOn: () => Promise<boolean>;
+  environmentPool: EnvironmentPool;
+  projectsClient: T3Client;
+  fileSnapshots: FileSnapshots;
+  mcpTokenBroker: McpTokenBroker;
+  requireLocalT3: () => void;
+  localEnvironmentId: () => Promise<string | null>;
+  shellThreads: (omitIdleSubagents?: boolean, environmentId?: string) => Promise<BotThread[]>;
+  listMachines: (opts?: { maxAge?: number }) => Promise<{ machines: Machine[]; linksSupported: boolean }>;
+  getSettings: () => Promise<TemplateSettings & { autoReview?: boolean; defaultModel?: unknown }>;
+  settingsOrDefaults: () => Promise<TemplateSettings & { autoReview?: boolean; defaultModel?: unknown }>;
+  scheduleSync: () => void;
+  recordAudit: (entry: AuditInput) => void;
+  runProvisionerNow: () => Promise<unknown> | void;
+}
+
+export function createBotWorkspace(deps: BotWorkspaceDeps) {
+  const {
+    here,
+    dataRoot,
+    botsRoot,
+    appDir,
+    port,
+    botMcpUrl,
+    botMcpToken,
+    vaultKeyFile,
+    db,
+    events,
+    executorConfig,
+    executorLabOn,
+    environmentPool,
+    projectsClient,
+    fileSnapshots,
+    mcpTokenBroker,
+    requireLocalT3,
+    localEnvironmentId,
+    shellThreads,
+    listMachines,
+    getSettings,
+    settingsOrDefaults,
+    scheduleSync,
+    recordAudit,
+    runProvisionerNow,
+  } = deps;
+
+  // Gateway-owned policy store outside botsRoot so a bot editing `.bot/bot.json` cannot escalate permissions.
+  const policyFile = resolvePolicyFile(botsRoot, vaultKeyFile, dataRoot);
+  const underNodePermissions = Boolean((process as { permission?: unknown }).permission);
+  const policyStore: BotPolicyStore = createBotPolicyStore({
+    file: policyFile,
+    botsRoot,
+    fsync: !underNodePermissions,
+  });
+
+  function botDir(slug: string) {
+    if (!SLUG_RE.test(slug)) throw Object.assign(new Error("bad slug"), { status: 400 });
+    return path.join(botsRoot, slug);
+  }
+
+  async function withBotPolicy(bot: Bot): Promise<Bot> {
+    try {
+      const resolved = await policyStore.resolveForBot(bot.slug, bot);
+      if (resolved.tamperedFields.length > 0) {
+        console.warn(`[policy] Ignored bot-edited policy fields on ${bot.slug}: ${resolved.tamperedFields.join(", ")}`);
+        recordAudit({
+          botSlug: bot.slug,
+          action: "bot.policy.tamper",
+          status: "denied",
+          details: { fields: resolved.tamperedFields },
+        });
+      }
+      return applyBotPolicy(bot, resolved.policy);
+    } catch (error) {
+      console.error(`[policy] Failed to resolve policy for ${bot.slug}:`, error instanceof Error ? error.message : error);
+      // Fail closed on protected fields if policy verification fails.
+      return applyBotPolicy(bot, null);
+    }
+  }
+
+  let archivedProjectsCache: { ids: ReadonlySet<string>; expiresAt: number } | undefined;
+
+  async function t3Projects(timeout = 15_000): Promise<T3ProjectRow[]> {
+    requireLocalT3();
+    const { projects } = await projectsClient.http("/api/projects", { signal: AbortSignal.timeout(timeout) });
+    return (projects ?? []).filter((project: T3ProjectRow) => project.id && project.workspaceRoot && !project.deletedAt);
+  }
+
+  const mainBots = createMainBotRegistry({
+    botsRoot,
+    sanitizePersisted: stripBotPolicyFields,
+    archivedProjects: async () => {
+      if (archivedProjectsCache && Date.now() < archivedProjectsCache.expiresAt) return archivedProjectsCache.ids;
+      try {
+        const projects = await t3Projects(2_000);
+        const ids = new Set(projects.filter((project) => project.archivedAt).map((project) => project.id));
+        archivedProjectsCache = { ids, expiresAt: Date.now() + 30_000 };
+        return ids;
+      } catch {
+        return new Set<string>();
+      }
+    },
+    onBotChanged: async (bot) => {
+      scheduleSync();
+      try {
+        await writeAgentsMd(await withBotPolicy(bot), await getSettings());
+      } catch (error) {
+        console.error("refreshing Bot instructions failed", error);
+      }
+    },
+  });
+
+  const getBot = async (slug: string): Promise<Bot | null> => {
+    const bot = await mainBots.get(slug);
+    return bot ? withBotPolicy(bot) : null;
+  };
+
+  const listBots = async (): Promise<Bot[]> => {
+    const bots = await mainBots.list();
+    return Promise.all(bots.map(withBotPolicy));
+  };
+
+  const rosterBots = async (): Promise<Bot[]> => {
+    const bots = await mainBots.roster();
+    return Promise.all(bots.map(withBotPolicy));
+  };
+
+  const saveBot = async (slug: string, patch: BotPatch): Promise<Bot> => {
+    const bot = await getBot(slug);
+    if (!bot) throw Object.assign(new Error("Bot not found"), { status: 404 });
+    const { metadataPatch, policyPatch, hasPolicyChanges } = splitBotPatch(patch);
+    if (hasPolicyChanges) {
+      await policyStore.set(slug, policyPatch);
+    }
+    const normalized = objectAvatarPatch(colorPatch(metadataPatch));
+    const saved = await mainBots.save(slug, await avatarPetdexPatch(bot, await avatarImagePatch(bot, normalized)));
+    const effective = await withBotPolicy(saved);
+    events.emit("bots", { action: "updated", slug });
+    return effective;
+  };
+
+  // Codex only reads a project's .codex/config.toml when the project is trusted in its global config.
+  const codexGlobalConfig = path.join(process.env.CODEX_HOME ?? path.join(homedir(), ".codex"), "config.toml");
+  const codexTrustLines = (dir: string) => `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n`;
+
+  /** Trusts a Bot folder in Codex's global config when THREEBOT_ALLOW_GLOBAL_CONFIG=1 is set. */
+  async function trustInCodex(dir: string) {
+    if (process.env.THREEBOT_ALLOW_GLOBAL_CONFIG !== "1") return false;
+    const existing = await fs.readFile(codexGlobalConfig, "utf8").catch(() => "");
+    const header = `[projects.${JSON.stringify(dir)}]`;
+    if (existing.includes(header)) return false;
+    const prefix = existing
+      ? (existing.endsWith("\n") ? existing : existing + "\n") + "\n"
+      : "# Bot folders are trusted so Codex loads each Bot's own .codex/config.toml (Executor MCP).\n";
+    await fs.mkdir(path.dirname(codexGlobalConfig), { recursive: true });
+    await fs.writeFile(codexGlobalConfig, `${prefix}${codexTrustLines(dir)}`, { mode: 0o600 });
+    return true;
+  }
+
+  /** Takes back the trust entry adoption added, exactly as it was written. */
+  async function untrustInCodex(dir: string) {
+    const existing = await fs.readFile(codexGlobalConfig, "utf8").catch(() => null);
+    const lines = codexTrustLines(dir);
+    if (existing === null || !existing.includes(lines)) return;
+    await fs.writeFile(codexGlobalConfig, existing.replace(`\n${lines}`, "").replace(lines, ""), { mode: 0o600 });
+  }
+
+  // Harnesses cache workspace MCP headers. Keep them valid across rewrites and restarts until an explicit rotation.
+  const workspaceTokenKey = (slug: string) => `mcp:workspace_token:${slug}`;
+  function workspaceToken(slug: string) {
+    const generation = db.getMeta(workspaceTokenKey(slug));
+    return tokenForBot(botMcpToken, generation === null ? slug : `${slug}:${generation}`);
+  }
+
+  /** Accept a Bot's brokered token, workspace bearer, or the legacy shared bearer. */
+  async function resolveMcpAuth(raw: string): Promise<McpAuth | null> {
+    const brokered = mcpTokenBroker.verify(raw);
+    if (brokered) return { botSlug: brokered.botSlug, legacy: false };
+    if (tokenMatches(raw, botMcpToken)) return { botSlug: null, legacy: true };
+    for (const bot of await listBots()) {
+      if (tokenMatches(raw, workspaceToken(bot.slug))) return { botSlug: bot.slug, legacy: false };
+    }
+    return null;
+  }
+
+  // Antigravity reads MCP servers only from its profile's mcp_config.json, so every T3 Antigravity
+  // profile gets one token-free stdio bridge that serves the `.mcp.json` of the Bot it runs in.
+  let antigravityBridge = Promise.resolve();
+  function syncAntigravityBridge() {
+    antigravityBridge = antigravityBridge.then(async () => {
+      const { changed, failed } = await syncT3AntigravityBridge({
+        t3StateDir: process.env.T3_STATE_DIR ?? path.join(homedir(), ".t3", "userdata"),
+        bridgePath: path.join(here, "threebot-mcp-bridge.mts"),
+        command: process.execPath,
+      });
+      for (const file of changed) console.log(`[antigravity] Bot tools bridge set in ${file}`);
+      for (const file of failed) console.warn(`[antigravity] Couldn't set the Bot tools bridge in ${file}`);
+    }).catch((error) => console.warn("[antigravity] Bridge sync failed:", error instanceof Error ? error.message : error));
+    return antigravityBridge;
+  }
+
+  const botMcpFingerprints = new Map<string, string>();
+  const useExecutorProxyInWorkspace = () => process.env.THREEBOT_EXECUTOR_PROXY === "1";
+
+  async function writeMcpConfig(
+    dir: string,
+    slug: string,
+    adoption?: AdoptedBot,
+    executorApproval?: Bot["executorApproval"],
+    t3Target?: { environmentId?: string | null; projectId?: string | null },
+  ) {
+    await syncAntigravityBridge();
+    const botToken = workspaceToken(slug);
+    const servers: Record<string, McpServer> = {
+      bot: { type: "http", url: botMcpUrl, headers: { Authorization: `Bearer ${botToken}` } },
+    };
+    // Executor is a Labs feature: Bots get it only while its switch is on. An unreadable settings.json keeps
+    // what a configured Executor gave before, so a passing read error never drops an existing user's apps.
+    if (await executorLabOn()) {
+      try {
+        const elicitationMode = executorApproval === "automatic" ? "automatic" : executorApproval === "ask" ? "model" : undefined;
+        const direct = executorMcpDefinition(executorConfig.profile, { elicitationMode });
+        if (direct) {
+          servers.executor = useExecutorProxyInWorkspace()
+            ? executorProxyMcpDefinition({
+                proxyUrl: `http://127.0.0.1:${port}/mcp/executor`,
+                token: mcpTokenBroker.issue(slug).token,
+              })
+            : direct;
+        }
+      } catch {
+        console.error("Executor credential unavailable; managed Executor MCP is disabled.");
+      }
+    }
+    // Sync into T3 Code's own projectSettingsOverrides when a projectId is known (works locally & remotely).
+    if (t3Target?.projectId && botMcpUrl) {
+      const key = `${t3Target.environmentId ?? "local"}:${t3Target.projectId}`;
+      const execDef = servers.executor?.url
+        ? { type: servers.executor.type, url: servers.executor.url, headers: servers.executor.headers }
+        : null;
+      const synced = await syncBotMcpViaT3({
+        pool: environmentPool,
+        environmentId: t3Target.environmentId ?? "local",
+        projectId: t3Target.projectId,
+        botMcpUrl,
+        botToken,
+        executor: execDef,
+        previousFingerprint: botMcpFingerprints.get(key),
+      }).catch(() => ({ managedByT3: false as const }));
+      if (synced.managedByT3) {
+        botMcpFingerprints.set(key, synced.fingerprint);
+        if (process.env.THREEBOT_T3_ONLY_MCP === "1" || (t3Target.environmentId && t3Target.environmentId !== "local")) {
+          return Boolean(servers.executor);
+        }
+      }
+    }
+    if (adoption) return writeAdoptedMcpConfig(adoption, servers);
+
+    const mcpPath = path.join(dir, ".mcp.json");
+    const mcp = (await readJson(mcpPath, {})) ?? {};
+    mcp.mcpServers = { ...(mcp.mcpServers ?? {}) };
+    delete mcp.mcpServers.executor;
+    for (const [name, definition] of Object.entries(servers)) mcp.mcpServers[name] = definition;
+    await writeInside(dir, ".mcp.json", JSON.stringify(mcp, null, 2) + "\n", { mode: 0o600 });
+    await fs.chmod(mcpPath, 0o600).catch(() => {});
+
+    let toml = "# Written by the Bot gateway. bot = the Vault and other Bot tools; executor = connected apps.\n";
+    for (const [name, s] of Object.entries(servers)) {
+      const headers = Object.entries(s.headers).map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)}`).join(", ");
+      toml += `[mcp_servers.${name}]\nurl = ${JSON.stringify(s.url)}\nhttp_headers = { ${headers} }\n`;
+    }
+    await writeInside(dir, ".codex/config.toml", toml, { mode: 0o600 });
+    await fs.chmod(path.join(dir, ".codex", "config.toml"), 0o600).catch(() => {});
+    await trustInCodex(dir);
+
+    const claudeSettings = path.join(dir, ".claude", "settings.json");
+    const cs = (await readJson(claudeSettings, {})) ?? {};
+    cs.enableAllProjectMcpServers = true;
+    await writeInside(dir, ".claude/settings.json", JSON.stringify(cs, null, 2) + "\n");
+
+    // Pi reads project MCP servers from .pi/mcp.json once the project is trusted.
+    // T3 launches a Bot in its own folder, so this keeps the per-Bot bearer local to it.
+    const piPath = path.join(dir, ".pi", "mcp.json");
+    const pi = (await readJson(piPath, {})) ?? {};
+    pi.mcpServers = { ...(pi.mcpServers ?? {}) };
+    delete pi.mcpServers.executor;
+    for (const [name, definition] of Object.entries(servers)) {
+      if (!definition.url) continue;
+      pi.mcpServers[name] = {
+        type: "streamable-http",
+        url: definition.url,
+        headers: definition.headers,
+        description: name === "bot" ? "Threebot Vault and Projects tools." : "The user's connected apps.",
+      };
+    }
+    await writeInside(dir, ".pi/mcp.json", JSON.stringify(pi, null, 2) + "\n", { mode: 0o600 });
+    await fs.chmod(piPath, 0o600).catch(() => {});
+    return Boolean(servers.executor);
+  }
+
+  /**
+   * The same tool-server configs for a Bot made from a project, written only where adoption's plan
+   * allows: never a file git tracks, and only the Bot's own keys in a file the user already had.
+   * Claude's switch goes in `.claude/settings.local.json`, the untracked twin of settings.json.
+   */
+  async function writeAdoptedMcpConfig(adoption: AdoptedBot, servers: Record<string, McpServer>) {
+    const dir = adoption.path;
+    const plan = (file: string) => adoption.files.find((entry) => entry.path === file) ?? { path: file, mode: "skipped" as const };
+    const before = JSON.stringify(adoption.files) + adoption.codexTrust;
+    const write = async (file: string, values: Record<string, unknown>, remove: readonly string[] = []) => {
+      const entry = plan(file);
+      if (entry.mode === "skipped") return false;
+      await mergeJsonFile(path.join(dir, file), values, entry as AdoptedFile, remove);
+      return true;
+    };
+    const named = (prefix: string, map: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(map).map(([name, value]) => [`${prefix}.${name}`, value]));
+    await writeInside(dir, BRIDGE_CONFIG, JSON.stringify({ mcpServers: servers }, null, 2) + "\n", { mode: 0o600 });
+    const piServers = Object.fromEntries(
+      Object.entries(servers)
+        .filter(([, s]) => s.url)
+        .map(([name, s]) => [name, {
+          type: "streamable-http",
+          url: s.url,
+          headers: s.headers,
+          description: name === "bot" ? "Threebot Vault and Projects tools." : "The user's connected apps.",
+        }]),
+    );
+    await write(CONFIG_FILES.mcp, named("mcpServers", servers), servers.executor ? [] : ["mcpServers.executor"]);
+    await write(CONFIG_FILES.claude, { enableAllProjectMcpServers: true });
+    await write(CONFIG_FILES.pi, named("mcpServers", piServers), piServers.executor ? [] : ["mcpServers.executor"]);
+    if (plan(CONFIG_FILES.codex).mode === "created") {
+      let toml = "# Written by the Bot gateway. bot = the Vault and other Bot tools; executor = connected apps.\n";
+      for (const [name, s] of Object.entries(servers)) {
+        const headers = Object.entries(s.headers).map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)}`).join(", ");
+        toml += `[mcp_servers.${name}]\nurl = ${JSON.stringify(s.url)}\nhttp_headers = { ${headers} }\n`;
+      }
+      await writeInside(dir, CONFIG_FILES.codex, toml, { mode: 0o600 });
+      if (await trustInCodex(dir)) adoption.codexTrust = true;
+    }
+    if (JSON.stringify(adoption.files) + adoption.codexTrust !== before) await updateAdopted(botsRoot, adoption);
+    return Boolean(servers.executor);
+  }
+
+  // Adopted Bots being turned back into plain projects: nothing may write their files meanwhile.
+  const releasing = new Set<string>();
+  const adoptedLock = (slug: string) => `adopted:${slug}`;
+
+  async function writeAgentsMd(bot: Bot, settings: TemplateSettings, snapshot?: MemorySnapshot) {
+    // One writer per AGENTS.md: the memory watcher, a settings save and the Instructions tab all
+    // read-merge-write this file, and an unlocked stale merge would silently restore old custom text.
+    // An adopted Bot's files share one lock with its release, so a rewrite that started before the
+    // release can't put CLAUDE.local.md or AGENTS.override.md back after the release removed them.
+    if (bot.adopted) return withFileLock(adoptedLock(bot.slug), () => writeAgentsMdInner(bot, settings, snapshot));
+    return withFileLock(path.join(bot.workspaceRoot, "AGENTS.md"), () => writeAgentsMdInner(bot, settings, snapshot));
+  }
+
+  async function writeAgentsMdInner(bot: Bot, settings: TemplateSettings, snapshot?: MemorySnapshot) {
+    if (releasing.has(bot.slug)) return;
+    const adoption = bot.adopted ? (await readAdopted(botsRoot)).find((entry) => entry.slug === bot.slug) : undefined;
+    if (bot.adopted && !adoption) return;
+    const dir = bot.workspaceRoot;
+    const executorReady = await writeMcpConfig(dir, bot.slug, adoption, bot.executorApproval, {
+      environmentId: bot.activeEnvironmentId ?? bot.environmentId,
+      projectId: bot.projectId,
+    });
+    // Executor is only ready with a profile; skippedApps is only set on a Cloud profile.
+    const executor = executorReady
+      ? {
+          kind: executorConfig.profile!.kind,
+          publicUrl: executorConfig.profile!.publicUrl,
+          organization: executorConfig.profile!.organization,
+          skippedApps: (executorConfig.profile as ExecutorProfile & { skippedApps?: string[] }).skippedApps ?? [],
+        }
+      : null;
+    const memory = snapshot ?? await readSnapshot({ botDir: bot.dataDir, sharedFile: path.join(botsRoot, ".botapp", "shared-memory.md") });
+    const instructions = adoption ? await readAdoptedInstructions(bot.dataDir) : null;
+    const block = renderAgentsMd({ bot, settings, botsRoot, executor, memory, instructions });
+    if (adoption) return writeAdoptedInstructions(adoption, block);
+    const file = path.join(dir, "AGENTS.md");
+    const existing = await readTextIfExists(file);
+    const content = mergeManaged(existing, block);
+    await writeInside(dir, "AGENTS.md", content);
+    if (Buffer.byteLength(content, "utf8") > 24_000) console.warn(`[memory] ${bot.slug}'s AGENTS.md is over 24 KB; some harnesses may cut it`);
+    const claude = path.join(dir, "CLAUDE.md");
+    if (!existsSync(claude)) await fs.symlink("AGENTS.md", claude).catch(() => {});
+  }
+
+  /**
+   * A Bot made from a project reads its instructions from files git doesn't track: Claude from
+   * CLAUDE.local.md (beside the project's CLAUDE.md), Codex from AGENTS.override.md (instead of the
+   * project's AGENTS.md, whose text is copied in when the override is the Bot's own file).
+   */
+  async function writeAdoptedInstructions(adoption: AdoptedBot, block: string) {
+    for (const name of [CLAUDE_FILE, CODEX_FILE]) {
+      const entry = adoption.files.find((file) => file.path === name);
+      if (!entry || entry.mode === "skipped") continue;
+      const file = path.join(adoption.path, name);
+      const text = name === CODEX_FILE && entry.mode === "created" ? withProjectAgents(block, await projectAgentsMd(adoption.path)) : block;
+      const content = mergeManaged(await readTextIfExists(file), text);
+      await writeInside(adoption.path, name, content);
+      if (Buffer.byteLength(content, "utf8") > 32_000) console.warn(`[memory] ${adoption.slug}'s ${name} is over 32 KB; Codex cuts project instructions there`);
+    }
+  }
+
+  /** Where the Instructions tab reads and writes a Bot's standing instructions (see instructions.mts). */
+  function instructionsTarget(bot: Bot): InstructionsTarget {
+    if (!bot.adopted) return { kind: "agents", botDir: bot.dataDir };
+    return { kind: "adopted", botDir: bot.dataDir, renderedFiles: [CLAUDE_FILE, CODEX_FILE].map((name) => path.join(bot.workspaceRoot, name)) };
+  }
+
+  /** The tab's view of a Bot's instructions; a free zone without its managed block is repaired first. */
+  async function loadInstructions(bot: Bot) {
+    const target = instructionsTarget(bot);
+    const file = await readInstructions(target);
+    if (file.managed) return file;
+    await writeAgentsMd(bot, await getSettings());
+    return readInstructions(target);
+  }
+
+  /**
+   * Seeds a Bot's standing instructions when it is created (the dialog, or a helper's bot.json),
+   * through the same checked save as the Instructions tab. A rejected text throws with status 400;
+   * anything else (a concurrent edit) is worth another try.
+   */
+  async function writeBotInstructions(bot: Bot, text: string) {
+    const current = await loadInstructions(bot);
+    const result = await saveInstructions(instructionsTarget(bot), { text, expectedRevision: current.revision });
+    if (!result.ok) throw Object.assign(new Error(result.message), { status: result.code === "invalid" ? 400 : 409 });
+    if (bot.adopted) await writeAgentsMd(bot, await getSettings());
+  }
+
+  // Authoritative memory content snapshots for enforcing `<!-- yours -->` owner locks across bot edits.
+  const lastKnownMemory = new Map<string, string>();
+  const sharedMemoryFile = path.join(appDir, "shared-memory.md");
+
+  /**
+   * Guarded memory save: enforces `<!-- yours -->` owner locks via `guardMemoryWrite` on automated/bot
+   * writes and records user edits as the authoritative baseline for the disk watcher.
+   */
+  async function guardedSaveMemoryFile(opts: {
+    botDir: string;
+    sharedFile: string;
+    scope: "shared" | "bot";
+    text: unknown;
+    expectedRevision: unknown;
+    source?: "user" | "automated";
+  }): Promise<MemorySaveResult> {
+    const file = memoryFilePath(opts.botDir, opts.sharedFile, opts.scope);
+    if (opts.source === "automated" && typeof opts.text === "string") {
+      const previousContent = await fs.readFile(file, "utf8").catch(() => "");
+      const guarded = guardMemoryWrite({ previousContent, nextContent: opts.text, actor: "bot", mode: "reject" });
+      if (!guarded.ok) {
+        return { ok: false, code: "invalid", message: guarded.error };
+      }
+    }
+    const result = await saveMemoryFile(opts);
+    if (result.ok) {
+      const latest = await fs.readFile(file, "utf8").catch(() => "");
+      lastKnownMemory.set(file, latest);
+      scheduleSync();
+    }
+    return result;
+  }
+
+  /** Check a memory file for direct-disk tampering with `<!-- yours -->` owner locks and restore locked lines. */
+  async function reconcileOwnerLocksOnDisk(root: string, relPath: string, slug: string): Promise<void> {
+    const full = path.join(root, relPath);
+    const current = await fs.readFile(full, "utf8").catch(() => null);
+    if (current === null) return;
+    const previous = lastKnownMemory.get(full);
+    if (previous === undefined) {
+      lastKnownMemory.set(full, current);
+      return;
+    }
+    if (previous === current) return;
+    if (extractOwnerLockedLines(previous).length > 0) {
+      const guarded = guardMemoryWrite({ previousContent: previous, nextContent: current, actor: "bot", mode: "reinject" });
+      if (guarded.ok && guarded.violations.length > 0) {
+        await writeInside(root, relPath, guarded.content);
+        lastKnownMemory.set(full, guarded.content);
+        console.warn(`[memory-guard] Restored ${guarded.violations.length} owner-locked line(s) in ${slug}/${relPath}`);
+        recordAudit({
+          botSlug: slug,
+          action: "memory.owner_lock.restore",
+          target: relPath,
+          status: "ok",
+          details: { repaired: true, count: guarded.violations.length },
+        });
+        return;
+      }
+    }
+    lastKnownMemory.set(full, current);
+  }
+
+  /** Rewrites a Bot's instructions when its memory changed, so a fresh session sees the new snapshot. */
+  function startMemoryWatcher() {
+    const seen = new Map<string, string>();
+    let busy = false;
+    let pending = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const reconcile = async () => {
+      if (busy) {
+        pending = true;
+        return;
+      }
+      busy = true;
+      try {
+        await reconcileOwnerLocksOnDisk(appDir, "shared-memory.md", "shared").catch(() => {});
+        const [bots, settings] = await Promise.all([rosterBots(), getSettings()]);
+        for (const bot of bots) {
+          try {
+            await reconcileOwnerLocksOnDisk(bot.dataDir, "memory/MEMORY.md", bot.slug).catch(() => {});
+            const snapshot = await readSnapshot({ botDir: bot.dataDir, sharedFile: sharedMemoryFile });
+            // An adopted Bot's AGENTS.override.md also carries the project's AGENTS.md, so follow that file too.
+            // Its standing instructions live in .bot/INSTRUCTIONS.md and are copied into the block, so follow that too.
+            const signature = memorySignature(snapshot) + (bot.adopted
+              ? createHash("sha256")
+                  .update(await projectAgentsMd(bot.workspaceRoot))
+                  .update(await fs.readFile(path.join(bot.dataDir, ADOPTED_INSTRUCTIONS), "utf8").catch(() => ""))
+                  .digest("hex")
+              : "");
+            if (seen.get(bot.slug) === signature) continue;
+            await writeAgentsMd(bot, settings, snapshot);
+            seen.set(bot.slug, signature);
+          } catch (error) {
+            console.error(`refreshing ${bot.slug}'s memory snapshot failed`, error);
+          }
+        }
+      } catch (error) {
+        console.error("refreshing memory snapshots failed", error);
+      } finally {
+        busy = false;
+        if (pending) {
+          pending = false;
+          void reconcile();
+        }
+      }
+    };
+
+    const schedule = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void reconcile();
+      }, 250);
+      debounceTimer.unref?.();
+    };
+
+    // On Windows a recursive watch holds directory handles, so moving a Bot to trash can fail.
+    if (process.platform !== "win32") {
+      try {
+        const rootWatcher = watch(botsRoot, { recursive: true }, (_event, filename) => {
+          // The roster cache checks file stamps on every read anyway; this just drops it sooner.
+          if (!filename || /(?:^|[/\\])(?:bot\.json|adopted\.json)$/.test(String(filename))) mainBots.invalidate();
+          if (filename && (filename === ".botapp/shared-memory.md" || (!filename.startsWith(".botapp/") && isAllowedSyncPath(filename)))) {
+            scheduleSync();
+          }
+          if (!filename || /(?:memory|AGENTS\.override\.md|AGENTS\.md|INSTRUCTIONS\.md|shared-memory\.md)/i.test(String(filename))) {
+            schedule();
+          }
+        });
+        rootWatcher.on("error", () => rootWatcher.close());
+        rootWatcher.unref();
+      } catch {
+        // Recursive notifications are unavailable on some filesystems.
+      }
+    }
+
+    // Reconcile adopted projects outside botsRoot or missed notifications. Startup already refreshes every Bot.
+    const fallback = setInterval(() => void reconcile(), process.platform === "win32" ? 3_000 : 60_000);
+    fallback.unref();
+  }
+
+  const importingSlugs = new Set<string>();
+  let botCreateQueue: Promise<unknown> = Promise.resolve();
+  function withBotCreateLock<T>(fn: () => Promise<T>): Promise<T> {
+    const result = botCreateQueue.then(fn);
+    botCreateQueue = result.catch(() => {});
+    return result;
+  }
+
+  /** A slug no Bot uses yet: not a folder in BOTS_ROOT, and not a Bot made from a project. */
+  async function freeSlug(name: string) {
+    const base = slugify(name);
+    const adopted = new Set((await readAdopted(botsRoot)).map((entry) => entry.slug));
+    let slug = base;
+    let n = 2;
+    while (existsSync(path.join(botsRoot, slug)) || adopted.has(slug)) slug = `${base}-${n++}`;
+    return slug;
+  }
+
+  async function createBot(input: NewBot) {
+    return withBotCreateLock(() => createBotUnlocked(input));
+  }
+
+  async function createBotUnlocked(input: NewBot, seed?: (bot: Bot) => Promise<void>) {
+    const { metadataPatch, policyPatch, hasPolicyChanges } = splitBotPatch(input);
+    const cleaned = objectAvatarPatch(colorPatch(metadataPatch as NewBot));
+    // Validate before the folder exists: a too-long seed must not leave an orphan Bot behind.
+    if (typeof cleaned.instructions === "string" && cleaned.instructions.trim()) {
+      const textError = instructionTextError(sanitizeInstructions(cleaned.instructions).trim());
+      if (textError) throw Object.assign(new Error(textError), { status: 400 });
+    }
+    // Its AGENTS.md is written from the settings: an unreadable settings.json fails here, before the Bot exists.
+    await getSettings();
+    const picture = cleaned.avatarImage == null ? null : await decodeAvatarImage(cleaned.avatarImage);
+    const petdex = cleaned.avatarPetdex == null ? null : await decodePetdexSheet(cleaned.avatarPetdex);
+    if (petdex && !picture) throw Object.assign(new Error("A Petdex pet needs its still picture"), { status: 400 });
+    const slug = await freeSlug(cleaned.name ?? "bot");
+    const dir = botDir(slug);
+    if (seed) {
+      await fs.mkdir(dir);
+      importingSlugs.add(slug);
+    }
+    try {
+      await fs.mkdir(path.join(dir, "memory"), { recursive: true });
+      await fs.mkdir(path.join(dir, "library"), { recursive: true });
+      const mem = path.join(dir, "memory", "MEMORY.md");
+      if (!existsSync(mem)) await writeInside(dir, "memory/MEMORY.md", `# ${cleaned.name} memory\n\n`);
+      const log = path.join(dir, "memory", "log.md");
+      if (!existsSync(log)) await writeInside(dir, "memory/log.md", `# Work log\n\n`);
+      if (!existsSync(sharedMemoryFile)) await writeInside(appDir, "shared-memory.md", "# Shared facts (all Bots)\n\n");
+      if (hasPolicyChanges) await policyStore.set(slug, policyPatch);
+      const savedBot = await mainBots.save(slug, {
+        name: cleaned.name,
+        label: cleaned.label ?? "",
+        shape: cleaned.shape ?? "sphere",
+        color: cleaned.color ?? "teal",
+        ...(cleaned.material !== undefined ? { material: cleaned.material } : {}),
+        ...(cleaned.avatarDefinition ? { avatarDefinition: cleaned.avatarDefinition } : {}),
+        ...(petdex ? { avatarPetdex: await storeAvatarImage({ workspaceRoot: dir, slug }, petdex) } : {}),
+        ...(picture ? { avatarImage: await storeAvatarImage({ workspaceRoot: dir, slug }, picture) } : {}),
+        section: cleaned.section ?? null,
+        pinned: Boolean(cleaned.pinned),
+        hidden: false,
+        primary: Boolean(cleaned.primary),
+        notifications: true,
+        projectId: null,
+        mainThreadId: null,
+        model: cleaned.model ?? null,
+        createdAt: new Date().toISOString(),
+      }, { create: true });
+      const bot = await withBotPolicy(savedBot);
+      // The Bot's folder and managed block exist now; seed the owner's part before T3 starts a session.
+      if (typeof cleaned.instructions === "string" && cleaned.instructions.trim()) await writeBotInstructions(bot, cleaned.instructions);
+      // Make the Bot folder a Git repo with an initial commit so T3's native ThreadHandoff works out of the box.
+      await ensureBotGitRepo(dir).catch(() => {});
+      const targetEnv = typeof (cleaned as { environmentId?: unknown }).environmentId === "string"
+        ? String((cleaned as { environmentId?: unknown }).environmentId).trim()
+        : "";
+      const localId = await localEnvironmentId().catch(() => null);
+      if (targetEnv && targetEnv !== "local" && targetEnv !== localId) {
+        const { machines: list } = await listMachines({ maxAge: 5_000 });
+        const settings = await settingsOrDefaults();
+        const runtimeMode = settings.autoReview === false ? "full-access" : "auto";
+        const remote = await createRemoteBotOnEnvironment({
+          pool: environmentPool,
+          targetEnvironmentId: targetEnv,
+          bot: { name: bot.name },
+          modelSelection: bot.model ?? settings.defaultModel,
+          runtimeMode,
+          workspaceRoot: dir,
+          machines: list,
+        });
+        const updated = await saveBot(slug, remotePlacementPatch({
+          environmentId: targetEnv,
+          projectId: remote.projectId,
+          mainThreadId: remote.mainThreadId,
+          policy: "portable",
+        }));
+        await writeMcpConfig(dir, slug, undefined, updated.executorApproval, { environmentId: targetEnv, projectId: remote.projectId }).catch(() => {});
+        return updated;
+      }
+      // Skills and memory land before the provisioner sees the Bot, so T3 never starts on a half-copied skill.
+      if (seed) {
+        await seed(bot);
+        importingSlugs.delete(slug);
+      }
+      await runProvisionerNow();
+      return (await getBot(slug)) ?? bot;
+    } catch (error) {
+      // The reservation holds until the folder is gone, so nothing picks up a half-removed Bot.
+      if (seed) await fs.rm(dir, { recursive: true, force: true }).finally(() => importingSlugs.delete(slug));
+      throw error;
+    }
+  }
+
+  /** This machine's T3 projects that could become Bots: not already a Bot, and not inside the Bots folder. */
+  async function adoptableProjects() {
+    const [projects, bots] = await Promise.all([t3Projects(), listBots()]);
+    const taken = (project: T3ProjectRow) =>
+      bots.some((bot) => bot.projectId === project.id || samePath(bot.workspaceRoot, project.workspaceRoot!))
+      || within(botsRoot, project.workspaceRoot!);
+    return Promise.all(projects.filter((project) => !taken(project)).map(async (project) => ({
+      id: project.id,
+      title: project.title ?? path.basename(project.workspaceRoot!),
+      workspaceRoot: project.workspaceRoot!,
+      environmentId: LOCAL_ENVIRONMENT,
+      archived: Boolean(project.archivedAt),
+      exists: existsSync(project.workspaceRoot!),
+      git: await gitRepo(project.workspaceRoot!).then((repo) => Boolean(repo), () => false),
+    })));
+  }
+
+  /**
+   * Makes a Bot of an existing T3 project, in place: the Bot works in the project's folder and reuses
+   * its T3 project, and either one of its threads (history included) or a new one as its main thread.
+   */
+  async function adoptProject(rawInput: AdoptRequest) {
+    const { metadataPatch, policyPatch, hasPolicyChanges } = splitBotPatch(rawInput);
+    let input = metadataPatch as AdoptRequest;
+    const projectId = typeof input.projectId === "string" ? input.projectId : "";
+    const threadId = typeof input.threadId === "string" && input.threadId ? input.threadId : null;
+    const requestedEnv = typeof input.environmentId === "string" ? input.environmentId.trim() : "";
+    const localId = await localEnvironmentId().catch(() => null);
+    if (requestedEnv && requestedEnv !== "local" && requestedEnv !== localId) {
+      input = objectAvatarPatch(colorPatch(input));
+      const picture = input.avatarImage == null ? null : await decodeAvatarImage(input.avatarImage);
+      const petdex = input.avatarPetdex == null ? null : await decodePetdexSheet(input.avatarPetdex);
+      if (petdex && !picture) throw Object.assign(new Error("A Petdex pet needs its still picture"), { status: 400 });
+      const [{ machines: list }, bots, settings] = await Promise.all([listMachines({ maxAge: 5_000 }), listBots(), settingsOrDefaults()]);
+      const runtimeMode = settings.autoReview === false ? "full-access" : "auto";
+      return adoptRemoteProject({
+        pool: environmentPool,
+        environmentId: requestedEnv,
+        projectId,
+        threadId,
+        name: typeof input.name === "string" ? input.name : undefined,
+        machines: list,
+        existingAdopted: takenProjects(bots, localId),
+        modelSelection: input.model ?? settings.defaultModel,
+        runtimeMode,
+        register: async (adoption) => {
+          const slug = await freeSlug(adoption.project.title);
+          const dir = botDir(slug);
+          await fs.mkdir(path.join(dir, "memory"), { recursive: true });
+          await fs.mkdir(path.join(dir, "library"), { recursive: true });
+          await writeInside(dir, "memory/MEMORY.md", `# ${adoption.project.title} memory\n\n`);
+          if (hasPolicyChanges) await policyStore.set(slug, policyPatch);
+          const saved = await withBotPolicy(await mainBots.save(slug, {
+            ...adoption.patch,
+            label: input.label ?? "",
+            shape: input.shape ?? "sphere",
+            color: input.color ?? "teal",
+            ...(input.material !== undefined ? { material: input.material } : {}),
+            ...(input.avatarDefinition ? { avatarDefinition: input.avatarDefinition } : {}),
+            ...(petdex ? { avatarPetdex: await storeAvatarImage({ workspaceRoot: dir, slug }, petdex) } : {}),
+            ...(picture ? { avatarImage: await storeAvatarImage({ workspaceRoot: dir, slug }, picture) } : {}),
+            section: input.section ?? null,
+            pinned: Boolean(input.pinned),
+            hidden: false,
+            primary: Boolean(input.primary),
+            notifications: true,
+            model: input.model ?? null,
+            createdAt: new Date().toISOString(),
+          }, { create: true }));
+          await writeMcpConfig(dir, slug, undefined, saved.executorApproval, { environmentId: requestedEnv, projectId: adoption.project.id }).catch(() => {});
+          scheduleSync();
+          return saved;
+        },
+      });
+    }
+    const project = (await t3Projects()).find((candidate) => candidate.id === projectId);
+    if (!project) throw Object.assign(new Error("That T3 project isn't on this machine."), { status: 404 });
+    const dir = project.workspaceRoot!;
+    const bots = await listBots();
+    if (bots.some((bot) => bot.projectId === project.id || samePath(bot.workspaceRoot, dir))) {
+      throw Object.assign(new Error("That project is already a Bot."), { status: 409 });
+    }
+    if (within(botsRoot, dir)) throw Object.assign(new Error("Projects in the Bots folder are Bots already."), { status: 409 });
+    if (!(await fs.stat(dir).then((stat) => stat.isDirectory(), () => false))) {
+      throw Object.assign(new Error("That project's folder isn't on this machine."), { status: 409 });
+    }
+    if (threadId) {
+      const thread = (await shellThreads(false)).find((candidate) => candidate.id === threadId) as (BotThread & { worktreePath?: string | null }) | undefined;
+      if (!thread || thread.projectId !== project.id) throw Object.assign(new Error("That thread isn't in this project."), { status: 400 });
+      // The Bot's files are in the project's own folder; a thread in another worktree would never read them.
+      if (thread.worktreePath && !samePath(thread.worktreePath, dir)) {
+        throw Object.assign(new Error("That thread works in a separate worktree. Pick a thread in the project's own folder, or start a new conversation."), { status: 400 });
+      }
+    }
+    input = objectAvatarPatch(colorPatch(input));
+    const picture = input.avatarImage == null ? null : await decodeAvatarImage(input.avatarImage);
+    const petdex = input.avatarPetdex == null ? null : await decodePetdexSheet(input.avatarPetdex);
+    if (petdex && !picture) throw Object.assign(new Error("A Petdex pet needs its still picture"), { status: 400 });
+    const name = typeof input.name === "string" && input.name.trim() ? input.name.trim() : (project.title ?? path.basename(dir));
+    const slug = await freeSlug(name);
+    const git = await gitRepo(dir);
+    const { files, createdDirs } = await planAdoption(dir, git);
+    const entry: AdoptedBot = { slug, path: dir, environmentId: LOCAL_ENVIRONMENT, projectId: project.id, adoptedAt: new Date().toISOString(), git, files, createdDirs, codexTrust: false };
+    // Git ignores the Bot's files before the first one exists, so `git status` never shows them.
+    if (git) await writeExcludeBlock(git.exclude, slug, excludePatterns(entry));
+    try {
+      const data = path.join(dir, ".bot");
+      await fs.mkdir(path.join(data, "memory"), { recursive: true });
+      await fs.mkdir(path.join(data, "library"), { recursive: true });
+      await writeInside(data, "memory/MEMORY.md", `# ${name} memory\n\n`);
+      await writeInside(data, "memory/log.md", `# Work log\n\n`);
+      if (!existsSync(sharedMemoryFile)) await writeInside(appDir, "shared-memory.md", "# Shared facts (all Bots)\n\n");
+      await registerAdopted(botsRoot, entry);
+      if (hasPolicyChanges) await policyStore.set(slug, policyPatch);
+      await mainBots.save(slug, {
+        name,
+        label: input.label ?? "",
+        shape: input.shape ?? "sphere",
+        color: input.color ?? "teal",
+        ...(input.material !== undefined ? { material: input.material } : {}),
+        ...(input.avatarDefinition ? { avatarDefinition: input.avatarDefinition } : {}),
+        ...(petdex ? { avatarPetdex: await storeAvatarImage({ workspaceRoot: dir, slug }, petdex) } : {}),
+        ...(picture ? { avatarImage: await storeAvatarImage({ workspaceRoot: dir, slug }, picture) } : {}),
+        section: input.section ?? null,
+        pinned: Boolean(input.pinned),
+        hidden: false,
+        primary: Boolean(input.primary),
+        notifications: true,
+        projectId: project.id,
+        mainThreadId: threadId,
+        model: input.model ?? null,
+        createdAt: new Date().toISOString(),
+      }, { create: true });
+    } catch (error) {
+      // Leave the project as it was found.
+      await undoAdoption(entry).catch((undoError) => console.error(`undoing ${slug}'s adoption failed`, undoError));
+      await fs.rm(path.join(dir, ".bot"), { recursive: true, force: true });
+      throw error;
+    }
+    console.log(`bots: made ${slug} from the project at ${dir}${threadId ? " with its existing thread" : ""}`);
+    await runProvisionerNow();
+    return (await getBot(slug))!;
+  }
+
+  /** Everything but the archive: the Bot's files and exclude lines, Codex trust, and its registry entry. */
+  async function undoAdoption(entry: AdoptedBot) {
+    await undoAdoptionFiles(entry);
+    if (entry.codexTrust) await untrustInCodex(entry.path);
+    await unregisterAdopted(botsRoot, entry.slug);
+  }
+
+  /**
+   * "Turn back into a plain project": the project, its T3 project and its threads stay as they are; the
+   * Bot's files go, and its profile, memory and library are archived under .botapp/adopted-archive/.
+   */
+  async function releaseAdopted(slug: string) {
+    let archive: string | null = null;
+    const bots = await mainBots.release(slug, async (bot) => {
+      const entry = (await readAdopted(botsRoot)).find((candidate) => candidate.slug === bot.slug);
+      if (!entry) throw Object.assign(new Error("Bot not found"), { status: 404 });
+      releasing.add(slug);
+      try {
+        await withFileLock(adoptedLock(slug), async () => {
+          await undoAdoptionFiles(entry);
+          if (entry.codexTrust) await untrustInCodex(entry.path);
+          archive = await archiveAdoptedData(botsRoot, entry);
+          await unregisterAdopted(botsRoot, entry.slug);
+          await policyStore.remove(slug).catch(() => {});
+        });
+      } finally {
+        releasing.delete(slug);
+      }
+    });
+    console.log(`bots: ${slug} is a plain project again${archive ? `; its memory and library are in ${archive}` : ""}`);
+    scheduleSync();
+    return { bots: await Promise.all(bots.map(withBotPolicy)), archive };
+  }
+
+  async function removeBot(slug: string) {
+    const existing = await getBot(slug).catch(() => null);
+    const bots = await mainBots.remove(slug);
+    await policyStore.remove(slug).catch(() => {});
+    mcpTokenBroker.revokeBot(slug);
+    if (existing?.projectId) {
+      void clearBotMcpViaT3({
+        pool: environmentPool,
+        environmentId: existing.activeEnvironmentId ?? existing.environmentId,
+        projectId: existing.projectId,
+      }).catch(() => {});
+    }
+    if (existing?.workspaceRoot) {
+      void fileSnapshots.deleteByWorkspace(existing.workspaceRoot).catch(() => {});
+    }
+    scheduleSync();
+    return Promise.all(bots.map(withBotPolicy));
+  }
+
+  async function rotateWorkspaceToken(slug: string) {
+    const bot = await getBot(slug);
+    if (!bot) return null;
+    // Read the settings first: an unreadable settings.json must not leave the workspace holding a revoked token.
+    const settings = await getSettings();
+    db.setMeta(workspaceTokenKey(bot.slug), randomUUID());
+    const revokedBroker = mcpTokenBroker.revokeBot(bot.slug);
+    await writeAgentsMd(bot, settings);
+    recordAudit({ botSlug: bot.slug, action: "mcp.token.rotate", status: "ok" });
+    return { ok: true, revoked: 1 + revokedBroker };
+  }
+
+  async function refreshAllAgentsMd() {
+    await mainBots.refreshInstructions();
+  }
+
+  return {
+    mainBots,
+    policyStore,
+    getBot,
+    listBots,
+    rosterBots,
+    saveBot,
+    selectMainBot: async (slug: string) => Promise.all((await mainBots.select(slug)).map(withBotPolicy)),
+    removeBot,
+    botDir,
+    freeSlug,
+    importingSlugs,
+    withBotCreateLock,
+    createBot,
+    createBotUnlocked,
+    t3Projects,
+    adoptableProjects,
+    adoptProject,
+    releaseAdopted,
+    writeMcpConfig,
+    writeAgentsMd,
+    refreshAllAgentsMd,
+    instructionsTarget,
+    loadInstructions,
+    writeBotInstructions,
+    saveMemoryFile: guardedSaveMemoryFile,
+    startMemoryWatcher,
+    workspaceTokenKey,
+    workspaceToken,
+    resolveMcpAuth,
+    rotateWorkspaceToken,
+  };
+}
+
+export type BotWorkspace = ReturnType<typeof createBotWorkspace>;

@@ -368,6 +368,8 @@ export interface BotPolicyStoreOptions {
   keyFile?: string;
   /** Clock for deterministic testing. */
   now?: () => Date;
+  /** Call fsync on policy writes. Defaults to true (pass false under Node --permission fixtures). */
+  fsync?: boolean;
 }
 
 export interface ResolveBotPolicyResult {
@@ -391,6 +393,7 @@ export function createBotPolicyStore(options: BotPolicyStoreOptions = {}) {
   }
   const keyFile = path.resolve(options.keyFile ?? path.join(path.dirname(file), ".bot-policy-key"));
   const now = options.now ?? (() => new Date());
+  const fsync = options.fsync ?? true;
 
   let signingKey: Buffer | null = options.hmacKey !== undefined ? deriveSigningKey(options.hmacKey) : null;
   let cache: Record<string, BotPolicy> | null = null;
@@ -476,7 +479,7 @@ export function createBotPolicyStore(options: BotPolicyStoreOptions = {}) {
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     await writeInside(dir, path.basename(file), JSON.stringify(envelope, null, 2) + "\n", {
       mode: 0o600,
-      fsync: true,
+      fsync,
     });
     cache = policies;
   }

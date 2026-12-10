@@ -68,10 +68,13 @@ export function createMainBotRegistry({
   botsRoot,
   onBotChanged = async () => {},
   archivedProjects = async () => new Set<string>(),
+  sanitizePersisted,
 }: {
   botsRoot: string;
   onBotChanged?: (bot: Bot) => Promise<unknown>;
   archivedProjects?: () => Promise<ReadonlySet<string>>;
+  /** Optional transform applied before writing `.bot/bot.json` (e.g. stripping gateway-owned policy fields). */
+  sanitizePersisted?: (meta: Record<string, unknown>) => Record<string, unknown>;
 }) {
   const selectionFile = path.join(botsRoot, ".botapp", "main-bot.json");
   let pending: Promise<unknown> = Promise.resolve();
@@ -195,7 +198,9 @@ export function createMainBotRegistry({
 
   async function persistMetadata(bot: { slug: string; [key: string]: unknown }) {
     invalidate();
-    try { await writeJson(metadataFile(bot.slug), withoutDerived(bot)); }
+    const raw = withoutDerived(bot);
+    const persisted = sanitizePersisted ? sanitizePersisted(raw) : raw;
+    try { await writeJson(metadataFile(bot.slug), persisted); }
     finally { invalidate(); }
   }
 

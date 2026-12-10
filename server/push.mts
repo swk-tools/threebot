@@ -8,6 +8,7 @@ import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import type { Bot } from "./main-bot.mts";
 import type { T3Client } from "./t3rpc.mts";
 import { botIdentity } from "./bot-icons.mts";
+import { tr } from "./i18n.mts";
 import { effectiveAlerts, routineOwner, routinePlace, routineTag, type RoutineRecord } from "./routine-alerts.mts";
 import { appRouteUrl } from "../shared/deep-link.mts";
 
@@ -163,6 +164,8 @@ export function createPushStore({
   sender = sendNotification as unknown as Sender,
   generateKeys = generateVAPIDKeys,
   now = () => new Date(),
+  maskText,
+  locale,
 }: {
   file: string;
   /** VAPID_SUBJECT. Used as given when set; otherwise the app's own address signs the push. */
@@ -171,10 +174,15 @@ export function createPushStore({
   sender?: Sender;
   generateKeys?: () => { publicKey: string; privateKey: string };
   now?: () => Date;
+  /** Optional full-surface secret masker applied to outgoing push titles and bodies. */
+  maskText?: (text: string) => string;
+  /** Optional locale resolver for translated error notices (defaults to `"en"`). */
+  locale?: () => string | null | undefined | Promise<string | null | undefined>;
 }) {
   let state: PushState | null = null;
   let writes = Promise.resolve();
   const watching = new Map<string, { view: string; until: number }>();
+  const resolveLocale = async (): Promise<string> => (locale ? (await Promise.resolve(locale()).catch(() => "en")) ?? "en" : "en");
 
   async function load(): Promise<PushState> {
     if (state) return state;
@@ -224,16 +232,16 @@ export function createPushStore({
      */
     async subscribe(value: unknown, origin?: unknown, replaces?: string): Promise<{ ok: true; subscriptions: number } | { ok: false; message: string; off?: true }> {
       const item = record(value);
-      if (!item) return { ok: false, message: "The push subscription is invalid." };
+      if (!item) return { ok: false, message: tr(await resolveLocale(), "gateway.error.pushInvalidSubscription") };
       const current = await load();
       if (replaces !== undefined && !current.subscriptions.some((subscription) => subscription.endpoint === replaces)) {
-        return { ok: false, message: "Push is off on this device.", off: true };
+        return { ok: false, message: tr(await resolveLocale(), "gateway.error.pushOffOnDevice"), off: true };
       }
       const from = usableSubject(origin);
       if (from) current.origin = from;
       const others = current.subscriptions.filter((subscription) => subscription.endpoint !== item.endpoint && subscription.endpoint !== replaces);
       if (others.length >= MAX_SUBSCRIPTIONS) {
-        return { ok: false, message: "This install already has the maximum number of push devices." };
+        return { ok: false, message: tr(await resolveLocale(), "gateway.error.pushMaxDevices") };
       }
       if (replaces !== undefined && replaces !== item.endpoint) watching.delete(replaces);
       current.subscriptions = [...others, { ...item, createdAt: now().toISOString() }];
@@ -259,7 +267,7 @@ export function createPushStore({
      */
     async presence(endpoint: unknown, bot: unknown, room: unknown = null, thread: unknown = null): Promise<{ ok: true; watching: boolean } | { ok: false; message: string }> {
       const view = viewKey(bot, room, thread);
-      if (view === undefined) return { ok: false, message: "bot, room and thread must be a Bot reference, a room id, a conversation or null." };
+      if (view === undefined) return { ok: false, message: tr(await resolveLocale(), "gateway.error.pushInvalidPresence") };
       const current = await load();
       if (typeof endpoint !== "string" || !current.subscriptions.some((subscription) => subscription.endpoint === endpoint)) return { ok: true, watching: false };
       if (!view) {
@@ -271,7 +279,10 @@ export function createPushStore({
     },
 
     async send(message: PushPayload, options?: { endpoint?: string }): Promise<{ sent: number; removed: number; watching: number }> {
-      const payload = fitPayload(message);
+      const masked: PushPayload = maskText
+        ? { ...message, title: maskText(message.title), body: maskText(message.body) }
+        : message;
+      const payload = fitPayload(masked);
       const current = await load();
       if (!current.subscriptions.length) return { sent: 0, removed: 0, watching: 0 };
       // The app's own address when nothing is configured: Apple refuses a localhost contact.
@@ -385,6 +396,8 @@ export function createPushNotifier({
   send,
   preview,
   routines,
+  maskText,
+  locale,
   retryMs = 5_000,
   log = (line: string) => console.log(line),
   now = () => new Date(),
@@ -395,10 +408,15 @@ export function createPushNotifier({
   preview?: (threadId: string, stamp: string | null) => Promise<PushPreview | null>;
   /** Routine records from the gateway's store. Without it, routines stay on the old Bot-only path. */
   routines?: { alerts: (taskId: string) => Promise<RoutineRecord | null> };
+  /** Optional full-surface secret masker applied to reply previews before truncation. */
+  maskText?: (text: string) => string;
+  /** Optional locale resolver for localized push copy (defaults to `"en"`). */
+  locale?: () => string | null | undefined | Promise<string | null | undefined>;
   retryMs?: number;
   log?: (line: string) => void;
   now?: () => Date;
 }) {
+  const resolveLocale = async (): Promise<string> => (locale ? (await Promise.resolve(locale()).catch(() => "en")) ?? "en" : "en");
   const previous = new Map<string, ShellThread>();
   /** Tasks from T3's own subscription; empty until it answers, so no routine is invented. */
   let routineTasks: RoutineTask[] = [];
@@ -470,20 +488,28 @@ export function createPushNotifier({
   function completionBody(thread: ShellThread, value: PushPreview | null): string | null {
     if (!value?.role || value.role !== "assistant" || !value.text.trim() || !value.at) return null;
     const runStarted = thread.latestRunStartedAt ?? thread.latestRunRequestedAt ?? thread.latestUserMessageAt;
-    return !runStarted || value.at >= runStarted ? value.text.trim().slice(0, 140) : null;
+    if (runStarted && value.at < runStarted) return null;
+    const raw = value.text.trim();
+    const safe = maskText ? maskText(raw) : raw;
+    return safe.slice(0, 140);
   }
 
   async function sendRoutine(routine: RoutineMatch, thread: ShellThread, kind: "finished" | "waiting" | "failed", value?: PushPreview | null): Promise<void> {
     if (routine.bot.notifications === false) return;
+    const loc = await resolveLocale();
     const waiting = kind === "waiting";
-    const body = waiting ? "Needs attention" : kind === "failed" ? "The run failed" : completionBody(thread, value ?? null) ?? "Finished";
+    const body = waiting
+      ? tr(loc, "push.routine.needsAttention")
+      : kind === "failed"
+        ? tr(loc, "push.routine.failed")
+        : completionBody(thread, value ?? null) ?? tr(loc, "push.routine.finished");
     routineThreads.set(thread.id, { bot: routine.bot.slug, title: routine.task.title });
     if (routineThreads.size > 200) routineThreads.delete(routineThreads.keys().next().value!);
     // Presence names a conversation. A run in the Bot's chat is the Bot's own view, not a thread key.
     const threadView = thread.id === routine.bot.mainThreadId ? undefined : thread.id;
     await send({
       // The Bot and the routine, so a lock-screen notice says which one needs the user.
-      title: `${routine.bot.name} · ${routine.task.title}`,
+      title: tr(loc, "push.routine.title", { bot: routine.bot.name, routine: routine.task.title }),
       body,
       tag: waiting ? waitingTag(routine.bot.slug, thread.id) : routineTag(routine.task.id),
       url: appRouteUrl({ bot: routine.bot.slug, thread: thread.id, request: waiting ? pendingRequestId(thread) : null }),
@@ -535,10 +561,11 @@ export function createPushNotifier({
     const owner = routineOwner(task, await bots(), record);
     if (!owner || owner === "ambiguous" || owner.hidden || owner.notifications === false) return;
     if (!effectiveAlerts(record, routinePlace(task, owner)).failed) return;
+    const loc = await resolveLocale();
     const threadView = task.threadId && task.threadId !== owner.mainThreadId ? task.threadId : undefined;
     await send({
-      title: `${owner.name} · ${task.title}`,
-      body: "The run could not be dispatched.",
+      title: tr(loc, "push.routine.title", { bot: owner.name, routine: task.title }),
+      body: tr(loc, "push.routine.dispatchFailed"),
       tag: routineTag(task.id),
       url: appRouteUrl({ bot: owner.slug, thread: task.threadId }),
       bot: owner.slug,
@@ -574,9 +601,10 @@ export function createPushNotifier({
       return sendRoutine(routine, thread, kind, value);
     }
     if (!owner) return;
+    const loc = await resolveLocale();
     const body = kind === "finished"
-      ? completionBody(thread, value) ?? "Finished"
-      : sideChat(thread) ? "A side chat is waiting for you" : "Waiting for you";
+      ? completionBody(thread, value) ?? tr(loc, "push.bot.finished")
+      : sideChat(thread) ? tr(loc, "push.bot.sideChatWaiting") : tr(loc, "push.bot.waiting");
     const waiting = kind === "waiting";
     await send({
       title: owner.name,
@@ -636,10 +664,11 @@ export function createPushNotifier({
   }
 
   async function resolveNotice(owner: Bot, thread: ShellThread, routineTitle?: string) {
+    const loc = await resolveLocale();
     await send({
       // An older worker shows this instead of closing it, so it still reads correctly.
-      title: routineTitle ? `${owner.name} · ${routineTitle}` : owner.name,
-      body: "Answered",
+      title: routineTitle ? tr(loc, "push.routine.title", { bot: owner.name, routine: routineTitle }) : owner.name,
+      body: tr(loc, "push.resolved.answered"),
       tag: waitingTag(owner.slug, thread.id),
       url: appRouteUrl({ bot: owner.slug, thread: thread.id }),
       bot: owner.slug,

@@ -1,5 +1,6 @@
 // Local-only guided setup endpoints for installing/starting T3 Code and activating the local bridge.
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { tr } from "../i18n.mts";
 import { findT3, isHeadless, probeT3, setupT3, type T3SetupDeps, type T3SetupStep } from "../t3-setup.mts";
 import type { SendFn } from "./router.mts";
 
@@ -36,6 +37,7 @@ export function createSetupRoutes({
   activateToken,
   emitEvent,
   send,
+  getLocale,
   platform = process.platform,
   deps = {},
 }: {
@@ -48,11 +50,17 @@ export function createSetupRoutes({
   activateToken: (token: string) => Promise<void> | void;
   emitEvent?: (data: { needsT3: boolean; task: SetupTaskState }) => void;
   send: SendFn;
+  getLocale?: (req?: IncomingMessage) => string | Promise<string>;
   platform?: NodeJS.Platform;
   deps?: T3SetupDeps;
 }) {
   let task: SetupTaskState = { state: "idle", step: null, message: null, error: null, warning: null };
   let running: Promise<void> | null = null;
+
+  async function resolveLocale(req?: IncomingMessage): Promise<string> {
+    if (!getLocale) return "en";
+    try { return (await getLocale(req)) || "en"; } catch { return "en"; }
+  }
 
   function notify() {
     emitEvent?.({ needsT3: !remoteOnly && !hasLocalToken(), task: { ...task } });
@@ -76,9 +84,16 @@ export function createSetupRoutes({
     };
   }
 
-  function startSetup() {
+  function startSetup(locale = "en") {
     if (running) return running;
-    task = { state: "running", step: "checking", message: "Checking for T3 Code…", error: null, warning: null };
+    const isEn = locale === "en";
+    task = {
+      state: "running",
+      step: "checking",
+      message: isEn ? "Checking for T3 Code…" : tr(locale, "gateway.setup.taskStarted", { target: "T3 Code" }),
+      error: null,
+      warning: null,
+    };
     notify();
     const job = (async () => {
       try {
@@ -95,11 +110,23 @@ export function createSetupRoutes({
         await activateToken(result.token);
         task = result.warning
           ? { state: "done", step: "ready", message: "Saved the T3 token. T3 Code isn't running yet.", error: null, warning: result.warning }
-          : { state: "done", step: "ready", message: "Connected to T3 Code.", error: null, warning: null };
+          : {
+              state: "done",
+              step: "ready",
+              message: isEn ? "Connected to T3 Code." : tr(locale, "gateway.setup.taskCompleted", { target: "T3 Code" }),
+              error: null,
+              warning: null,
+            };
         notify();
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        task = { state: "error", step: task.step, message: null, error: message, warning: null };
+        task = {
+          state: "error",
+          step: task.step,
+          message: null,
+          error: isEn ? message : tr(locale, "gateway.setup.taskFailed", { target: "T3 Code", error: message }),
+          warning: null,
+        };
         notify();
       }
     })().finally(() => {
@@ -116,8 +143,9 @@ export function createSetupRoutes({
       return true;
     }
     if (p === "/api/setup/t3" && req.method === "POST") {
+      const locale = await resolveLocale(req);
       if (secondaryProfile || !isLocalRequest(req)) {
-        send(res, 403, { error: "Install and connect T3 Code from the machine running Threebot." });
+        send(res, 403, { error: locale === "en" ? "Install and connect T3 Code from the machine running Threebot." : tr(locale, "gateway.error.forbidden") });
         return true;
       }
       if (remoteOnly) {
@@ -125,11 +153,17 @@ export function createSetupRoutes({
         return true;
       }
       if (hasLocalToken() && (await probeT3(t3Url, { fetchImpl: deps.fetchImpl })).reachable) {
-        task = { state: "done", step: "ready", message: "Connected to T3 Code.", error: null, warning: null };
+        task = {
+          state: "done",
+          step: "ready",
+          message: locale === "en" ? "Connected to T3 Code." : tr(locale, "gateway.setup.taskCompleted", { target: "T3 Code" }),
+          error: null,
+          warning: null,
+        };
         send(res, 200, await statusFor(req), { "cache-control": "no-store" });
         return true;
       }
-      void startSetup();
+      void startSetup(locale);
       send(res, 202, await statusFor(req), { "cache-control": "no-store" });
       return true;
     }

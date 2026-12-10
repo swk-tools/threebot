@@ -21,6 +21,8 @@ export type EngineDeps = {
   defaults: () => Promise<LaunchDefaults>;
   /** A room-level notification. `room` lets the gateway hold it back on a device that has it open. */
   notify?: (payload: RoomNotification) => Promise<void> | void;
+  /** Optional secret masker applied to room messages, cross-speaker relays, errors, and push bodies. */
+  maskText?: (text: string) => string;
   log?: (line: string) => void;
   /** How often a run's projection is read. Tests pass 0. */
   pollMs?: number;
@@ -146,7 +148,8 @@ function claimedAttachments(value: unknown): RoomAttachment[] {
   }
 }
 
-export function createRoomEngine({ rooms, rpc, bots, defaults, notify, log = () => {}, pollMs = 1_000, nowMs = () => Date.now() }: EngineDeps) {
+export function createRoomEngine({ rooms, rpc, bots, defaults, notify, maskText, log = () => {}, pollMs = 1_000, nowMs = () => Date.now() }: EngineDeps) {
+  const safeText = (text: string) => (maskText ? maskText(text) : text);
   /** One entry per room with a turn in flight. */
   const active = new Map<string, ActiveTurn>();
   /** Messages waiting behind the active turn, in arrival order. */
@@ -376,7 +379,7 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, log = () 
         }
         if (result.status === "timeout" && result.delegated > 0) part.delegationTimedOut = true;
         if (result.status === "timeout" && result.runId) part.late = true;
-        const replied = result.reply && !isPass(result.reply.text) ? result.reply.text : null;
+        const replied = result.reply && !isPass(result.reply.text) ? safeText(result.reply.text) : null;
         if (replied) {
           said += 1;
           spoken.push({ slug: member.slug, text: clip(replied, 1_200) });
@@ -395,8 +398,8 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, log = () 
           Object.assign(part, { status: "stopped", at: at() });
           return;
         }
-        log(`[rooms] ${room.name}: ${candidate.slug} failed: ${(err as Error).message}`);
-        Object.assign(part, { status: "failed", error: clip((err as Error).message, 200), at: at() });
+        log(`[rooms] ${room.name}: ${candidate.slug} failed: ${safeText((err as Error).message)}`);
+        Object.assign(part, { status: "failed", error: clip(safeText((err as Error).message), 200), at: at() });
       } finally {
         await rooms.setTurnRun(roomId, turn.id, part);
       }
@@ -443,7 +446,7 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, log = () 
         const last = spoken.at(-1)!;
         await Promise.resolve(notify?.({
           title: `#${room.name}`,
-          body: clip(last.text.replace(/\s+/g, " "), 140),
+          body: clip(safeText(last.text).replace(/\s+/g, " "), 140),
           url: `/?room=${room.id}`,
           room: room.id,
           kind: "finished",

@@ -4,7 +4,24 @@ import path from "node:path";
 import { createRouter, type SendFn } from "./router.mts";
 import type { EventStream } from "./events.mts";
 import type { Bot, BotPatch } from "../main-bot.mts";
+import {
+  ARCHIVE_MAX_UPLOAD_BYTES,
+  exportBotArchive,
+  isSkillArchivePath,
+  validateBotArchive,
+} from "../bot-archive.mts";
+import {
+  evaluateBotSpendBudget,
+  monthKeyIn,
+  normalizeBotBudget,
+  resolveBotBudget,
+  type BotBudgetConfig,
+  type BotSpendBudget,
+} from "../bot-budget.mts";
 import type { TemplateSettings } from "../bot-template.mts";
+import type { UsageRow } from "../bot-usage.mts";
+import { verifyWorkspaceFiles } from "../file-verify.mts";
+import { writeInside } from "../fs-safe.mts";
 import type { InstructionsTarget } from "../instructions.mts";
 import type { MemoryTidyFrequency } from "../memory-tidy.mts";
 
@@ -63,7 +80,15 @@ export function createBotRoutes({
   events,
   send,
   readBody,
+  readRaw,
   requireJson,
+  rotateWorkspaceToken,
+  localEnvironmentId,
+  withBotCreateLock,
+  createBotUnlocked,
+  getBudgetConfig,
+  getUsageRows,
+  getTimeZone,
 }: {
   appDir: string;
   listBots: () => Promise<Bot[]>;
@@ -101,7 +126,15 @@ export function createBotRoutes({
   events: EventStream;
   send: SendFn;
   readBody: (req: IncomingMessage, limit?: number) => Promise<any>;
+  readRaw?: (req: IncomingMessage, limit: number) => Promise<Buffer>;
   requireJson: (req: IncomingMessage) => void;
+  rotateWorkspaceToken?: (slug: string) => Promise<{ ok: boolean; revoked: number } | null>;
+  localEnvironmentId?: () => Promise<string | null>;
+  withBotCreateLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+  createBotUnlocked?: (input: any, seed?: (bot: Bot) => Promise<void>) => Promise<Bot>;
+  getBudgetConfig?: () => Promise<BotBudgetConfig | null | undefined>;
+  getUsageRows?: (opts: { days: number; timeZone: string }) => Promise<{ rows: UsageRow[] }>;
+  getTimeZone?: () => Promise<string>;
 }) {
   const router = createRouter();
 
@@ -226,6 +259,124 @@ export function createBotRoutes({
     const adopted = await adoptProject(withEnvironment(await readBody(req, avatarBodyLimit)));
     events.emit("bots", { action: "adopted" });
     return send(res, 200, adopted);
+  });
+
+  if (rotateWorkspaceToken) {
+    router.post(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/mcp-token\/revoke$/, async ({ res, match }) => {
+      const result = await rotateWorkspaceToken(match![1]);
+      if (!result) return send(res, 404, { error: "Bot not found" });
+      return send(res, 200, result, { "cache-control": "no-store" });
+    });
+  }
+
+  router.get(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/export$/, async ({ res, match }) => {
+    const bot = await getBot(match![1]);
+    if (!bot) return send(res, 404, { error: "Bot not found" });
+    // A Bot hosted on another machine keeps its files there; a copy from here would be stale.
+    const hostedOn = bot.environmentId ?? "local";
+    const localId = localEnvironmentId ? await localEnvironmentId().catch(() => null) : null;
+    if (hostedOn !== "local" && hostedOn !== localId) {
+      return send(res, 409, { error: "Export this Bot from the machine that hosts it." });
+    }
+    const archive = await exportBotArchive(bot);
+    return send(res, 200, archive.bytes, {
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="${bot.slug}.zip"`,
+      "cache-control": "no-store",
+    });
+  });
+
+  if (readRaw && withBotCreateLock && createBotUnlocked) {
+    const handleImport = async ({ req, res, url, path: p }: { req: IncomingMessage; res: ServerResponse; url: URL; path: string }) => {
+      if (!/^application\/zip\b/i.test(String(req.headers["content-type"] ?? ""))) {
+        return send(res, 415, { error: "Choose a ZIP file." });
+      }
+      const { preview, files } = await validateBotArchive(await readRaw(req, ARCHIVE_MAX_UPLOAD_BYTES));
+      const suggest = async (requested: string) => {
+        const taken = new Set((await listBots()).map((bot) => bot.name.toLocaleLowerCase()));
+        let name = requested;
+        let n = 2;
+        while (taken.has(name.toLocaleLowerCase())) {
+          const suffix = ` ${n++}`;
+          name = requested.slice(0, 100 - suffix.length).trimEnd() + suffix;
+        }
+        return name;
+      };
+      if (p.endsWith("/preview")) return send(res, 200, { ...preview, name: await suggest(preview.name) }, { "cache-control": "no-store" });
+      const requested = (url.searchParams.get("name") ?? preview.name).trim();
+      if (!requested || requested.length > 100) return send(res, 400, { error: "Enter a Bot name of at most 100 characters." });
+      const created = await withBotCreateLock(async () => createBotUnlocked({
+        name: await suggest(requested),
+        label: preview.label,
+        shape: preview.shape,
+        color: preview.color,
+        material: preview.material,
+        avatarDefinition: preview.avatarDefinition,
+        avatarImage: preview.avatarImage,
+        instructions: preview.instructions,
+      }, async (bot) => {
+        await writeInside(bot.workspaceRoot, "memory/MEMORY.md", Buffer.from(preview.memory), { mode: 0o600 });
+        for (const [name, data] of files) {
+          if (isSkillArchivePath(name)) {
+            await writeInside(bot.workspaceRoot, name, data, { mode: 0o600 });
+          }
+        }
+      }));
+      events.emit("bots", { action: "created", slug: created.slug });
+      if (!created.mainThreadId) preview.report.warnings.push("The Bot was created, but its conversation has not started. Check the T3 connection.");
+      return send(res, 200, { bot: created, report: preview.report }, { "cache-control": "no-store" });
+    };
+    router.post("/api/bots/import/preview", handleImport);
+    router.post("/api/bots/import", handleImport);
+  }
+
+  router.post(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/verify-files$/, async ({ req, res, match }) => {
+    requireJson(req);
+    const bot = await getBot(match![1]);
+    if (!bot) return send(res, 404, { error: "Bot not found" });
+    const body = await readBody(req, 64 * 1024);
+    const rawPaths = Array.isArray(body?.paths) ? body.paths : Array.isArray(body?.files) ? body.files : null;
+    if (!rawPaths) {
+      return send(res, 400, { error: "paths must be an array of file paths" }, { "cache-control": "no-store" });
+    }
+    const paths = rawPaths.filter((item: unknown): item is string => typeof item === "string");
+    const files = await verifyWorkspaceFiles(bot.workspaceRoot, paths);
+    return send(res, 200, { bot: bot.slug, files }, { "cache-control": "no-store" });
+  });
+
+  router.get(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/budget$/, async ({ res, match }) => {
+    const bot = await getBot(match![1]);
+    if (!bot) return send(res, 404, { error: "Bot not found" });
+    const timeZone = (getTimeZone ? await getTimeZone().catch(() => "") : "")
+      || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const month = monthKeyIn(timeZone);
+    const config = getBudgetConfig ? await getBudgetConfig().catch(() => null) : null;
+    const botOverride = normalizeBotBudget((bot as Bot & { budget?: unknown }).budget);
+    const budget: BotSpendBudget | null = botOverride ?? resolveBotBudget(bot.slug, config);
+
+    let monthlyTokens = 0;
+    let runs = 0;
+    if (getUsageRows) {
+      const ledger = await getUsageRows({ days: 30, timeZone }).catch(() => ({ rows: [] as UsageRow[] }));
+      for (const row of ledger.rows) {
+        if (row.bot !== bot.slug || !row.day.startsWith(month)) continue;
+        monthlyTokens += row.input + row.cached + row.cacheWrite + row.output;
+        runs += row.turns;
+      }
+    }
+    const monthlyUsd = 0;
+    const evaluation = evaluateBotSpendBudget(
+      { monthlyUsd, monthlyTokens, runUsd: 0, runTokens: 0 },
+      budget,
+    );
+    return send(res, 200, {
+      bot: bot.slug,
+      month,
+      timeZone,
+      budget,
+      usage: { month, costUsd: monthlyUsd, tokens: monthlyTokens, runs },
+      evaluation,
+    }, { "cache-control": "no-store" });
   });
 
   router.post(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/release$/, async ({ req, res, match }) => {

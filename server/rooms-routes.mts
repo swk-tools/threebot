@@ -39,7 +39,7 @@ export type MemberView = RoomBotView & {
 };
 export type RoomView = Omit<Room, "members" | "formerMembers"> & { members: MemberView[]; formerMembers: MemberView[] };
 
-export function createRoomRoutes<Req extends RoomsRequest, Res>({ rooms, engine, rpc, bots, launch, freshContext = async () => true, send, readBody, requireJson, checkOrigin, log = () => {} }: {
+export function createRoomRoutes<Req extends RoomsRequest, Res>({ rooms, engine, rpc, bots, launch, freshContext = async () => true, maskText, send, readBody, requireJson, checkOrigin, log = () => {} }: {
   rooms: RoomsStore;
   engine: RoomEngine;
   /** The same T3 client the engine uses. `dispatch` deletes a room's threads. */
@@ -53,6 +53,8 @@ export function createRoomRoutes<Req extends RoomsRequest, Res>({ rooms, engine,
    * flag, so Start over launches new threads there instead.
    */
   freshContext?: () => Promise<boolean>;
+  /** Optional secret masker applied to room messages and summaries in outgoing HTTP responses. */
+  maskText?: (text: string) => string;
   send: (res: Res, status: number, body: unknown, headers?: Record<string, string>) => void;
   readBody: (req: Req, limit?: number) => Promise<any>;
   requireJson: (req: Req) => void;
@@ -60,6 +62,7 @@ export function createRoomRoutes<Req extends RoomsRequest, Res>({ rooms, engine,
   log?: (line: string) => void;
 }) {
   const bySlug = async (): Promise<Map<string, RoomBotView>> => new Map((await bots()).map((bot) => [bot.slug, bot]));
+  const safeText = (text: string) => (maskText ? maskText(text) : text);
 
   /** A member as the page sees it; the roster is resolved once per request, not once per room. */
   function memberView(member: RoomMember, roster: Map<string, RoomBotView>, removed = false): MemberView {
@@ -83,8 +86,16 @@ export function createRoomRoutes<Req extends RoomsRequest, Res>({ rooms, engine,
 
   async function view(room: Room, roster?: Map<string, RoomBotView>): Promise<RoomView> {
     const known = roster ?? await bySlug();
+    const turns = maskText
+      ? room.turns.map((turn) => ({
+          ...turn,
+          text: safeText(turn.text),
+          runs: turn.runs.map((run) => (run.error ? { ...run, error: safeText(run.error) } : run)),
+        }))
+      : room.turns;
     return {
       ...room,
+      turns,
       members: room.members.map((member) => memberView(member, known)),
       formerMembers: room.formerMembers.map((member) => memberView(member, known, true)),
     };
@@ -96,17 +107,19 @@ export function createRoomRoutes<Req extends RoomsRequest, Res>({ rooms, engine,
       .filter((at): at is string => !!at)
       .sort()
       .at(-1) ?? null;
+    const rawLastText = room.turns.at(-1)?.text ?? room.description;
+    const maskedLastText = safeText(rawLastText);
     return {
       id: room.id,
       name: room.name,
-      description: room.description,
+      description: safeText(room.description),
       section: room.section,
       pinned: room.pinned,
       mode: room.settings.mode,
       members: full.members.map(({ slug, name, label, color, shape, avatarImage, avatarPetdex }) => ({ slug, name, label, color, shape, avatarImage, avatarPetdex })),
       lastTurnAt: room.turns.at(-1)?.at ?? null,
       lastActivityAt: activity,
-      lastText: room.turns.at(-1)?.text.slice(0, 80) ?? room.description,
+      lastText: room.turns.length > 0 ? maskedLastText.slice(0, 80) : maskedLastText,
       queued: room.turns.filter((turn) => turn.status === "queued").length,
       running: room.turns.some((turn) => turn.status === "running") || engine.isBusy(room.id),
     };
@@ -225,7 +238,8 @@ export function createRoomRoutes<Req extends RoomsRequest, Res>({ rooms, engine,
           if (!text.trim() && !attachments.length && !body.mentions?.length) return send(res, 400, { error: "a message needs text or a file" }), true;
           if (text.length > MAX_MESSAGE) return send(res, 400, { error: `the message is longer than ${MAX_MESSAGE} characters` }), true;
           const result = await engine.send(id, { text, mentions: Array.isArray(body.mentions) ? body.mentions : undefined, replyTo: body.replyTo ?? null, attachments });
-          return send(res, 202, result, { "cache-control": "no-store" }), true;
+          const payload = maskText ? { ...result, turn: { ...result.turn, text: safeText(result.turn.text) } } : result;
+          return send(res, 202, payload, { "cache-control": "no-store" }), true;
         }
 
         if (action === "stop" && method === "POST") {

@@ -199,7 +199,8 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
 
 /** Register behind the gateway's existing authentication boundary. One handler
  * owns both read subscriptions; close() is available to tests/shutdown owners. */
-export function createRoutineHistoryRoutes({ rpc, file, timeoutMs = 15000, db }: { rpc: () => Promise<RoutineRpcClient>; file: string; timeoutMs?: number; db?: ThreebotDb }) {
+export function createRoutineHistoryRoutes({ rpc, file, timeoutMs = 15000, db, maskObject }: { rpc: () => Promise<RoutineRpcClient>; file: string; timeoutMs?: number; db?: ThreebotDb; maskObject?: <T>(value: T) => T }) {
+  const safeJson = <T,>(value: T) => JSON.stringify(maskObject ? maskObject(value) : value);
   const bounded = <T,>(promise: Promise<T>): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     return Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Routine read timed out')), timeoutMs); })]).finally(() => clearTimeout(timer));
@@ -315,7 +316,7 @@ export function createRoutineHistoryRoutes({ rpc, file, timeoutMs = 15000, db }:
         if (!ids.length || ids.length > 50 || ids.some((taskId) => !ID.test(taskId))) {
           res.writeHead(400); res.end(JSON.stringify({ error: 'Invalid routine IDs' })); return true;
         }
-        try { const tasks = await history.latest(ids); res.writeHead(200); res.end(JSON.stringify({ tasks })); }
+        try { const tasks = await history.latest(ids); res.writeHead(200); res.end(safeJson({ tasks })); }
         catch { res.writeHead(503); res.end(JSON.stringify({ error: 'Routine history is temporarily unavailable' })); }
         return true;
       }
@@ -328,7 +329,7 @@ export function createRoutineHistoryRoutes({ rpc, file, timeoutMs = 15000, db }:
         // New-thread runs: find the conversation from this task's last dispatch, once per open.
         await findRunThread(target);
         const result = await history.get(taskId);
-        res.writeHead(200); res.end(JSON.stringify({ ...result, observing: healthy }));
+        res.writeHead(200); res.end(safeJson({ ...result, observing: healthy }));
       } catch { res.writeHead(503); res.end(JSON.stringify({ error: 'Routine history is temporarily unavailable' })); }
       return true;
     },

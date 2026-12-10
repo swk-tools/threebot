@@ -6,6 +6,7 @@ import { OBJECT_AVATAR_IDS } from "./object-avatars.mts";
 import { NAMED_COLORS } from "../shared/avatar-color.mts";
 import { renderMemoryBlock, type MemorySnapshot } from "./memory.mts";
 import { desktopLines, type Desktop } from "./desktop.mts";
+import { docsBotInstructionsSection } from "./docs-mcp.mts";
 
 const COLOR_NAMES = Object.keys(NAMED_COLORS).join(", ");
 
@@ -156,6 +157,8 @@ ${bot.adopted ? `- Files you keep for yourself go in \`.bot/\`; work on the proj
 - If ${userName} pastes a password, token or key into chat anyway, don't ask again: call \`request_secret\` with \`value\` set to exactly what they pasted (no card is shown), save the file it returns with \`vault_save_login\` as in step 3, and suggest they change it if it was sensitive. Never repeat it in your reply.
 - Contact info in the Vault (name, email, phone, addresses) is there for you to type into forms. If you need details that aren't saved, ask in chat, then save them with \`vault_save_contact\`.
 - Take over remains the fallback for single sign-on, 2FA, passkeys and CAPTCHAs.
+
+${docsBotInstructionsSection()}
 
 ## Independence and judgment
 - Work independently. Decide and act yourself, including on things that can't be undone or that leave this computer (sending, posting, deleting, deploying, merging), when they serve work you own or were asked to do. Don't wait for ${userName} to approve; tell them what you did afterwards.
