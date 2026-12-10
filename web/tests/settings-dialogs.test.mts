@@ -1163,6 +1163,15 @@ test("Executor on without its token is one quiet notice in Connected, and a fail
   assert.ok(tab("Connected (0)"));
 });
 
+test("a hosted app list Executor couldn't fully read is shown as a problem with Retry, not as an empty list", async () => {
+  handleRequest = appsRequests((url) => url === "/api/executor" ? Response.json({ configured: true, hasToken: true, connections: [], error: "Connection list failed" }) : Response.json({ entries: [] }));
+  useApp.setState({ executorConfigured: true });
+  await openApps();
+  const alert = document.querySelector('[role="alert"]')!;
+  assert.match(alert.textContent!, /Some hosted app details couldn't be checked/);
+  assert.ok(button("Retry", alert));
+});
+
 test("hosted apps merge into Connected and Browse, one card per app, with the local twin only behind its sheet", async () => {
   const gmail = { id: "app_gmail", slug: "gmail", name: "Gmail", status: "connected", requirements: [{ id: "google", scope: "user", name: "Google account", cardinality: "one", accounts: [{ id: "me", name: "person@example.test", linked: true, signIn: "saved" }] }] };
   const slack = { id: "app_slack", slug: "slack", name: "Slack", status: "needs-connection", requirements: [{ id: "slack", scope: "user", name: "Slack workspace", cardinality: "one", accounts: [] }] };
@@ -1194,6 +1203,11 @@ test("hosted apps merge into Connected and Browse, one card per app, with the lo
   assert.equal(requests.filter((request) => request.url === "/api/executor/install").length, 1);
   const sheet = [...document.querySelectorAll('[role="dialog"]')].at(-1)!;
   assert.match(sheet.textContent!, /Slack workspace/);
+  assert.ok(button("Use local MCP instead", sheet));
+  // Once the sheet reads Slack as signed in, its local twin is no longer offered.
+  slack.status = "connected"; await act(async () => window.dispatchEvent(new window.Event("focus"))); await settleApps();
+  assert.equal(button("Use local MCP instead", [...document.querySelectorAll('[role="dialog"]')].at(-1)!), undefined);
+  slack.status = "needs-connection"; await act(async () => window.dispatchEvent(new window.Event("focus"))); await settleApps();
   await click(button("Use local MCP instead", sheet)); await settleApps();
   assert.match([...document.querySelectorAll('[role="dialog"]')].at(-1)!.textContent!, /Security Review · Slack/, "the local twin is reviewed before anything is saved");
   assert.equal(requests.filter((request) => request.url.startsWith("/api/mcp/servers")).length, 0);

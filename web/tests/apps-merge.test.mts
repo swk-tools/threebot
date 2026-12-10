@@ -70,3 +70,12 @@ test("Connected is one flat list by name across both sources", () => {
   const rows = connectedApps({ servers: { notion: {}, Zed: {}, alpha: {} }, executorApps: [hosted("gmail", "Gmail")] });
   assert.deepEqual(rows.map((row) => `${row.kind}:${row.name}`), ["mcp:alpha", "executor:Gmail", "mcp:notion", "mcp:Zed"]);
 });
+
+test("an installed hosted app keeps its card before Executor's catalog arrives, and a picked local twin replaces an unsigned hosted install", () => {
+  const slack = hosted("slack", "Slack");
+  const waiting = mergeCatalog({ connectors, executorEntries: [], servers: {}, executorApps: [slack], executorOn: true });
+  assert.deepEqual(card(waiting, "Slack").map((app) => app.connection?.kind), ["executor"], "no local Slack offered while hosted Slack is installed");
+  const unsigned = { ...slack, status: "needs-connection" as const };
+  assert.deepEqual(connectedApps({ servers: { slack: {} }, executorApps: [unsigned] }).map((row) => row.kind), ["mcp"]);
+  assert.deepEqual(connectedApps({ servers: { slack: {} }, executorApps: [slack] }).map((row) => row.kind), ["mcp", "executor"], "both stay while both are signed in");
+});

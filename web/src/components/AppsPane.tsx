@@ -43,6 +43,7 @@ function useHostedApps(on: boolean) {
   const [status, setStatus] = useState<ExecutorStatus | null>(null);
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
   const [error, setError] = useState("");
+  const [catalogError, setCatalogError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     setStatus(null); setError("");
@@ -53,15 +54,17 @@ function useHostedApps(on: boolean) {
   }, [on, attempt]);
   const ready = Boolean(on && status?.configured && status.hasToken);
   useEffect(() => {
-    setCatalog(null);
+    setCatalog(null); setCatalogError("");
     if (!ready) return;
     const controller = new AbortController();
-    executorApi.catalog("", controller.signal).then(setCatalog, () => { if (!controller.signal.aborted) setCatalog([]); });
+    executorApi.catalog("", controller.signal).then(setCatalog, () => { if (!controller.signal.aborted) { setCatalog([]); setCatalogError("Couldn't load the hosted apps to browse."); } });
     return () => controller.abort();
   }, [ready, attempt]);
   /** An app the sheet or Connect changed, without reading the whole list again. */
   const publish = (app: ExecutorApp) => setStatus((previous) => previous && { ...previous, connections: previous.connections.some((entry) => entry.id === app.id) ? previous.connections.map((entry) => entry.id === app.id ? app : entry) : [...previous.connections, app] });
-  return { status, catalog, error, ready, publish, retry: () => setAttempt((n) => n + 1) };
+  // The list answers 200 with an error when Executor couldn't read some apps: that isn't an empty list.
+  const problem = error || (status?.error ? "Some hosted app details couldn't be checked." : "") || catalogError;
+  return { status, catalog, error: problem, ready, publish, retry: () => setAttempt((n) => n + 1) };
 }
 
 type Sheet = { app: ExecutorApp; logo?: string | null; description?: string; twin: AppSource | null };
@@ -116,7 +119,7 @@ export function AppsPane() {
   const hostedApps = hosted.ready ? hosted.status?.connections ?? [] : [];
   // A T3 Code that can't manage MCP servers still has the hosted apps, when Executor is set up here.
   const hostedHere = executorConfigured && !remote;
-  const merged = useMemo(() => !list ? null : list.supported ? connectors ? mergeCatalog({ connectors, executorEntries: hosted.catalog ?? [], servers: list.servers, executorApps: hostedApps, executorOn: hosted.ready }) : null
+  const merged = useMemo(() => !list || (hosted.ready && !hosted.catalog) ? null : list.supported ? connectors ? mergeCatalog({ connectors, executorEntries: hosted.catalog ?? [], servers: list.servers, executorApps: hostedApps, executorOn: hosted.ready }) : null
     : mergeCatalog({ connectors: [], executorEntries: hosted.catalog ?? [], servers: {}, executorApps: hostedApps, executorOn: hosted.ready }),
     [list, connectors, hosted.catalog, hostedApps, hosted.ready]);
 
@@ -206,10 +209,10 @@ export function AppsPane() {
         {id === "connected" ? t("apps.tabConnected", { count: rows.length }) : t("apps.tabBrowse")}
       </button>)}
     </div>
+    {hostedOn && hosted.error && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-card px-3.5 py-3 text-[13px] text-danger"><span className="min-w-0 flex-1">{hosted.error}</span><Pill variant="soft" onClick={hosted.retry}>Retry</Pill></div>}
     {tab === "connected" ? <>
       {!remote && list.supported && connection === "open" && <McpGatewayBanner className="mb-3" onEnabled={() => void reload()} />}
       <SignInBanners notices={notices} icons={icons} harness={noticeHarness} />
-      {hostedOn && hosted.error && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-card px-3.5 py-3 text-[13px] text-danger"><span className="min-w-0 flex-1">{hosted.error}</span><Pill variant="soft" onClick={hosted.retry}>Retry</Pill></div>}
       {hostedOn && hosted.status && !hosted.ready && <p role="status" className="mb-3 rounded-2xl bg-card px-3.5 py-3 text-[13px] leading-5 text-muted">{t("apps.hostedNeedsToken")}</p>}
       <Group title={remote ? `Available to Bots on ${remote.label}` : "Available to Bots"}>
         {rows.length === 0 && <p className="px-4 py-3.5 text-[13px] text-muted">{remote ? `No apps on ${remote.label} yet.` : t("apps.empty")}</p>}
@@ -243,7 +246,7 @@ export function AppsPane() {
         try { await mcpApi.save(freeName(reviewing.id, names), input, environmentId); notifyMcpChange(); await reload(); toast(`Added ${reviewing.name}`); setReviewing(null); }
         finally { setBusy(null); }
       }} />}
-    {sheet && <ExecutorAppSheet app={sheet.app} logo={sheet.logo} description={sheet.description} twin={twinLink(sheet)} onChange={hosted.publish} onClose={() => setSheet(null)} />}
+    {sheet && <ExecutorAppSheet app={sheet.app} logo={sheet.logo} description={sheet.description} twin={twinLink(sheet)} onChange={(app) => { hosted.publish(app); setSheet((current) => current && current.app.id === app.id ? { ...current, app } : current); }} onClose={() => setSheet(null)} />}
     {signingIn && <GatewaySignInDialog key={`${environmentId ?? ""}:${signingIn}`} server={signingIn} icon={icons[signingIn]} environmentId={environmentId} onClose={() => setSigningIn(null)} />}
     {importingAgents && <ImportWorkspaceDialog initialTab="mcp" onClose={() => { setImportingAgents(false); void reload(); }} />}
     {copying && <Modal onClose={() => setCopying(false)} title={t("apps.copyFromMachine")} className="w-[min(520px,94vw)]">

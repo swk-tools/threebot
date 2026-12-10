@@ -97,6 +97,13 @@ export function mergeCatalog({ connectors, executorEntries = [], servers, execut
     if (!group) groups.push({ executor: entry });
     else if (!group.executor) group.executor = entry;
   }
+  // An installed hosted app keeps its card while Executor's catalog is loading or unreadable.
+  if (executorOn) for (const app of executorApps) {
+    const group = groups.find((item) => (item.mcp && sameApp(item.mcp, app)) || (item.executor && sameApp(item.executor, app)));
+    const entry: CatalogEntry = { id: app.slug, name: app.name, description: "", icon: app.icon ?? null, auth: [], authLabels: [], category: null };
+    if (!group) groups.push({ executor: entry });
+    else if (!group.executor) group.executor = entry;
+  }
   const apps = groups.flatMap(({ mcp, executor }): MergedApp[] => {
     const server = mcp ? installedServer(mcp, servers) : null;
     const hosted = executorOn ? executorApps.find((app) => (mcp && sameApp(mcp, app)) || (executor && sameApp(executor, app))) : undefined;
@@ -127,7 +134,9 @@ export type ConnectedApp = { kind: "mcp"; key: string; name: string } | { kind: 
 export function connectedApps({ servers, executorApps = [] }: { servers: Record<string, unknown>; executorApps?: readonly ExecutorApp[] }): ConnectedApp[] {
   const rows: ConnectedApp[] = [
     ...Object.keys(servers).map((name): ConnectedApp => ({ kind: "mcp", key: appKey(name), name })),
-    ...executorApps.map((app): ConnectedApp => ({ kind: "executor", key: appKey(app.name), name: app.name, app })),
+    // A hosted install with no account yet (its local MCP was picked instead) steps aside for that server.
+    ...executorApps.filter((app) => !(app.status === "needs-connection" && Object.keys(servers).some((name) => appKey(name) === appKey(app.name))))
+      .map((app): ConnectedApp => ({ kind: "executor", key: appKey(app.name), name: app.name, app })),
   ];
   return rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || (a.kind === b.kind ? 0 : a.kind === "mcp" ? -1 : 1));
 }
