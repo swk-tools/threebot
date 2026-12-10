@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { Copy, Download, MoreHorizontal, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Group, Row } from "./SettingsParts";
 import { AppIcon } from "./AppIcon";
+import { ConnectorLogo } from "./ConnectorLogo";
 import { McpGatewayBanner } from "./McpGatewayBanner";
 import { ImportWorkspaceDialog } from "./ImportWorkspaceDialog";
 import { StdioSecurityReviewModal } from "./StdioSecurityReviewModal";
@@ -302,7 +303,8 @@ function Browse({ apps, busy, onConnect, hostedSwitch }: { apps: MergedApp[] | n
       : shown.length === 0 ? <p className="rounded-2xl bg-card px-5 py-8 text-center text-[13px] text-muted">{t("apps.noMatches")}</p>
       : <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {shown.map((app) => <div key={app.key} data-app={app.key} data-source={app.source.kind} className="flex min-w-0 items-center gap-3 rounded-2xl bg-card px-3.5 py-3">
-          <AppIcon name={app.name} src={app.icon} domain={app.domain} />
+          {app.source.kind === "mcp" ? <ConnectorLogo connector={app.source.connector} fallback={<AppIcon name={app.name} src={app.icon} domain={app.domain} />} />
+            : <AppIcon name={app.name} src={app.icon} domain={app.domain} />}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] font-medium">{app.name}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted">

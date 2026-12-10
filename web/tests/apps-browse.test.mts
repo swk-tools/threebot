@@ -91,6 +91,14 @@ test('Browse lists every catalog app once, adds nothing by default, and tags onl
   assert.equal(document.querySelector('[role="radiogroup"][aria-label="Connector trust tier"]'), null, 'no trust-tier filter');
   assert.deepEqual(puts, []);
   assert.deepEqual(verifies, []);
+  // Catalog brand logos (no referrer, lazy) on a dark tile; a broken one falls back to the site icon tile.
+  const githubLogo = document.querySelector<HTMLImageElement>('[data-app="github"] [data-connector-logo="image"] img')!;
+  assert.equal(githubLogo.getAttribute("src"), "https://raw.githubusercontent.com/swk-tools/threebot-catalog/main/v1/icons/github.svg");
+  assert.equal(githubLogo.getAttribute("referrerpolicy"), "no-referrer");
+  assert.equal(githubLogo.getAttribute("loading"), "lazy");
+  await act(async () => { githubLogo.dispatchEvent(new window.Event("error")); });
+  assert.ok(document.querySelector('[data-app="github"] [data-connector-logo="fallback"] [data-app-name="GitHub"]'));
+  assert.ok(document.querySelector('[data-app="slack"] [data-connector-logo="image"]'), "other logos are unaffected");
   // A category narrows the grid; search finds by name or description.
   await click(button('Finance'));
   assert.ok(labeled('Connect Stripe'));
