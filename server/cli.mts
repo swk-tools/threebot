@@ -51,8 +51,12 @@ Usage: threebot <command> [options]
 Data, settings and installed versions live in THREEBOT_HOME (default ~/.threebot).
 `;
 
+class CliError extends Error {
+  code: number;
+  constructor(message: string, code = 1) { super(message); this.code = code; }
+}
 const say = (line = "") => process.stdout.write(line + "\n");
-function fail(message: string, code = 1): never { process.stderr.write(`threebot: ${message}\n`); process.exit(code); }
+function fail(message: string, code = 1): never { throw new CliError(message, code); }
 
 /** `--name value`, `--name=value`, `--name` (true) and `--no-name` (false). */
 type Flags = Record<string, string | boolean | undefined>;
@@ -387,6 +391,7 @@ async function update(flags: Flags, rest: string[]) {
     const ok = await waitForHealth({ timeoutMs: 60000 });
     stop(`${release.version} didn't start, so Threebot went back to ${path.basename(back)}${ok ? "" : ", which isn't answering either"}. Logs: ${path.join(home, "logs", "gateway.log")}`);
   } catch (error) {
+    if (error instanceof CliError) throw error;
     stop(error instanceof Error ? error.message : String(error));
   }
 }
@@ -517,5 +522,7 @@ try {
   else if (command === "password") await passwordCommand();
   else fail(`Unknown command: ${command}. Run \`threebot help\`.`);
 } catch (error) {
-  fail(error instanceof Error ? error.message : String(error));
+  const code = error instanceof CliError ? error.code : 1;
+  process.stderr.write(`threebot: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = code;
 }

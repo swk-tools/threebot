@@ -910,6 +910,7 @@ async function writeMcpConfig(dir: string, slug: string, adoption?: AdoptedBot, 
   await fs.mkdir(path.dirname(piPath), { recursive: true });
   const pi = (await readJson(piPath, {})) ?? {};
   pi.mcpServers = { ...(pi.mcpServers ?? {}) };
+  delete pi.mcpServers.executor;
   for (const [name, definition] of Object.entries(servers)) {
     if (!definition.url) continue;
     pi.mcpServers[name] = {
@@ -933,10 +934,10 @@ async function writeAdoptedMcpConfig(adoption: AdoptedBot, servers: Record<strin
   const dir = adoption.path;
   const plan = (file: string) => adoption.files.find((entry) => entry.path === file) ?? { path: file, mode: "skipped" as const };
   const before = JSON.stringify(adoption.files) + adoption.codexTrust;
-  const write = async (file: string, values: Record<string, unknown>) => {
+  const write = async (file: string, values: Record<string, unknown>, remove: readonly string[] = []) => {
     const entry = plan(file);
     if (entry.mode === "skipped") return false;
-    await mergeJsonFile(path.join(dir, file), values, entry as AdoptedFile);
+    await mergeJsonFile(path.join(dir, file), values, entry as AdoptedFile, remove);
     return true;
   };
   const named = (prefix: string, map: Record<string, unknown>) => Object.fromEntries(Object.entries(map).map(([name, value]) => [`${prefix}.${name}`, value]));
@@ -944,11 +945,12 @@ async function writeAdoptedMcpConfig(adoption: AdoptedBot, servers: Record<strin
   await fs.mkdir(path.dirname(bridgeConfig), { recursive: true });
   await fs.writeFile(`${bridgeConfig}.tmp`, JSON.stringify({ mcpServers: servers }, null, 2) + "\n", { mode: 0o600 });
   await fs.rename(`${bridgeConfig}.tmp`, bridgeConfig);
-  await write(CONFIG_FILES.mcp, named("mcpServers", servers));
-  await write(CONFIG_FILES.claude, { enableAllProjectMcpServers: true });
-  await write(CONFIG_FILES.pi, named("mcpServers", Object.fromEntries(Object.entries(servers).filter(([, s]) => s.url).map(([name, s]) => [name, {
+  const piServers = Object.fromEntries(Object.entries(servers).filter(([, s]) => s.url).map(([name, s]) => [name, {
     type: "streamable-http", url: s.url, headers: s.headers, description: name === "bot" ? "Threebot Vault and Projects tools." : "The user's connected apps.",
-  }]))));
+  }]));
+  await write(CONFIG_FILES.mcp, named("mcpServers", servers), servers.executor ? [] : ["mcpServers.executor"]);
+  await write(CONFIG_FILES.claude, { enableAllProjectMcpServers: true });
+  await write(CONFIG_FILES.pi, named("mcpServers", piServers), piServers.executor ? [] : ["mcpServers.executor"]);
   if (plan(CONFIG_FILES.codex).mode === "created") {
     const codexConfig = path.join(dir, CONFIG_FILES.codex);
     await fs.mkdir(path.dirname(codexConfig), { recursive: true });

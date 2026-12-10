@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import {
   archiveAdoptedData, excludePattern, excludePatterns, gitRepo, mergeJsonFile, planAdoption, readAdopted, registerAdopted,
-  projectAgentsMd, stripManaged, undoAdoptionFiles, unregisterAdopted, withProjectAgents, writeExcludeBlock, type AdoptedBot,
+  projectAgentsMd, stripManaged, undoAdoptionFiles, unregisterAdopted, withProjectAgents, writeExcludeBlock, type AdoptedBot, type AdoptedFile,
 } from './adopted-bots.mts';
 import { createMainBotRegistry } from './main-bot.mts';
 import { mergeManaged, renderAgentsMd, MANAGED_END } from './bot-template.mts';
@@ -231,4 +231,71 @@ test('an adopted Bot is told where its folder, memory, library and the other Bot
   assert.match(plain, /Your folder is this project \(\/bots\/plain\)/);
   assert.match(plain, /Your memory is `memory\/MEMORY\.md`/);
   assert.match(plain, /The other Bots live next to you: each folder in `\/bots`/);
+});
+
+test('mergeJsonFile removes managed keys and restores user originals without clobbering user-owned entries', async (t) => {
+  const dir = await tempDir(t, 'adopt-merge-remove-');
+
+  // 1. created file: removes the managed key while keeping other entries.
+  const createdFile = path.join(dir, 'created.json');
+  const createdEntry: AdoptedFile = { path: 'created.json', mode: 'created' };
+  await writeFile(createdFile, JSON.stringify({ mcpServers: { custom: { url: 'https://custom.example/mcp' } } }));
+  await mergeJsonFile(createdFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' }, 'mcpServers.executor': { url: 'https://exec.example/mcp' } }, createdEntry);
+  await mergeJsonFile(createdFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' } }, createdEntry, ['mcpServers.executor']);
+  assert.deepEqual(JSON.parse(await readFile(createdFile, 'utf8')), {
+    mcpServers: { custom: { url: 'https://custom.example/mcp' }, bot: { url: 'http://127.0.0.1/mcp/bot' } },
+  });
+
+  // 2. merged file where adoption added `executor`: removing it drops the key and clears ownership,
+  //    so a later user-added `executor` is never clobbered.
+  const addedFile = path.join(dir, 'merged-added.json');
+  const addedEntry: AdoptedFile = { path: 'merged-added.json', mode: 'merged' };
+  await writeFile(addedFile, JSON.stringify({ mcpServers: { userTool: { url: 'https://user.example/mcp' } } }));
+  await mergeJsonFile(addedFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' }, 'mcpServers.executor': { url: 'https://exec.example/mcp' } }, addedEntry);
+  assert.deepEqual(addedEntry.keys, ['mcpServers.bot', 'mcpServers.executor']);
+  assert.equal(addedEntry.originals, undefined);
+  await mergeJsonFile(addedFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' } }, addedEntry, ['mcpServers.executor']);
+  assert.deepEqual(addedEntry.keys, ['mcpServers.bot']);
+  assert.equal(addedEntry.originals, undefined);
+  assert.deepEqual(JSON.parse(await readFile(addedFile, 'utf8')), {
+    mcpServers: { userTool: { url: 'https://user.example/mcp' }, bot: { url: 'http://127.0.0.1/mcp/bot' } },
+  });
+  const afterDrop = JSON.parse(await readFile(addedFile, 'utf8'));
+  afterDrop.mcpServers.executor = { command: 'user-manual-executor' };
+  await writeFile(addedFile, JSON.stringify(afterDrop));
+  await mergeJsonFile(addedFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' } }, addedEntry, ['mcpServers.executor']);
+  assert.deepEqual(JSON.parse(await readFile(addedFile, 'utf8')).mcpServers.executor, { command: 'user-manual-executor' });
+
+  // 3. merged file where the user already had `executor`: removing restores the original and clears
+  //    `originals`, preserving subsequent user edits and release undo.
+  const replacedFile = path.join(dir, 'merged-replaced.json');
+  const replacedEntry: AdoptedFile = { path: 'merged-replaced.json', mode: 'merged' };
+  await writeFile(replacedFile, JSON.stringify({ mcpServers: { executor: { command: 'pre-existing-executor' }, retained: { command: 'stay' } } }));
+  await mergeJsonFile(replacedFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' }, 'mcpServers.executor': { url: 'https://exec.example/mcp' } }, replacedEntry);
+  assert.deepEqual(replacedEntry.keys, ['mcpServers.bot']);
+  assert.deepEqual(replacedEntry.originals, { 'mcpServers.executor': { command: 'pre-existing-executor' } });
+  await mergeJsonFile(replacedFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' } }, replacedEntry, ['mcpServers.executor']);
+  assert.deepEqual(replacedEntry.keys, ['mcpServers.bot']);
+  assert.equal(replacedEntry.originals, undefined);
+  assert.deepEqual(JSON.parse(await readFile(replacedFile, 'utf8')), {
+    mcpServers: { executor: { command: 'pre-existing-executor' }, retained: { command: 'stay' }, bot: { url: 'http://127.0.0.1/mcp/bot' } },
+  });
+
+  // 4. merged file where adoption never wrote `executor`: remove leaves the user's entry untouched.
+  const untouchedFile = path.join(dir, 'merged-untouched.json');
+  const untouchedEntry: AdoptedFile = { path: 'merged-untouched.json', mode: 'merged' };
+  await writeFile(untouchedFile, JSON.stringify({ mcpServers: { executor: { command: 'never-touched' } } }));
+  await mergeJsonFile(untouchedFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' } }, untouchedEntry, ['mcpServers.executor']);
+  assert.deepEqual(untouchedEntry.keys, ['mcpServers.bot']);
+  assert.equal(untouchedEntry.originals, undefined);
+  assert.deepEqual(JSON.parse(await readFile(untouchedFile, 'utf8')), {
+    mcpServers: { executor: { command: 'never-touched' }, bot: { url: 'http://127.0.0.1/mcp/bot' } },
+  });
+
+  // 5. skipped file: never modified.
+  const skippedFile = path.join(dir, 'skipped.json');
+  const skippedEntry: AdoptedFile = { path: 'skipped.json', mode: 'skipped' };
+  await writeFile(skippedFile, JSON.stringify({ mcpServers: { executor: { command: 'tracked' } } }));
+  await mergeJsonFile(skippedFile, { 'mcpServers.bot': { url: 'http://127.0.0.1/mcp/bot' } }, skippedEntry, ['mcpServers.executor']);
+  assert.deepEqual(JSON.parse(await readFile(skippedFile, 'utf8')), { mcpServers: { executor: { command: 'tracked' } } });
 });

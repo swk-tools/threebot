@@ -244,25 +244,56 @@ export function stripManaged(text: string) {
 
 /**
  * Writes a JSON config, recording which keys were the Bot's, for a file adoption may have merged into.
- * `set` lists dotted keys (only `a` or `a.b`) and their values.
+ * `set` lists dotted keys (only `a` or `a.b`) and their values. `remove` lists dotted keys to drop
+ * (for `created` files, or keys adoption added to a `merged` file) or restore to their pre-adoption
+ * value (when adoption replaced a user's key in a `merged` file), keeping ownership records in step.
  */
-export async function mergeJsonFile(file: string, set: Record<string, unknown>, entry: AdoptedFile) {
-  const current = await fs.readFile(file, "utf8").then(JSON.parse).catch((error) => { if (error.code === "ENOENT") return {}; throw error; });
+export async function mergeJsonFile(file: string, set: Record<string, unknown>, entry: AdoptedFile, remove: readonly string[] = []) {
+  if (entry.mode === "skipped") return;
+  const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  const parsed = await fs.readFile(file, "utf8").then(JSON.parse).catch((error) => { if (error.code === "ENOENT") return {}; throw error; });
+  const current: Record<string, unknown> = isObject(parsed) ? parsed : {};
   const keys = new Set(entry.keys ?? []);
   const originals = { ...entry.originals };
   for (const [key, value] of Object.entries(set)) {
     const [top, sub] = key.split(".");
-    const holder = sub ? (current[top] && typeof current[top] === "object" ? current[top] : (current[top] = {})) : current;
+    const holder = sub ? (isObject(current[top]) ? current[top] : (current[top] = {})) : current;
     const name = sub ?? top;
     // The first time adoption writes a key, remember whether it was the user's, and what it held.
-    if (entry.mode === "merged" && !keys.has(key) && !(key in originals)) {
-      if (name in holder) originals[key] = holder[name]; else keys.add(key);
+    if (entry.mode === "merged" && !keys.has(key) && !Object.hasOwn(originals, key)) {
+      if (Object.hasOwn(holder, name)) originals[key] = holder[name]; else keys.add(key);
     }
     holder[name] = value;
+  }
+  const deleteKey = (top: string, sub?: string) => {
+    if (sub) {
+      if (isObject(current[top])) {
+        delete current[top][sub];
+        if (Object.keys(current[top]).length === 0) delete current[top];
+      }
+    } else delete current[top];
+  };
+  for (const key of remove) {
+    if (Object.hasOwn(set, key)) continue;
+    const [top, sub] = key.split(".");
+    if (entry.mode === "created") {
+      deleteKey(top, sub);
+    } else if (entry.mode === "merged") {
+      if (Object.hasOwn(originals, key)) {
+        if (sub) (isObject(current[top]) ? current[top] : (current[top] = {}))[sub] = originals[key];
+        else current[top] = originals[key];
+        delete originals[key];
+        keys.delete(key);
+      } else if (keys.has(key)) {
+        deleteKey(top, sub);
+        keys.delete(key);
+      }
+    }
   }
   if (entry.mode === "merged") {
     entry.keys = [...keys];
     if (Object.keys(originals).length) entry.originals = originals;
+    else delete entry.originals;
   }
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(`${file}.tmp`, JSON.stringify(current, null, 2) + "\n", { mode: 0o600 });
