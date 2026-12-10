@@ -222,7 +222,14 @@ test('each Bot gets its own Executor approval mode in every managed harness conf
   while (Date.now() < deadline) {
     try {
       const [alpha, beta] = await Promise.all([read('alpha'), read('beta')]);
-      if (alpha.mcp.mcpServers.executor?.url === urls.automatic && beta.mcp.mcpServers.executor?.url === urls.model) {
+      if (
+        alpha.mcp.mcpServers.executor?.url === urls.automatic
+        && alpha.pi.mcpServers.executor?.url === urls.automatic
+        && alpha.toml.includes(urls.automatic)
+        && beta.mcp.mcpServers.executor?.url === urls.model
+        && beta.pi.mcpServers.executor?.url === urls.model
+        && beta.toml.includes(urls.model)
+      ) {
         files = { alpha, beta };
         break;
       }
