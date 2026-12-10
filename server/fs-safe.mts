@@ -62,8 +62,13 @@ export interface WriteInsideOptions {
 const WIN_DRIVE_RELATIVE = /^[A-Za-z]:(?![\\/])/;
 const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 
+function pathApiFor(platform: NodeJS.Platform): typeof path.posix {
+  return platform === "win32" ? path.win32 : path.posix;
+}
+
 function normalizeForCompare(filePath: string, platform: NodeJS.Platform = process.platform): string {
-  const resolved = path.resolve(filePath);
+  const api = pathApiFor(platform);
+  const resolved = api.resolve(filePath);
   return platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
@@ -75,11 +80,12 @@ export function isPathInside(
 ): boolean {
   const platform = options.platform ?? process.platform;
   const allowRoot = options.allowRoot ?? true;
+  const api = pathApiFor(platform);
   const normRoot = normalizeForCompare(root, platform);
   const normCandidate = normalizeForCompare(candidate, platform);
-  const rel = path.relative(normRoot, normCandidate);
+  const rel = api.relative(normRoot, normCandidate);
   if (rel === "") return allowRoot;
-  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false;
+  if (rel === ".." || rel.startsWith(`..${api.sep}`) || api.isAbsolute(rel)) return false;
   return true;
 }
 

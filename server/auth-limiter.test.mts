@@ -152,8 +152,8 @@ test("scripts/check-access.mts detects critical exposure and file permission fai
     await mkdir(appDir, { recursive: true });
     const vaultKey = path.join(dir, ".vault-key");
     const mcpToken = path.join(dir, ".bot-mcp-token");
-    await writeFile(vaultKey, "0123456789abcdef0123456789abcdef");
-    await writeFile(mcpToken, "mcp-token-secret-value\n");
+    await writeFile(vaultKey, "0123456789abcdef0123456789abcdef", { mode: 0o600 });
+    await writeFile(mcpToken, "mcp-token-secret-value\n", { mode: 0o600 });
 
     // 1. Clean loopback + password + private POSIX perms => ok=true (0 fails).
     const clean = await auditAccess({
@@ -206,7 +206,7 @@ test("scripts/check-access.mts detects critical exposure and file permission fai
 
     // 3. CLI execution exits non-zero on critical misconfiguration and 0 when clean.
     const envPath = path.join(dir, ".env");
-    await writeFile(envPath, "HOST=0.0.0.0\n");
+    await writeFile(envPath, "HOST=0.0.0.0\n", { mode: 0o600 });
     const scriptPath = fileURLToPath(new URL("../scripts/check-access.mts", import.meta.url));
     const failRun = spawnSync(process.execPath, [scriptPath, "--home", dir, "--env-file", envPath], {
       env: { PATH: process.env.PATH ?? "" },
@@ -215,7 +215,7 @@ test("scripts/check-access.mts detects critical exposure and file permission fai
     assert.equal(failRun.status, 1, `expected exit 1 on 0.0.0.0 without auth; stdout=${failRun.stdout}`);
     assert.match(failRun.stdout, /\[FAIL\] bind-host:/);
 
-    await writeFile(envPath, 'HOST=127.0.0.1\nBOT_PASSWORD="strong-test-password"\n');
+    await writeFile(envPath, 'HOST=127.0.0.1\nBOT_PASSWORD="strong-test-password"\n', { mode: 0o600 });
     const passRun = spawnSync(process.execPath, [scriptPath, "--home", dir, "--env-file", envPath, "--json"], {
       env: { PATH: process.env.PATH ?? "" },
       encoding: "utf8",
