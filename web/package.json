@@ -20,7 +20,7 @@
     "mermaid": "^12.2.0",
     "micromark-core-commonmark": "^2.0.4",
     "open-bot-avatar": "0.5.2",
-    "open-bot-avatar-legacy": "npm:open-bot-avatar@0.1.41",
+    "open-bot-avatar-legacy": "npm:open-bot-avatar@0.2.0",
     "pdfjs-dist": "6.4.299",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
