@@ -104,9 +104,17 @@ test('Page theme follows the app for fragments and full documents without broade
   assert.ok(host.querySelector('button[aria-label="Open page, Untitled page"]'));
   assert.match(preview.srcdoc, /^<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"><style id="t3-theme">/);
   assert.match(preview.srcdoc, /color-scheme:light/);
+  const postedThemes: any[] = [];
+  const origPostMessage = preview.contentWindow.postMessage.bind(preview.contentWindow);
+  preview.contentWindow.postMessage = (msg: any, targetOrigin: string) => {
+    postedThemes.push(msg);
+    return origPostMessage(msg, targetOrigin);
+  };
+  const initialSrcDoc = preview.srcdoc;
   await settle(() => document.documentElement.classList.add('dark'));
   await window.happyDOM.waitUntilComplete(); await settle(() => {});
-  assert.match(preview.srcdoc, /color-scheme:dark/);
+  assert.equal(preview.srcdoc, initialSrcDoc, 'live theme updates push via postMessage without reloading srcDoc');
+  assert.ok(postedThemes.some((m) => m?.type === 't3-html-render-theme' && m?.colorScheme === 'dark'));
   await click(host.querySelector('button[aria-label="Open page, Untitled page"]'));
   assert.match(document.querySelector<HTMLIFrameElement>('dialog iframe').srcdoc, /color-scheme:dark/);
   assert.equal(preview.sandbox.contains('allow-same-origin'), false);
@@ -120,7 +128,7 @@ test('only finite height updates from the preview window affect its bounded canv
   await post(window, 1300); assert.equal(preview.style.height, '480px');
   await post(preview.contentWindow, Infinity); assert.equal(preview.style.height, '480px');
   await post(preview.contentWindow, -4); assert.equal(preview.style.height, '480px');
-  await post(preview.contentWindow, 100000); assert.equal(preview.style.height, '1400px');
+  await post(preview.contentWindow, 100000); assert.equal(preview.style.height, '20000px');
   await post(preview.contentWindow, 600); assert.equal(preview.style.height, '600px');
   await click(openButton());
   await post(document.querySelector<HTMLIFrameElement>('dialog iframe').contentWindow, 1200);

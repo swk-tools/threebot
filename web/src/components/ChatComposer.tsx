@@ -415,7 +415,7 @@ export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline
               </div>
             </div>
           )}
-          <PendingAttachments items={atts} onRemove={draft.removeAttachment} />
+          <PendingAttachments items={atts} onRemove={draft.removeAttachment} onAnnotate={draft.replaceAttachment} />
           {fresh && freshOn && <div className="composer-reply composer-fresh" role="status"><span>{t("chat.composer.startFreshNotice", { bot: bot.name })}</span><button type="button" aria-label={t("chat.composer.keepCurrentSession")} title={t("chat.composer.keepCurrentSession")} onClick={() => setFresh(false)}><X size={16} aria-hidden="true" /></button></div>}
           {replyTo && <div className="composer-reply"><span title={replyText(replyTo)}>{replyLabel(replyText(replyTo))}</span><button type="button" aria-label={t("chat.composer.cancelReply")} onClick={() => setReply(null)}><X size={16} aria-hidden="true" /></button></div>}
           {offline && (

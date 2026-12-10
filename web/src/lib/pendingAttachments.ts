@@ -72,6 +72,39 @@ export function usePendingAttachments(initial: Attachment[] = []) {
     }
   };
 
+  const replace = async (id: string, rawFile: File) => {
+    const previous = current.current.find((candidate) => candidate.attachment.id === id);
+    if (!previous) return;
+    const file = typedFile(rawFile);
+    const placeholder: Attachment = {
+      type: file.type.startsWith("image/") ? "image" : "file",
+      id: uuid(),
+      name: file.name,
+      mimeType: file.type || "image/png",
+      sizeBytes: file.size,
+      previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+    };
+    update(current.current.map((item) => (item.attachment.id === id ? { state: "uploading", attachment: placeholder } : item)));
+    try {
+      const uploaded = await uploadAttachment(file);
+      if (!isPending(placeholder.id)) {
+        release(uploaded);
+        release(placeholder);
+        release(previous.attachment);
+        return;
+      }
+      update(current.current.map((item) => (item.attachment.id === placeholder.id ? { state: "ready", attachment: uploaded } : item)));
+      release(placeholder);
+      release(previous.attachment);
+    } catch {
+      if (isPending(placeholder.id)) {
+        update(current.current.map((item) => (item.attachment.id === placeholder.id ? previous : item)));
+        toast(`Couldn't attach ${file.name}`);
+      }
+      release(placeholder);
+    }
+  };
+
   const ready = useMemo(() => items.flatMap((item) => (item.state === "ready" ? [item.attachment] : [])), [items]);
-  return { items, ready, busy: items.some((item) => item.state === "uploading"), addFiles, remove, clear };
+  return { items, ready, busy: items.some((item) => item.state === "uploading"), addFiles, remove, replace, clear };
 }

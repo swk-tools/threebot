@@ -18,6 +18,9 @@ import { MachinesPane } from "./MachinesPane";
 import { BotImportPreview } from "./BotArchive";
 import { McpServersPane } from "./McpServers";
 import { ThemeCustomizer } from "./ThemeCustomizer";
+import { ProviderUsageLimits } from "./ProviderUsageLimits";
+import { SpeechTuningPanel } from "./SpeechTuningPanel";
+import { HostResourcesBadge } from "./HostResourcesBadge";
 import { setSquareCorners, squareCorners } from "../lib/corners";
 import { loadThemePreferences, saveThemePreferences } from "../lib/themeEngine";
 import { LOCALE_LIST, useLocale, useT, type MessageKey } from "../i18n";
@@ -111,7 +114,7 @@ export function SettingsDialog() {
                 {pane === "general" && <General s={settings} />}
                 {pane === "account" && <General s={settings} accountOnly />}
                 {pane === "timezone" && <TimeZoneSettings s={settings} />}
-                {pane === "models" && <Group><ModelRows s={settings} /></Group>}
+                {pane === "models" && <><Group><ModelRows s={settings} /></Group><div className="mt-4 empty:hidden"><ProviderUsageLimits /></div></>}
                 {pane === "computer" && <Computer s={settings} />}
                 {pane === "bots" && <BotsPane />}
                 {pane === "machines" && <MachinesPane save={save} />}
@@ -229,6 +232,7 @@ function General({ s, accountOnly = false }: { s: Settings; accountOnly?: boolea
         </Row>
         <T3DictationRow />
       </Group>}
+      {!accountOnly && <div className="mb-6 empty:hidden rounded-[18px] bg-card px-5 py-4"><SpeechTuningPanel /></div>}
     </>
   );
 }
@@ -654,7 +658,10 @@ function Computer({ s }: { s: Settings }) {
       {state.kind === "error" && <EnvironmentError retry={retry} />}
       <Group title={t("settings.computer.groupTitle")}>
         <Row title={state.kind === "ready" ? state.value.label : "Server"} desc={t("settings.computer.serverDesc")}>
-          <span className={clsx("shrink-0 rounded-full px-2.5 py-1 text-[12px]", connection === "open" ? "bg-success/15 text-success" : "bg-attention/15 text-attention")}>{connection === "open" ? t("common.connected") : connection === "connecting" ? "Connecting" : t("common.disconnected")}</span>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <HostResourcesBadge />
+            <span className={clsx("shrink-0 rounded-full px-2.5 py-1 text-[12px]", connection === "open" ? "bg-success/15 text-success" : "bg-attention/15 text-attention")}>{connection === "open" ? t("common.connected") : connection === "connecting" ? "Connecting" : t("common.disconnected")}</span>
+          </div>
         </Row>
         <Row title={t("settings.computer.botsFolder")} desc={botsRoot || t("common.notReported")} />
         <Row title={t("settings.computer.agentRuntime")} desc={state.kind === "loading" ? t("common.loading") : state.kind === "ready" ? `T3 Code ${state.value.serverVersion}` : t("common.unavailable")} />

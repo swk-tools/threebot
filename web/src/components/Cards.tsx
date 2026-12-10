@@ -1,7 +1,7 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { flushSync } from "react-dom";
 import clsx from "clsx";
-import { Check, Clock, ExternalLink, Eye, EyeOff, FileText, KeyRound, Lock, Maximize2, Monitor, Pencil, Send, ShieldAlert, Square, Sparkles, X } from "lucide-react";
+import { Check, Clock, ExternalLink, Eye, EyeOff, FileText, KeyRound, Lock, Monitor, Pencil, Send, ShieldAlert, Square, Sparkles, X } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { SubagentRow } from "./ThreadFamily";
 import { sameTaskBot } from "../lib/threadFamily";
@@ -21,7 +21,8 @@ import "./RequestCards.css";
 import "./AutomatedCard.css";
 import "./PageCard.css";
 import { ResourceComposer } from "./WorkspaceResource";
-import { BOT_PAGE_CSP_META, BOT_PAGE_SANDBOX, injectBotPageHead } from "../lib/workspacePage";
+import { HtmlRenderFrame } from "./HtmlRenderFrame";
+import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import {
   approvalReceiptFromItem,
   questionReceiptFromItem,
@@ -643,37 +644,12 @@ export function useBotsByThread() {
 }
 
 // ---------- page (html_render) ----------
-// Chat shows a cropped, noninteractive preview. Opening the card creates the interactive Page.
-// Both views receive the app's theme, font, and chart palette inside the sandbox.
-
-const PAGE_THEME = (dark: boolean) => {
-  const t = dark
-    ? { fg: "#f5f5f5", muted: "rgba(245,245,245,.62)", subtle: "rgba(245,245,245,.06)", line: "rgba(245,245,245,.09)", input: "rgba(245,245,245,.13)" }
-    : { fg: "#1c1c1c", muted: "rgba(28,28,28,.62)", subtle: "rgba(28,28,28,.05)", line: "rgba(28,28,28,.09)", input: "rgba(28,28,28,.16)" };
-  return `:root{color-scheme:${dark ? "dark" : "light"};--background:transparent;--foreground:${t.fg};--muted:${t.subtle};--muted-foreground:${t.muted};--card:${t.subtle};--card-foreground:${t.fg};--popover:${dark ? "#1f1f1f" : "#fff"};--popover-foreground:${t.fg};--secondary:${t.subtle};--secondary-foreground:${t.fg};--border:${t.line};--input:${t.input};--ring:#3f7ff0;--primary:${dark ? "#f5f5f5" : "#1c1c1c"};--primary-foreground:${dark ? "#121212" : "#fff"};--accent:#3f7ff0;--accent-foreground:#fff;--accent-surface:${t.subtle};--accent-surface-foreground:${t.fg};--destructive:#e5484d;--destructive-foreground:#e5484d;--destructive-surface:rgba(229,72,77,.12);--warning:#f0a83a;--warning-foreground:#f0a83a;--warning-surface:rgba(240,168,58,.12);--success:#4fb661;--success-foreground:#4fb661;--info:#3f7ff0;--info-foreground:#3f7ff0;--code-background:${t.subtle};--code-foreground:${t.fg};--chart-1:#3f7ff0;--chart-2:#5bb5a2;--chart-3:#f0a83a;--chart-4:#8a5cf5;--chart-5:#e2509c;--chart-6:#4fb661;--radius:0.75rem;--font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace}html,body{background:transparent!important}body{margin:0;font-family:var(--font-sans);-webkit-font-smoothing:antialiased}`;
-};
-
-const RESIZE_SCRIPT = `<script>(()=>{const post=()=>parent.postMessage({botPageHeight:Math.ceil(document.documentElement.scrollHeight)},"*");new ResizeObserver(post).observe(document.documentElement);addEventListener("load",post);post();})()</script>`;
-
-function themedPage(html: string, dark: boolean) {
-  const style = `<style id="t3-theme">${PAGE_THEME(dark)}</style>`;
-  let out = /<style id="t3-theme">[\s\S]*?<\/style>/.test(html)
-    ? injectBotPageHead(html.replace(/<style id="t3-theme">[\s\S]*?<\/style>/, style), BOT_PAGE_CSP_META)
-    : injectBotPageHead(html, BOT_PAGE_CSP_META + style);
-  const closeBody = out.toLowerCase().lastIndexOf("</body>");
-  out = closeBody >= 0 ? out.slice(0, closeBody) + RESIZE_SCRIPT + out.slice(closeBody) : out + RESIZE_SCRIPT;
-  return out;
-}
+// Live interactive inline sandboxed frame (width-breakpoint heights, LRU cache, 20k cap,
+// live postMessage theme bridge) paired with HtmlRenderDialog (50–200% zoom reflow,
+// 1144px / Wide toggle, Esc/Cmd+K forwarding, Download .html, Save PNG, strict CSP).
 
 type PageEntry = Extract<Entry, { kind: "page" }>;
 type PageLoad = { kind: "loading" } | { kind: "ready"; html: string; url: string } | { kind: "error" };
-const pageHeight = (height: number) => Number.isFinite(height) && height > 0 ? Math.min(Math.max(height, 240), 1400) : 480;
-const pageIsDark = () => typeof document !== "undefined" && document.documentElement.classList.contains("dark");
-function subscribePageTheme(changed: () => void) {
-  const observer = new window.MutationObserver(changed);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-  return () => observer.disconnect();
-}
 
 export function PageCard({ entry, threadId, onAsk }: { entry: PageEntry; threadId?: string; onAsk?: (text: string) => Promise<void> }) {
   return <PagePreview entry={entry} threadId={threadId} onAsk={onAsk} />;
@@ -688,16 +664,11 @@ function PagePreview({ entry, threadId, onAsk }: { entry: PageEntry; threadId?: 
   const [pending, setPending] = useState<{ html: string; url: string } | null>(null);
   const current = useRef<{ html: string; url: string } | null>(null);
   const isOpen = useRef(false);
-  const [height, setHeight] = useState(() => pageHeight(entry.height));
+  const [measuredHeight, setMeasuredHeight] = useState<number>(() => (Number.isFinite(entry.height) && entry.height > 0 ? entry.height : 480));
   const [full, setFull] = useState(false);
   const viewport = useVisualViewport(full);
-  const frame = useRef<HTMLIFrameElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const close = useRef<HTMLButtonElement>(null);
-  const dark = useSyncExternalStore(subscribePageTheme, pageIsDark, () => false);
   const title = entry.title.trim() || "Untitled page";
-  const doc = load.kind === "ready" ? themedPage(load.html, dark) : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -735,53 +706,68 @@ function PagePreview({ entry, threadId, onAsk }: { entry: PageEntry; threadId?: 
     return () => window.clearTimeout(timer);
   }, [updated, entry.attachmentId]);
 
-  useEffect(() => {
-    const onMessage = (event: MessageEvent<unknown>) => {
-      const data = event.data;
-      if (event.source !== frame.current?.contentWindow || !data || typeof data !== "object" || !("botPageHeight" in data) || typeof data.botPageHeight !== "number") return;
-      if (Number.isFinite(data.botPageHeight) && data.botPageHeight > 0) setHeight(pageHeight(data.botPageHeight));
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, []);
-
-  useEffect(() => {
-    if (!full || !dialog.current) return;
-    const panel = dialog.current;
-    const overflow = document.body.style.overflow;
-    panel.showModal();
-    close.current?.focus({ preventScroll: true });
-    document.body.style.overflow = "hidden";
-    return () => {
-      panel.close();
-      document.body.style.overflow = overflow;
-      opener.current?.focus({ preventScroll: true });
-    };
-  }, [full]);
-
   return (
     <div className="page-card fade-up">
-      {doc ? <>
-        <div className="page-card-preview">
-          <iframe ref={frame} srcDoc={doc} title={title} sandbox={BOT_PAGE_SANDBOX} style={{ height }} />
+      {load.kind === "ready" ? (
+        <HtmlRenderFrame
+          html={load.html}
+          title={title}
+          cacheKey={entry.attachmentId}
+          heights={entry.heights}
+          fallbackHeight={entry.height}
+          onHeightChange={setMeasuredHeight}
+          onCommandPalette={() => openDialog("search")}
+          onExpand={() => {
+            isOpen.current = true;
+            setPending(null);
+            setViewerLoad(current.current);
+            setFull(true);
+          }}
+          expandRef={opener}
+          expandLabel={`Open page, ${title}`}
+          expandClassName="page-card-expand"
+          viewportClassName="page-card-preview"
+          className="m-0 rounded-none border-0"
+        />
+      ) : (
+        <div className="page-card-placeholder">
+          {load.kind === "error" ? (
+            <div role="alert">
+              <p>Couldn't load this page.</p>
+              <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button>
+            </div>
+          ) : (
+            <span role="status" aria-label="Loading page"><Spinner /></span>
+          )}
         </div>
-        <button ref={opener} type="button" onClick={() => { isOpen.current = true; setPending(null); setViewerLoad(current.current); setFull(true); }} className="page-card-expand" aria-label={`Open page, ${title}`} title="Open full screen"><Maximize2 size={16} aria-hidden="true" /></button>
-      </> : <div className="page-card-placeholder">
-        {load.kind === "error" ? <div role="alert"><p>Couldn't load this page.</p><button type="button" onClick={() => setAttempt(value => value + 1)}>Retry</button></div> : <span role="status" aria-label="Loading page"><Spinner /></span>}
-      </div>}
+      )}
       <span role="status" className="page-card-update">{updated ? "Updated" : null}</span>
-      {updateError && <div role="alert" className="page-card-update-error">Couldn't update this page. <button onClick={() => setAttempt(value => value + 1)}>Retry</button></div>}
-      {full && viewerLoad && <dialog ref={dialog} className="page-viewer" style={viewport ? { height: viewport.height, top: viewport.top, bottom: "auto" } : undefined} aria-label={title} onCancel={event => { event.preventDefault(); isOpen.current = false; setFull(false); }} onClose={() => { isOpen.current = false; setFull(false); }}>
-        <div className="page-viewer-header">
-          <button ref={close} type="button" onClick={() => { isOpen.current = false; setFull(false); }} className="page-viewer-action" aria-label="Close page"><X size={22} /></button>
-          <span className="page-viewer-title">{title}</span>
+      {updateError && (
+        <div role="alert" className="page-card-update-error">
+          Couldn't update this page. <button onClick={() => setAttempt((value) => value + 1)}>Retry</button>
         </div>
-        <div className="page-viewer-update" role="status">{pending && <>Update available · <button type="button" onClick={() => { setViewerLoad(pending); setPending(null); }}>Reload</button> <span>Reloading resets interactive state.</span></>}</div>
-        <div className="page-viewer-content">
-          <iframe srcDoc={themedPage(viewerLoad.html, dark)} title={title} sandbox={BOT_PAGE_SANDBOX} />
-        </div>
-        {onAsk && threadId && <ResourceComposer title={title} draftKey={JSON.stringify([threadId, entry.artifactPath ?? entry.attachmentId])} onAsk={onAsk} />}
-      </dialog>}
+      )}
+      <HtmlRenderDialog
+        open={Boolean(full && viewerLoad)}
+        onClose={() => { isOpen.current = false; setFull(false); }}
+        html={viewerLoad?.html ?? ""}
+        title={title}
+        hasUpdate={Boolean(pending)}
+        onReloadUpdate={pending ? () => { setViewerLoad(pending); setPending(null); } : undefined}
+        onCommandPalette={() => openDialog("search")}
+        initialHeight={measuredHeight}
+        closeLabel="Close page"
+        updateClassName="page-viewer-update"
+        returnFocusTo={opener}
+        dialogStyle={viewport ? { height: viewport.height, top: viewport.top, bottom: "auto" } : undefined}
+        footer={onAsk && threadId ? (
+          <ResourceComposer
+            title={title}
+            draftKey={JSON.stringify([threadId, entry.artifactPath ?? entry.attachmentId])}
+            onAsk={onAsk}
+          />
+        ) : undefined}
+      />
     </div>
   );
 }

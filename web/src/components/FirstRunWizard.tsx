@@ -181,6 +181,11 @@ export function FirstRunWizard({ onFinish, onOpenChat, onImport, onAutonomy, che
         <div className="flex items-center gap-2">
           {back && <button type="button" aria-label="Back" className="grid size-8 place-items-center rounded-full hover:bg-hover" onClick={() => { setError(null); setStep(back); }}><ArrowLeft size={16} aria-hidden="true" /></button>}
           {position && <p className="text-[12px] text-muted" data-position>Step {position.index} of {position.total}</p>}
+          {step && step !== "bot" && step !== "celebrate" && (
+            <button type="button" onClick={() => finish(null)} className="ml-auto text-[12.5px] text-muted hover:text-fg">
+              Not now
+            </button>
+          )}
         </div>
         <h1 className="flex items-center gap-2 text-[22px] font-semibold">{step === "celebrate" && <PartyPopper size={22} aria-hidden="true" />}{step ? WIZARD_STEP_TITLES[step] : "Welcome"}</h1>
         {body}

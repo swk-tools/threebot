@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import clsx from "clsx";
 import { Download, ImageDown, LoaderCircle, Maximize2, Minimize2, Minus, Plus, X } from "lucide-react";
 import {
   buildHtmlRenderSrcDoc,
@@ -53,6 +54,14 @@ export type HtmlRenderDialogProps = {
   initialWide?: boolean;
   /** Initial measured content height fallback. */
   initialHeight?: number;
+  /** Optional custom aria-label for the close button (defaults to `"Close visual"`). */
+  closeLabel?: string;
+  /** Optional extra CSS class on the update status bar. */
+  updateClassName?: string;
+  /** Optional ref to focus when the dialog closes. */
+  returnFocusTo?: RefObject<HTMLElement | null>;
+  /** Optional inline styles for the `<dialog>` element (e.g. mobile visualViewport sizing). */
+  dialogStyle?: CSSProperties;
 };
 
 /**
@@ -80,6 +89,10 @@ export function HtmlRenderDialog({
   initialZoom = 1,
   initialWide = false,
   initialHeight = HTML_RENDER_DEFAULT_HEIGHT,
+  closeLabel = "Close visual",
+  updateClassName,
+  returnFocusTo,
+  dialogStyle,
 }: HtmlRenderDialogProps) {
   const reactId = useId();
   const instanceId = `hrd-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -171,12 +184,13 @@ export function HtmlRenderDialog({
         panel.removeAttribute("open");
       }
       document.body.style.overflow = prevOverflow;
-      const prev = previousFocusRef.current;
+      const fallbackTarget = returnFocusTo?.current;
+      const prev = fallbackTarget?.isConnected ? fallbackTarget : previousFocusRef.current;
       if (prev instanceof HTMLElement && prev !== document.body && prev.isConnected) {
         prev.focus({ preventScroll: true });
       }
     };
-  }, [open]);
+  }, [open, returnFocusTo]);
 
   // Observe available stage width for responsive reflow calculation.
   useEffect(() => {
@@ -335,6 +349,7 @@ export function HtmlRenderDialog({
     <dialog
       ref={dialogRef}
       className="html-render-dialog"
+      style={dialogStyle}
       aria-label={safeTitle}
       data-html-render-dialog
       data-wide={wide ? "true" : "false"}
@@ -350,7 +365,7 @@ export function HtmlRenderDialog({
           ref={closeBtnRef}
           type="button"
           className="html-render-dialog-btn"
-          aria-label="Close visual"
+          aria-label={closeLabel}
           title="Close (Esc)"
           onClick={onClose}
         >
@@ -428,7 +443,7 @@ export function HtmlRenderDialog({
         </div>
       </header>
 
-      <div className="html-render-dialog-update" role="status">
+      <div className={clsx("html-render-dialog-update", updateClassName)} role="status">
         {hasUpdate && onReloadUpdate && (
           <>
             <span>Update available</span>

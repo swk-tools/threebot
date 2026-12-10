@@ -2,9 +2,11 @@
 // Details, the add/edit sheet and T3's sign-ins. Secrets are write-only: a stored one shows as "Stored"
 // with Replace, never its value.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Copy, ExternalLink, KeyRound, Lock, Plus, RefreshCw, Store, Trash2, TriangleAlert } from "lucide-react";
+import { Copy, Download, ExternalLink, KeyRound, Lock, Plus, RefreshCw, Store, Trash2, TriangleAlert } from "lucide-react";
 import { Group } from "./SettingsParts";
 import { McpServerIcon, useMcpIcons } from "./McpServerIcon";
+import { McpGatewayBanner } from "./McpGatewayBanner";
+import { ImportWorkspaceDialog } from "./ImportWorkspaceDialog";
 import { CatalogStore } from "./CatalogStore";
 import { Modal, Pill, Spinner, Switch } from "./ui";
 import { loadMachines, toast, useApp } from "../store";
@@ -62,6 +64,7 @@ function useSignInNotices(threadIds: (string | null)[]) {
 // ---------- Settings → MCP servers ----------
 export function McpServersPane() {
   const bots = useApp((s) => s.bots);
+  const connection = useApp((s) => s.connection);
   const machines = useMcpMachines();
   const [picked, setPicked] = useState<string | null>(null);
   // A picked machine that went offline or was unpaired falls back to this one.
@@ -73,6 +76,7 @@ export function McpServersPane() {
   const { notices: ownNotices } = useSignInNotices(Object.values(bots).map((bot) => bot.mainThreadId));
   const notices = remote ? [] : ownNotices;
   const [editing, setEditing] = useState<{ name: string | null; copy?: { name: string; server: McpServer }; note?: string } | null>(null);
+  const [importingAgents, setImportingAgents] = useState(false);
   const [view, setView] = useState<"installed" | "catalog">("installed");
   const [busy, setBusy] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -161,6 +165,7 @@ export function McpServersPane() {
         }}
       />
     ) : <>
+    {!remote && connection === "open" && <McpGatewayBanner className="mb-3" onEnabled={() => void reload()} />}
     <SignInBanners notices={notices} icons={icons} harness={noticeHarness} />
     <Group title={remote ? `Available to Bots on ${remote.label}` : "Available to Bots"}>
       {names.length === 0 && <p className="px-4 py-3.5 text-[13px] text-muted">{remote ? `No MCP servers on ${remote.label} yet.` : "No MCP servers yet. Add one to give your Bots its tools."}</p>}
@@ -178,6 +183,9 @@ export function McpServersPane() {
     <div className="flex flex-wrap items-center gap-2">
       <Pill onClick={() => setEditing({ name: null })}><Plus size={14} /> Add server</Pill>
       <Pill variant="soft" onClick={() => setView("catalog")}><Store size={13} /> Browse Catalog</Pill>
+      {!remote && (
+        <Pill variant="soft" onClick={() => setImportingAgents(true)}><Download size={13} /> Import from agents</Pill>
+      )}
       {!remote && directPeers.length > 0 && names.length > 0 && (
         <Pill variant="soft" disabled={syncing} onClick={() => void syncFleet()} title="Push these MCP server definitions to all online paired machines via T3 settings">
           <RefreshCw size={13} /> {syncing ? "Syncing…" : `Sync to ${directPeers.length} machine${directPeers.length === 1 ? "" : "s"}`}
@@ -192,6 +200,7 @@ export function McpServersPane() {
       environmentId={environmentId} machine={remote?.label} targets={targets}
       list={editing.name ? list : undefined} reload={reload} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
     {signingIn && <GatewaySignInDialog key={`${environmentId ?? ""}:${signingIn}`} server={signingIn} icon={icons[signingIn]} environmentId={environmentId} onClose={() => setSigningIn(null)} />}
+    {importingAgents && <ImportWorkspaceDialog initialTab="mcp" onClose={() => { setImportingAgents(false); void reload(); }} />}
   </>;
 }
 

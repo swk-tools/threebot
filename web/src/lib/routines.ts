@@ -10,8 +10,9 @@ export type WebhookSchedule = { type: "webhook"; signature: { header: string; en
 export type RoutineSchedule = Exclude<ScheduledTask["schedule"], { type: "webhook" }> | WebhookSchedule;
 export type RoutineActor = "user" | "agent" | "system";
 export type RoutineCreationSource = "web" | "mobile" | "mcp" | "provider" | "server";
-export type RoutineTask = Omit<ScheduledTask, "schedule"> & { schedule: RoutineSchedule; workspaceStrategy: WorkspaceStrategy; modelSelection: ModelSelection; runtimeMode: "approval-required" | "auto-accept-edits" | "full-access" | "auto"; interactionMode: "default" | "plan"; createdBy?: RoutineActor; creationSource?: RoutineCreationSource; lastRunError?: string | null; webhook?: { path: string; url: string | null; hasSecret: boolean } };
-export type RoutineInput = Pick<RoutineTask, "title" | "prompt" | "enabled" | "schedule" | "projectId" | "threadId" | "workspaceStrategy" | "modelSelection" | "runtimeMode" | "interactionMode"> & { threadMode?: ThreadMode; id?: string; requireExisting?: boolean; commandId: string; createdBy: RoutineActor; creationSource: RoutineCreationSource };
+export type RoutineModelRef = { instanceId: string; model: string };
+export type RoutineTask = Omit<ScheduledTask, "schedule"> & { schedule: RoutineSchedule; workspaceStrategy: WorkspaceStrategy; modelSelection: ModelSelection; runtimeMode: "approval-required" | "auto-accept-edits" | "full-access" | "auto"; interactionMode: "default" | "plan"; createdBy?: RoutineActor; creationSource?: RoutineCreationSource; lastRunError?: string | null; webhook?: { path: string; url: string | null; hasSecret: boolean }; fallbackModels?: RoutineModelRef[]; gateScript?: string | null; gateTimeoutSeconds?: number };
+export type RoutineInput = Pick<RoutineTask, "title" | "prompt" | "enabled" | "schedule" | "projectId" | "threadId" | "workspaceStrategy" | "modelSelection" | "runtimeMode" | "interactionMode"> & { threadMode?: ThreadMode; id?: string; requireExisting?: boolean; commandId: string; createdBy: RoutineActor; creationSource: RoutineCreationSource; fallbackModels?: RoutineModelRef[]; gateScript?: string | null; gateTimeoutSeconds?: number };
 export type ThreadMode = NonNullable<ScheduledTask["threadMode"]>;
 /** The id prefix of a conversation Threebot started for a routine of its own. */
 export const ROUTINE_THREAD_PREFIX = "threebot-routine:";
@@ -73,7 +74,18 @@ export function parseRoutineTask(value: unknown): RoutineTask {
   let webhook: RoutineTask["webhook"];
   if (t.webhook !== undefined) { const w = record(t.webhook); if (typeof w.hasSecret !== "boolean" || !(w.url === null || typeof w.url === "string")) throw new Error("Invalid webhook endpoint"); webhook = { path: string(w.path), url: w.url, hasSecret: w.hasSecret }; }
   if (t.threadMode !== undefined && t.threadMode !== "new_thread" && t.threadMode !== "continue" && t.threadMode !== "fresh_session") throw new Error("Unsupported routine destination; use T3 to edit this routine.");
-  return { id: nonempty(t.id), title: nonempty(t.title), prompt: nonempty(t.prompt), enabled: t.enabled, schedule: parseSchedule(t.schedule, true), projectId: nonempty(t.projectId), threadId: t.threadId, ...(t.threadMode === undefined ? {} : { threadMode: t.threadMode }), workspaceStrategy: parseWorkspace(t.workspaceStrategy), modelSelection: { instanceId: nonempty(m.instanceId), model: nonempty(m.model), ...(options ? { options } : {}) }, runtimeMode: t.runtimeMode, interactionMode: t.interactionMode, ...(webhook ? { webhook } : {}), nextRunAt: t.nextRunAt == null ? null : string(t.nextRunAt), lastRunAt: t.lastRunAt == null ? null : string(t.lastRunAt), lastRunStatus: t.lastRunStatus == null ? null : string(t.lastRunStatus), lastRunError: t.lastRunError == null ? null : string(t.lastRunError), runCount: integer(t.runCount, 0), ...(typeof t.blockedByPolicy === "string" && t.blockedByPolicy ? { blockedByPolicy: t.blockedByPolicy } : {}), ...(t.createdBy === "user" || t.createdBy === "agent" || t.createdBy === "system" ? { createdBy: t.createdBy } : {}), ...(t.creationSource === "web" || t.creationSource === "mobile" || t.creationSource === "mcp" || t.creationSource === "provider" || t.creationSource === "server" ? { creationSource: t.creationSource } : {}) };
+  const fallbackModels = Array.isArray(t.fallbackModels)
+    ? t.fallbackModels.flatMap((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const ref = entry as Record<string, unknown>;
+        return typeof ref.instanceId === "string" && ref.instanceId.trim() && typeof ref.model === "string" && ref.model.trim()
+          ? [{ instanceId: ref.instanceId.trim(), model: ref.model.trim() }]
+          : [];
+      })
+    : undefined;
+  const gateScript = t.gateScript === null ? null : typeof t.gateScript === "string" ? t.gateScript : undefined;
+  const gateTimeoutSeconds = typeof t.gateTimeoutSeconds === "number" && Number.isFinite(t.gateTimeoutSeconds) ? t.gateTimeoutSeconds : undefined;
+  return { id: nonempty(t.id), title: nonempty(t.title), prompt: nonempty(t.prompt), enabled: t.enabled, schedule: parseSchedule(t.schedule, true), projectId: nonempty(t.projectId), threadId: t.threadId, ...(t.threadMode === undefined ? {} : { threadMode: t.threadMode }), workspaceStrategy: parseWorkspace(t.workspaceStrategy), modelSelection: { instanceId: nonempty(m.instanceId), model: nonempty(m.model), ...(options ? { options } : {}) }, runtimeMode: t.runtimeMode, interactionMode: t.interactionMode, ...(webhook ? { webhook } : {}), nextRunAt: t.nextRunAt == null ? null : string(t.nextRunAt), lastRunAt: t.lastRunAt == null ? null : string(t.lastRunAt), lastRunStatus: t.lastRunStatus == null ? null : string(t.lastRunStatus), lastRunError: t.lastRunError == null ? null : string(t.lastRunError), runCount: integer(t.runCount, 0), ...(typeof t.blockedByPolicy === "string" && t.blockedByPolicy ? { blockedByPolicy: t.blockedByPolicy } : {}), ...(t.createdBy === "user" || t.createdBy === "agent" || t.createdBy === "system" ? { createdBy: t.createdBy } : {}), ...(t.creationSource === "web" || t.creationSource === "mobile" || t.creationSource === "mcp" || t.creationSource === "provider" || t.creationSource === "server" ? { creationSource: t.creationSource } : {}), ...(fallbackModels === undefined ? {} : { fallbackModels }), ...(gateScript === undefined ? {} : { gateScript }), ...(gateTimeoutSeconds === undefined ? {} : { gateTimeoutSeconds }) };
 }
 export function routineInput({ task, bot, title, prompt, schedule, commandId }: { task?: ScheduledTask; bot: Bot; title: string; prompt: string; schedule: RoutineSchedule; commandId: string }): RoutineInput {
   const existing = task ? parseRoutineTask(task) : null;
@@ -84,7 +96,7 @@ export function routineInput({ task, bot, title, prompt, schedule, commandId }: 
   const untouched = !!existing && routineScheduleSame(schedule, existing.schedule);
   const parsedSchedule = parseSchedule(schedule, untouched);
   if (parsedSchedule.type === "webhook" && parsedSchedule.signature && !parsedSchedule.signature.secret && !(existing?.schedule.type === "webhook" && existing.webhook?.hasSecret)) throw new Error("Enter a signing secret for HMAC verification.");
-  return { ...(existing ? { id: existing.id, requireExisting: true } : {}), commandId, title: nonempty(title), prompt: nonempty(prompt), enabled: existing?.enabled ?? false, schedule: parsedSchedule, projectId: existing?.projectId ?? bot.projectId, threadId: existing ? existing.threadId : bot.mainThreadId, ...(existing?.threadMode === undefined ? {} : { threadMode: existing.threadMode }), workspaceStrategy: existing?.workspaceStrategy ?? { type: "root" }, modelSelection, runtimeMode: existing?.runtimeMode ?? "approval-required", interactionMode: existing?.interactionMode ?? "default", createdBy: existing?.createdBy ?? "user", creationSource: existing?.creationSource ?? "web" };
+  return { ...(existing ? { id: existing.id, requireExisting: true } : {}), commandId, title: nonempty(title), prompt: nonempty(prompt), enabled: existing?.enabled ?? false, schedule: parsedSchedule, projectId: existing?.projectId ?? bot.projectId, threadId: existing ? existing.threadId : bot.mainThreadId, ...(existing?.threadMode === undefined ? {} : { threadMode: existing.threadMode }), workspaceStrategy: existing?.workspaceStrategy ?? { type: "root" }, modelSelection, runtimeMode: existing?.runtimeMode ?? "approval-required", interactionMode: existing?.interactionMode ?? "default", createdBy: existing?.createdBy ?? "user", creationSource: existing?.creationSource ?? "web", ...(existing?.fallbackModels === undefined ? {} : { fallbackModels: existing.fallbackModels }), ...(existing?.gateScript === undefined ? {} : { gateScript: existing.gateScript }), ...(existing?.gateTimeoutSeconds === undefined ? {} : { gateTimeoutSeconds: existing.gateTimeoutSeconds }) };
 }
 export function routineDestination(task: Pick<ScheduledTask, "threadId" | "threadMode">, bot: Pick<Bot, "mainThreadId">): RoutineDestination {
   if (threadMode(task) === "new_thread") return "new-thread";
@@ -101,10 +113,13 @@ function sameModel(left: ModelSelection, right: ModelSelection | null | undefine
  * The schedule is copied as it is unless the patch replaces it, so a routine T3 accepted before this
  * form existed keeps running exactly as it did, and a signature secret never leaves the server.
  */
-export function routineSaveInput(task: RoutineTask, patch: { title?: string; prompt?: string; schedule?: RoutineSchedule; modelSelection?: ModelSelection; threadId?: string; threadMode?: ThreadMode; workspaceStrategy?: WorkspaceStrategy } = {}): RoutineInput {
+export function routineSaveInput(task: RoutineTask, patch: { title?: string; prompt?: string; schedule?: RoutineSchedule; modelSelection?: ModelSelection; threadId?: string; threadMode?: ThreadMode; workspaceStrategy?: WorkspaceStrategy; fallbackModels?: RoutineModelRef[]; gateScript?: string | null; gateTimeoutSeconds?: number } = {}): RoutineInput {
   const schedule = patch.schedule === undefined ? task.schedule : routineScheduleSame(patch.schedule, task.schedule) ? task.schedule : parseSchedule(patch.schedule);
   const mode = patch.threadMode ?? task.threadMode;
-  return { id: task.id, requireExisting: true, commandId: uuid(), title: patch.title === undefined ? task.title : nonempty(patch.title), prompt: patch.prompt === undefined ? task.prompt : nonempty(patch.prompt), enabled: task.enabled, schedule, projectId: task.projectId, threadId: patch.threadId ?? task.threadId, ...(mode ? { threadMode: mode } : {}), workspaceStrategy: patch.workspaceStrategy ?? task.workspaceStrategy, modelSelection: patch.modelSelection ?? task.modelSelection, runtimeMode: task.runtimeMode, interactionMode: task.interactionMode, createdBy: task.createdBy ?? "user", creationSource: task.creationSource ?? "web" };
+  const fallbackModels = patch.fallbackModels !== undefined ? patch.fallbackModels : task.fallbackModels;
+  const gateScript = patch.gateScript !== undefined ? patch.gateScript : task.gateScript;
+  const gateTimeoutSeconds = patch.gateTimeoutSeconds !== undefined ? patch.gateTimeoutSeconds : task.gateTimeoutSeconds;
+  return { id: task.id, requireExisting: true, commandId: uuid(), title: patch.title === undefined ? task.title : nonempty(patch.title), prompt: patch.prompt === undefined ? task.prompt : nonempty(patch.prompt), enabled: task.enabled, schedule, projectId: task.projectId, threadId: patch.threadId ?? task.threadId, ...(mode ? { threadMode: mode } : {}), workspaceStrategy: patch.workspaceStrategy ?? task.workspaceStrategy, modelSelection: patch.modelSelection ?? task.modelSelection, runtimeMode: task.runtimeMode, interactionMode: task.interactionMode, createdBy: task.createdBy ?? "user", creationSource: task.creationSource ?? "web", ...(fallbackModels === undefined ? {} : { fallbackModels }), ...(gateScript === undefined ? {} : { gateScript }), ...(gateTimeoutSeconds === undefined ? {} : { gateTimeoutSeconds }) };
 }
 /** What the schedule editor holds: the stored schedule as the form shows it, and an exact copy of a value it does not offer. */
 export type RoutineScheduleUnit = "seconds" | "minutes" | "hours" | "days";
@@ -235,14 +250,14 @@ function reconcile(parsed: RoutineTask, environmentId?: string) { const task = t
 async function saveThrough(input: RoutineInput, environmentId: string | undefined) { const result = record(await environmentT3(environmentId).call<unknown>("scheduledTasks.upsert", input)); return reconcile(parseRoutineTask(result.task), environmentId); }
 /** Saves through the machine that owns the routine: the one named, or the one the list knows for this id. */
 export async function saveRoutine(input: RoutineInput, environmentId?: string) { return saveThrough(input, environmentId ?? machineOf(input.id)); }
-export type RoutineDetailsPatch = { title?: string; prompt?: string; schedule?: RoutineSchedule };
+export type RoutineDetailsPatch = { title?: string; prompt?: string; schedule?: RoutineSchedule; fallbackModels?: RoutineModelRef[]; gateScript?: string | null; gateTimeoutSeconds?: number };
 /**
  * Saves one edited field over the version the list holds now, so a change another client made to a
  * different field in the meantime survives. A change to the very field being edited is refused, not
  * overwritten: the caller keeps the draft and says so.
  */
 export async function updateRoutineDetails(task: ScheduledTask, patch: RoutineDetailsPatch): Promise<RoutineTask> {
-  if (patch.title === undefined && patch.prompt === undefined && patch.schedule === undefined) throw new Error("There is nothing to save.");
+  if (patch.title === undefined && patch.prompt === undefined && patch.schedule === undefined && patch.fallbackModels === undefined && patch.gateScript === undefined && patch.gateTimeoutSeconds === undefined) throw new Error("There is nothing to save.");
   const stored = parseRoutineTask(task);
   const latest = useApp.getState().tasks.find((t) => sameTask(t, task)) ?? task;
   const current = parseRoutineTask(latest);

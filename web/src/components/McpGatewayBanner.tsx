@@ -2,11 +2,12 @@
 // MCP server once and every harness (Claude, Codex, Cursor, …) uses that sign-in. A T3 Code without the
 // gateway shows `fallback` instead (per-thread sign-in through `provider.mcpSignIn.*`), or nothing.
 import { useEffect, useState, type ReactNode } from "react";
+import clsx from "clsx";
 import { ShieldCheck } from "lucide-react";
 import { Pill } from "./ui";
 import { t3Extensions } from "../lib/t3Extensions";
 
-export function McpGatewayBanner({ fallback = null, onEnabled }: { fallback?: ReactNode; onEnabled?: () => void }) {
+export function McpGatewayBanner({ fallback = null, onEnabled, className }: { fallback?: ReactNode; onEnabled?: () => void; className?: string }) {
   const [state, setState] = useState<{ supported: boolean; enabled: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +31,7 @@ export function McpGatewayBanner({ fallback = null, onEnabled }: { fallback?: Re
     } finally { setBusy(false); }
   };
   return (
-    <div role="region" aria-label="T3 MCP Gateway" className="flex items-start gap-3 rounded-xl border border-line bg-elevated/60 p-3">
+    <div role="region" aria-label="T3 MCP Gateway" className={clsx("flex items-start gap-3 rounded-xl border border-line bg-elevated/60 p-3", className)}>
       <ShieldCheck size={18} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="text-[13.5px] font-medium">Sign in once for every agent</p>

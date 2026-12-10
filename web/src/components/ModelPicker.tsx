@@ -15,7 +15,8 @@ import {
   selectionForModel,
 } from "../lib/modelTraits";
 import type { ModelSelection, Provider, ProviderModel } from "../lib/types";
-import { useApp } from "../store";
+import { refreshProviders, useApp } from "../store";
+import { AddProviderButton } from "./AddProviderButton";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Modal, Pill, Switch } from "./ui";
 
@@ -374,6 +375,9 @@ function ModelSheet({ providers, value, onChange, onClose, title, note, confirmS
                 <span className="text-sm">No models found for "{query}"</span>
               </div>
             )}
+          </div>
+          <div className="shrink-0 border-t border-line pt-1.5">
+            <AddProviderButton onConnected={() => void refreshProviders()} className="w-full justify-start" />
           </div>
 
           {/* Mobile bottom traits */}

@@ -9,7 +9,11 @@ import { useAutoUpdateNotice } from "./components/RemoteAccess";
 import { WorkRows, useWorkOverview } from "./components/useWorkOverview";
 import { ColumnDivider } from "./components/ColumnDivider";
 import { Modal, Pill, Spinner } from "./components/ui";
-import { boot, botMainThreadKey, botStatus, mainThread, machineOf, openDialog, openWork, select, setDetailsOpen, setMainBot, setSidebarCompact, updateBot, useApp, useExecutorOn, useProjectsOn, type MainBotIntent } from "./store";
+import { boot, botMainThreadKey, botStatus, mainThread, machineOf, openDialog, openWork, refreshBots, saveSettings, select, setDetailsOpen, setMainBot, setSidebarCompact, updateBot, useApp, useExecutorOn, useProjectsOn, type MainBotIntent } from "./store";
+import { t3 } from "./lib/t3";
+import { chatDraft } from "./lib/chatDrafts";
+import { firstRunDone } from "./lib/firstRun";
+import { buildHtmlPreviewThemePayload, useHtmlRenderTheme } from "./lib/useHtmlRenderTheme";
 import { appBadgeCount, syncAppBadge } from "./lib/notification";
 import { threadDot } from "./lib/notificationDots";
 import { api } from "./lib/api";
@@ -42,6 +46,8 @@ const RoomView = lazy(() => import("./components/RoomView").then((module) => ({ 
 const WorkPage = lazy(() => import("./components/Work").then((module) => ({ default: module.WorkPage })));
 const SetupExperience = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.SetupExperience })));
 const ProviderSetupDialog = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.ProviderSetupDialog })));
+const FirstRunWizard = lazy(() => import("./components/FirstRunWizard").then((module) => ({ default: module.FirstRunWizard })));
+const ImportWorkspaceDialog = lazy(() => import("./components/ImportWorkspaceDialog").then((module) => ({ default: module.ImportWorkspaceDialog })));
 const TemplateStore = lazy(() => import("./components/TemplateStore").then((module) => ({ default: module.TemplateStore })));
 
 // Open at startup (the desktop default): fetch the column alongside the chat, not after it.
@@ -76,6 +82,26 @@ function useTheme() {
       { activeBotColor },
     );
   }, [theme, palette, activeBotColor, prefsRev]);
+}
+
+function useHtmlPreviewThemeSync() {
+  const activeTheme = useHtmlRenderTheme();
+  const connection = useApp((s) => s.connection);
+  const supported = useApp((s) => s.runtimeFeatures.htmlPreviewTheme === true);
+  const lastSentRef = useRef<string>("");
+  useEffect(() => {
+    if (connection !== "open" || !supported) {
+      if (connection !== "open") lastSentRef.current = "";
+      return;
+    }
+    const payload = buildHtmlPreviewThemePayload(activeTheme);
+    const key = JSON.stringify(payload);
+    if (key === lastSentRef.current) return;
+    lastSentRef.current = key;
+    void t3.call("server.setHtmlPreviewTheme", { theme: payload }).catch(() => {
+      // Graceful no-op on older T3 Code servers without htmlPreviewTheme.
+    });
+  }, [activeTheme, connection, supported]);
 }
 
 function useLocaleSync() {
@@ -121,6 +147,7 @@ export default function App() {
     if (icon) icon.href = picture ?? "/favicon-32.png";
   }, [picture]);
   useTheme();
+  useHtmlPreviewThemeSync();
   useLocaleSync();
   useShortcuts();
   useEffect(() => {
@@ -456,13 +483,20 @@ function MainBotDialog({ intent, initialSlug }: { intent: MainBotIntent; initial
 }
 
 function Welcome() {
+  const bots = useApp((s) => s.bots);
   const providers = useApp((s) => s.providers);
   const providersLoaded = useApp((s) => s.providersLoaded);
   const [skippedSetup, setSkippedSetup] = useState(false);
+  const [wizardDismissed, setWizardDismissed] = useState(false);
+  const [reopenedWizard, setReopenedWizard] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   if (providersLoaded && providers.length === 0 && !skippedSetup) {
     return <SetupExperience onSkip={() => setSkippedSetup(true)} />;
   }
+
+  const noBots = Object.keys(bots).length === 0;
+  const showWizard = noBots && (reopenedWizard || (!wizardDismissed && !firstRunDone()));
 
   return (
     <div className="grid flex-1 place-items-center bg-chat">
@@ -482,18 +516,57 @@ function Welcome() {
             Browse Templates
           </Pill>
         </div>
-        {providersLoaded && (
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-3 text-[12.5px] text-muted">
+          {providersLoaded && (
+            <button
+              type="button"
+              onClick={() => openDialog("setup")}
+              className="underline underline-offset-2 hover:text-fg"
+            >
+              {providers.length > 0
+                ? `${providers.length} AI provider${providers.length === 1 ? "" : "s"} ready · Set up another`
+                : "Set up an AI provider"}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => openDialog("setup")}
-            className="mt-3 text-[12.5px] text-muted underline underline-offset-2 hover:text-fg"
+            onClick={() => { setWizardDismissed(false); setReopenedWizard(true); }}
+            className="underline underline-offset-2 hover:text-fg"
           >
-            {providers.length > 0
-              ? `${providers.length} AI provider${providers.length === 1 ? "" : "s"} ready · Set up another`
-              : "Set up an AI provider"}
+            Guided setup
           </button>
-        )}
+        </div>
       </div>
+      {showWizard && (
+        <Suspense fallback={null}>
+          <FirstRunWizard
+            onFinish={(made) => {
+              setWizardDismissed(true);
+              setReopenedWizard(false);
+              if (made) select(made.slug);
+            }}
+            onOpenChat={(made, prompt) => {
+              select(made.slug);
+              const created = useApp.getState().bots[made.slug];
+              if (created) chatDraft(created, created.mainThreadId).setText(prompt);
+            }}
+            onImport={() => setImporting(true)}
+            onAutonomy={(level) => {
+              void saveSettings({ autoReview: level !== "full" }).catch(() => {});
+            }}
+          />
+        </Suspense>
+      )}
+      {importing && (
+        <Suspense fallback={null}>
+          <ImportWorkspaceDialog
+            onClose={() => {
+              setImporting(false);
+              void refreshBots();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

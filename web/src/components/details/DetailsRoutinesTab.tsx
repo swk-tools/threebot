@@ -10,7 +10,9 @@ import "../routines.css";
 import { anyAlert, effectiveAlerts, isLocalRoutineTask, observedFailureStreak, REPEATED_FAILURE_THRESHOLD, routineOwner, routinePlace } from "../../lib/routineAlerts";
 import { changeRoutineEnabled, changeRoutineFreshSession, chatModelFrom, clearRoutineProgress, copyWebhookUrl, displayTimezone, isLocalBot, localDateTime, moveRoutineToChat, readRoutineProgress, removeRoutine, routineDate, routineDestination, routineHistory, routineScheduleDraft, routineScheduleFromDraft, routineScheduleSame, scheduleText, setRoutineModel, testRoutine, threadMode, updateRoutineDetails, type RoutineProgressNote, type RoutineSchedule, type RoutineScheduleDraft, type RoutineScheduleInput, type RoutineScheduleUnit } from "../../lib/routines";
 import { shellWithCard } from "../../lib/t3Cards";
+import { useT3Features } from "../../lib/t3Extensions";
 import { RichMarkdown } from "../RichMarkdown";
+import { checkRoutineAdvanced, EMPTY_ROUTINE_ADVANCED, RoutineAdvancedFields, type RoutineAdvanced } from "../RoutineAdvancedFields";
 
 export function DetailsSection({ title, children, action, headingRef, headingTabIndex }: { title: string; children: React.ReactNode; action?: React.ReactNode; headingRef?: React.Ref<HTMLDivElement>; headingTabIndex?: number }) {
   return (
@@ -116,7 +118,24 @@ export function RoutineRow({ task, onOpen }: { task: ScheduledTask; onOpen: () =
   </div>;
 }
 
-type RoutineEditor = "title" | "instruction" | "schedule" | null;
+type RoutineEditor = "title" | "instruction" | "schedule" | "advanced" | null;
+
+function routineAdvancedOf(task: ScheduledTask): RoutineAdvanced {
+  return {
+    fallbackModels: Array.isArray(task.fallbackModels) ? task.fallbackModels : [],
+    gateScript: typeof task.gateScript === "string" && task.gateScript.trim() ? task.gateScript : null,
+    gateTimeoutSeconds: typeof task.gateTimeoutSeconds === "number" && Number.isFinite(task.gateTimeoutSeconds)
+      ? task.gateTimeoutSeconds
+      : EMPTY_ROUTINE_ADVANCED.gateTimeoutSeconds,
+  };
+}
+
+function sameRoutineAdvanced(a: RoutineAdvanced, b: RoutineAdvanced): boolean {
+  return a.gateScript === b.gateScript
+    && a.gateTimeoutSeconds === b.gateTimeoutSeconds
+    && a.fallbackModels.length === b.fallbackModels.length
+    && a.fallbackModels.every((item, idx) => item.instanceId === b.fallbackModels[idx]?.instanceId && item.model === b.fallbackModels[idx]?.model);
+}
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEKDAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const SCHEDULE_KINDS = [{ type: "interval", label: "Every" }, { type: "fixed_time", label: "Daily & weekly" }, { type: "once", label: "Once" }] as const;
@@ -174,6 +193,7 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
   const [titleDraft, setTitleDraft] = useState("");
   const [promptDraft, setPromptDraft] = useState("");
   const [scheduleDraft, setScheduleDraft] = useState<RoutineScheduleDraft | null>(null);
+  const [advancedDraft, setAdvancedDraft] = useState<RoutineAdvanced>(() => routineAdvancedOf(task));
   const [editError, setEditError] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [discarding, setDiscarding] = useState(false);
@@ -186,10 +206,14 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
   const titleField = useRef<HTMLInputElement>(null);
   const promptField = useRef<HTMLTextAreaElement>(null);
   const scheduleFields = useRef<HTMLFieldSetElement>(null);
+  const advancedBox = useRef<HTMLDivElement>(null);
   const titleAction = useRef<HTMLButtonElement>(null);
   const instructionAction = useRef<HTMLButtonElement>(null);
   const scheduleAction = useRef<HTMLButtonElement>(null);
+  const advancedAction = useRef<HTMLButtonElement>(null);
   const discardBox = useRef<HTMLDivElement>(null);
+  const { features: t3Features } = useT3Features();
+  const showAdvanced = t3Features.routineFallbackModels !== "unsupported" || t3Features.routineGateScript !== "unsupported";
   const timezone = displayTimezone(useApp((s) => s.settings?.timezone ?? ""));
   // Older T3 versions keep every bound routine in the same conversation and ignore a mode.
   const modes = useApp((s) => s.runtimeFeatures.scheduledTaskThreadModes);
@@ -280,11 +304,13 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
   // The draft the form holds right now, as T3 would store it; a draft that is not a schedule yet counts as changed.
   const draftSchedule = editor === "schedule" && scheduleDraft && task.schedule.type !== "webhook" ? asSchedule(scheduleDraft, task.schedule) : null;
   const scheduleDirty = !!draftSchedule && (!("schedule" in draftSchedule) || !routineScheduleSame(draftSchedule.schedule, task.schedule));
-  const dirty = editor === "title" ? titleDraft.trim() !== task.title : editor === "instruction" ? promptDraft.trim() !== task.prompt : scheduleDirty;
+  const advancedDirty = editor === "advanced" && !sameRoutineAdvanced(advancedDraft, routineAdvancedOf(task));
+  const dirty = editor === "title" ? titleDraft.trim() !== task.title : editor === "instruction" ? promptDraft.trim() !== task.prompt : editor === "advanced" ? advancedDirty : scheduleDirty;
   const focusEditor = (which: RoutineEditor) => {
     if (which === "title") { titleField.current?.focus(); titleField.current?.select(); }
     else if (which === "instruction") promptField.current?.focus();
     else if (which === "schedule") scheduleFields.current?.querySelector<HTMLElement>("input")?.focus();
+    else if (which === "advanced") advancedBox.current?.querySelector<HTMLElement>("button,select,textarea,input")?.focus();
   };
   const startEditor = (next: Exclude<RoutineEditor, null>) => {
     setEditError(""); setDiscarding(false); afterDiscard.current = null; focusAfter.current = null;
@@ -292,6 +318,7 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
     if (next === "title") setTitleDraft(task.title);
     if (next === "instruction") setPromptDraft(task.prompt);
     if (next === "schedule" && task.schedule.type !== "webhook") setScheduleDraft(routineScheduleDraft(task.schedule));
+    if (next === "advanced") setAdvancedDraft(routineAdvancedOf(task));
     setEditor(next);
   };
   // Opening another field goes through the same question as leaving: nothing typed is thrown away.
@@ -329,19 +356,30 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
       if (!("schedule" in next)) { setEditError(next.error); focusEditor("schedule"); return; }
       schedule = next.schedule;
     }
+    let advancedPatch: { fallbackModels: RoutineAdvanced["fallbackModels"]; gateScript: RoutineAdvanced["gateScript"]; gateTimeoutSeconds: number } | undefined;
+    if (editor === "advanced") {
+      const checked = checkRoutineAdvanced(advancedDraft, providers, model ? { instanceId: model.instanceId, model: model.model } : null);
+      if (checked.errors.length > 0) { setEditError(checked.errors[0]); focusEditor("advanced"); return; }
+      advancedPatch = {
+        fallbackModels: checked.value.fallbackModels,
+        gateScript: checked.value.gateScript,
+        gateTimeoutSeconds: checked.value.gateTimeoutSeconds,
+      };
+    }
     if (title !== undefined && !title.trim()) { setEditError("Enter a routine name."); titleField.current?.focus(); return; }
     if (prompt !== undefined && !prompt.trim()) { setEditError("Enter the routine’s instructions."); promptField.current?.focus(); return; }
     busy.current = true; setSavingEdit(true);
     try {
       const baseline = openedTask.current ?? task;
-      const saved = await updateRoutineDetails(baseline, { ...(title === undefined ? {} : { title }), ...(prompt === undefined ? {} : { prompt }), ...(schedule === undefined ? {} : { schedule }) });
+      const saved = await updateRoutineDetails(baseline, { ...(title === undefined ? {} : { title }), ...(prompt === undefined ? {} : { prompt }), ...(schedule === undefined ? {} : { schedule }), ...(advancedPatch ?? {}) });
       setTitleDraft(saved.title); setPromptDraft(saved.prompt);
       if (saved.schedule.type !== "webhook") setScheduleDraft(routineScheduleDraft(saved.schedule));
+      setAdvancedDraft(routineAdvancedOf(saved));
       openedTask.current = null;
       setDiscarding(false); afterDiscard.current = null;
       focusAfter.current = editor;
       setEditor(null);
-      announce(editor === "title" ? "Title updated." : editor === "instruction" ? "Instructions updated." : "Schedule updated.");
+      announce(editor === "title" ? "Title updated." : editor === "instruction" ? "Instructions updated." : editor === "advanced" ? "Advanced options updated." : "Schedule updated.");
     } catch (cause) {
       // Advance the baseline to the latest version in the store so a second Save after reviewing a conflict goes through.
       openedTask.current = useApp.getState().tasks.find((t) => t.id === task.id && (t.environmentId ?? "") === (task.environmentId ?? "")) ?? task;
@@ -373,7 +411,7 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
   // Closing an editor unmounts the control that had focus; it goes back to the action that opens it.
   useEffect(() => {
     if (editor || !focusAfter.current) return;
-    const target = focusAfter.current === "title" ? titleAction : focusAfter.current === "instruction" ? instructionAction : scheduleAction;
+    const target = focusAfter.current === "title" ? titleAction : focusAfter.current === "instruction" ? instructionAction : focusAfter.current === "advanced" ? advancedAction : scheduleAction;
     focusAfter.current = null;
     target.current?.focus();
   }, [editor]);
@@ -608,6 +646,42 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
       <p role="status" aria-live="polite" aria-atomic="true" className="sr-only" ref={status} />
     </div></DetailsSection>
     <RoutineProgress bot={bot} task={task} fresh={mode === "fresh_session"} ambiguous={ambiguous} announce={announce} />
+    {showAdvanced && (
+      <DetailsSection
+        title="Advanced"
+        action={editor === "advanced" ? undefined : (
+          <button ref={advancedAction} type="button" aria-label="Edit advanced options" onClick={() => openEditor("advanced")} className="flex min-h-9 items-center gap-1 text-fg hover:underline max-sm:min-h-11">
+            <Pencil size={12} aria-hidden="true" /> Edit
+          </button>
+        )}
+      >
+        {editor === "advanced" ? (
+          <div ref={advancedBox} className="rounded-2xl bg-card px-3.5 py-3 text-[13px]" aria-busy={savingEdit || undefined}>
+            <RoutineAdvancedFields
+              value={advancedDraft}
+              onChange={(next) => { setAdvancedDraft(next); setEditError(""); }}
+              providers={providers}
+              primary={model ? { instanceId: model.instanceId, model: model.model } : null}
+            />
+            {editorFooter()}
+          </div>
+        ) : (
+          <div className="rounded-2xl bg-card px-3.5 py-3 text-[13px] text-muted">
+            {(() => {
+              const currentAdvanced = routineAdvancedOf(task);
+              const parts: string[] = [];
+              if (currentAdvanced.fallbackModels.length > 0) {
+                parts.push(`${currentAdvanced.fallbackModels.length} fallback model${currentAdvanced.fallbackModels.length === 1 ? "" : "s"}`);
+              }
+              if (currentAdvanced.gateScript) {
+                parts.push(`Gate script (${currentAdvanced.gateTimeoutSeconds}s timeout)`);
+              }
+              return parts.length > 0 ? parts.join(" · ") : "No fallback models or gate script configured.";
+            })()}
+          </div>
+        )}
+      </DetailsSection>
+    )}
     <DetailsSection title="Notifications"><RoutineNotifications bot={bot} task={task} /></DetailsSection>
     {task.schedule.type === "webhook" && <WebhookDetails task={task} />}
     <RoutineHistory task={task} timezone={timezone} bot={bot} local={local} headingRef={historyHeading} />

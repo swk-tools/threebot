@@ -170,6 +170,8 @@ export type ThreadShell = {
   lastError?: string | null;
   /** T3 Code's Thread groups (0.1.16+): absent on older servers, null when ungrouped. Read it through threadGroupOf, which honours the machine's setting. */
   group?: ThreadGroup | null;
+  /** Thread tags (`thread.tags.set`), absent on older T3 servers. */
+  tags?: string[];
   createdAt: string;
   updatedAt: string;
 };
@@ -320,7 +322,13 @@ export type ScheduledTask = {
   runCount?: number;
   /** Why T3 won't run this task at all, such as an administrator's policy. */
   blockedByPolicy?: string;
+  /** Fallback model chain (up to 6 models across 3 provider families). */
+  fallbackModels?: { instanceId: string; model: string }[];
+  /** Zero-token gate script run before waking a model (exit 1 skips the run). */
+  gateScript?: string | null;
+  /** Timeout in seconds for the gate script. */
+  gateTimeoutSeconds?: number;
 };
 
 export type SnoozePreset = { kind: "after"; minutes: number } | { kind: "at"; day: "today" | "tomorrow" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"; time: string };
-export type RuntimeFeatures = { shellOlderSettled: boolean; threadFind: boolean; threadResumeCompletionMarker: boolean; sideChats: boolean; threadForceStop: boolean; voiceTranscription: boolean; freshContext: boolean; scheduledTaskThreadModes: boolean; linkThreadStream?: boolean };
+export type RuntimeFeatures = { shellOlderSettled: boolean; threadFind: boolean; threadResumeCompletionMarker: boolean; sideChats: boolean; threadForceStop: boolean; voiceTranscription: boolean; freshContext: boolean; scheduledTaskThreadModes: boolean; linkThreadStream?: boolean; htmlPreviewTheme?: boolean };

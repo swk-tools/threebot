@@ -2,28 +2,35 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, Maximize, LoaderCircle, RotateCcw } from "lucide-react";
 import type { MermaidConfig } from "mermaid";
 import { copyText } from "../lib/t3";
+import type { HtmlRenderThemeTokens } from "../lib/htmlRenderProtocol";
+import { useHtmlRenderTheme } from "../lib/useHtmlRenderTheme";
+import { buildMermaidConfig } from "../lib/mermaidTheme";
+import { usePinchZoom } from "../lib/pinchZoom";
+import { MermaidExportBar } from "./MermaidExportBar";
 import { Modal } from "./ui";
 import "./MermaidDiagram.css";
 
 type Theme = "light" | "dark";
-type DiagramState = { source: string; theme: Theme } & ({ kind: "loading" } | { kind: "ready"; svg: string } | { kind: "error" });
+type DiagramState = { source: string; themeKey: string } & ({ kind: "loading" } | { kind: "ready"; svg: string } | { kind: "error" });
 type CopyState = "idle" | "copying" | "copied" | "error";
 let queue: Promise<unknown> = Promise.resolve();
 
 // Mermaid has process-wide mutable configuration; serialize initialization and render.
-export function renderMermaid(source: string, theme: Theme, id: string, signal?: AbortSignal): Promise<string> {
+export function renderMermaid(source: string, theme: Theme | HtmlRenderThemeTokens, id: string, signal?: AbortSignal): Promise<string> {
   const result = queue.then(async () => {
     signal?.throwIfAborted();
     if (!source.trim() || source.length > 20000) throw new Error("Diagram source is empty or too large.");
     const [{ default: mermaid }, { default: purifier }] = await Promise.all([import("mermaid"), import("dompurify")]);
     signal?.throwIfAborted();
-    const config = {
-      startOnLoad: false, securityLevel: "strict", htmlLabels: false,
-      suppressErrorRendering: true, maxTextSize: 20000, maxEdges: 300,
-      theme: theme === "dark" ? "dark" : "neutral", themeVariables: { dropShadow: "none" }, look: "classic", layout: "dagre", logLevel: "fatal",
-      fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
-      secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "htmlLabels", "flowchart", "themeCSS", "themeVariables", "theme", "fontFamily", "dompurifyConfig", "look", "layout"],
-    } satisfies MermaidConfig;
+    const config: MermaidConfig = typeof theme === "string"
+      ? {
+          startOnLoad: false, securityLevel: "strict", htmlLabels: false,
+          suppressErrorRendering: true, maxTextSize: 20000, maxEdges: 300,
+          theme: theme === "dark" ? "dark" : "neutral", themeVariables: { dropShadow: "none" }, look: "classic", layout: "dagre", logLevel: "fatal",
+          fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
+          secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "htmlLabels", "flowchart", "themeCSS", "themeVariables", "theme", "fontFamily", "dompurifyConfig", "look", "layout"],
+        }
+      : buildMermaidConfig(theme);
     mermaid.initialize(config);
     await mermaid.parse(source);
     signal?.throwIfAborted();
@@ -61,15 +68,27 @@ export function renderMermaid(source: string, theme: Theme, id: string, signal?:
 export function MermaidDiagram({ source, streaming = false }: { source: string; streaming?: boolean }) {
   const reactId = useId();
   const id = `bot-mermaid-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const [theme, setTheme] = useState<Theme>(() => typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light");
-  const [rendered, setState] = useState<DiagramState>({ kind: "loading", source, theme });
-  const state: DiagramState = rendered.source === source && rendered.theme === theme ? rendered : { kind: "loading", source, theme };
+  const renderTheme = useHtmlRenderTheme();
+  const renderThemeRef = useRef(renderTheme);
+  renderThemeRef.current = renderTheme;
+  const themeKey = `${renderTheme.themeId}:${renderTheme.colorScheme}:${renderTheme.accent}:${renderTheme.background}:${renderTheme.surface}:${renderTheme.foreground}`;
+  const [rendered, setState] = useState<DiagramState>({ kind: "loading", source, themeKey });
+  const state: DiagramState = rendered.source === source && rendered.themeKey === themeKey ? rendered : { kind: "loading", source, themeKey };
   const [sourceVisible, setSourceVisible] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const stage = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState(false);
+  usePinchZoom(stage, {
+    enabled: previewOpen && state.kind === "ready",
+    minScale: 0.5,
+    maxScale: 3,
+    getScale: () => zoomRef.current,
+    onScaleChange: (nextScale) => setZoom(nextScale),
+  });
   const fit = () => {
     const element = stage.current, svg = element?.querySelector("svg");
     if (!element || !svg) return;
@@ -111,23 +130,16 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const copyOperation = useRef<symbol | null>(null);
   useEffect(() => {
-    const observeTheme = () => setTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
-    const observer = new MutationObserver(observeTheme);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    observeTheme();
-    return () => observer.disconnect();
-  }, []);
-  useEffect(() => {
     const controller = new AbortController();
-    setState({ kind: "loading", source, theme });
+    setState({ kind: "loading", source, themeKey });
     if (streaming) return () => { controller.abort(); };
     const timer = window.setTimeout(() => {
-      void renderMermaid(source, theme, id, controller.signal).then((svg) => {
-        if (!controller.signal.aborted) setState({ kind: "ready", svg, source, theme });
-      }).catch(() => { if (!controller.signal.aborted) setState({ kind: "error", source, theme }); });
+      void renderMermaid(source, renderThemeRef.current, id, controller.signal).then((svg) => {
+        if (!controller.signal.aborted) setState({ kind: "ready", svg, source, themeKey });
+      }).catch(() => { if (!controller.signal.aborted) setState({ kind: "error", source, themeKey }); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [source, theme, id, attempt, streaming]);
+  }, [source, themeKey, id, attempt, streaming]);
   useLayoutEffect(() => {
     copyOperation.current = null; setCopyState("idle");
     return () => { copyOperation.current = null; };
@@ -153,6 +165,7 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
       <button type="button" aria-label={copyLabel} title={copyLabel} aria-disabled={copyState === "copying"} onClick={copy}>
         {copyState === "copied" ? <Check size={14} aria-hidden="true" /> : copyState === "copying" ? <LoaderCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
       </button>
+      {state.kind === "ready" && <MermaidExportBar svg={state.svg} background={renderTheme.background} />}
     </div>
     {!sourceVisible && (state.kind === "ready" ? <button type="button" className="mermaid-canvas" aria-label="Open diagram preview" onClick={() => { setZoom(1); setPreviewOpen(true); }}><span role="img" aria-label="Rendered diagram" dangerouslySetInnerHTML={{ __html: state.svg }} /></button>
       : state.kind === "loading" ? <div className="mermaid-status" role="status"><LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> Rendering diagram…</div>
@@ -167,6 +180,7 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
         <button type="button" aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((value) => Math.min(3, value + .25))}>+</button>
         <button type="button" aria-label="Fit to screen" title="Fit to screen" onClick={fit}><Maximize size={18} /></button>
         <button type="button" aria-label="Download diagram as PNG" title="Download diagram as PNG" disabled={exporting} onClick={() => void download()}><Download size={18} /></button>
+        <MermaidExportBar svg={state.svg} background={renderTheme.background} />
       </div>
       {exportError && <p role="alert" className="mermaid-copy-error">Couldn't export diagram</p>}
       <div ref={stage} className="mermaid-preview-stage" tabIndex={0} aria-label="Diagram preview">

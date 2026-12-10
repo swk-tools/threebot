@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { CloudDownload, Download, FileText, LoaderCircle, X } from "lucide-react";
+import { CloudDownload, Download, FileText, LoaderCircle, Pencil, X } from "lucide-react";
 import { assetUrl, type Attachment } from "../store";
 import { assetKey, assetSource, isAssetSource } from "../lib/assetCopies";
 import { fileGlyphKind, fileTypeLabel, formatSize } from "../lib/fileCards";
@@ -9,6 +9,7 @@ import { workspaceFileKind } from "../lib/workspaceLinks";
 import { WorkspaceResourceViewer } from "./WorkspaceResource";
 import { useOpenImage } from "./ImageViewer";
 import { FannedThumbnails } from "./FannedThumbnails";
+import { ImageAnnotatorModal } from "./ImageAnnotatorModal";
 import { Spinner } from "./ui";
 
 type FileKind = ReturnType<typeof workspaceFileKind>;
@@ -136,9 +137,10 @@ function Attachment({ attachment, onOpen, owner }: { attachment: ChatAttachment;
  * The files chosen in a composer, before the message is sent. One place for the chip, the spinner
  * and the remove button, shared by a Bot's composer and a room's.
  */
-export function PendingAttachments({ items, onRemove }: {
+export function PendingAttachments({ items, onRemove, onAnnotate }: {
   items: { attachment: Attachment; state: "uploading" | "ready" }[];
   onRemove: (id: string) => void;
+  onAnnotate?: (id: string, file: File) => void | Promise<void>;
 }) {
   // The strip is part of the composer only while it has something to show. An empty wrapper
   // still carried its top padding and left a blank band over the text field.
@@ -157,15 +159,28 @@ export function PendingAttachments({ items, onRemove }: {
           }))}
         />
       )}
-      {items.map(({ attachment: a, state }) => <PendingAttachment key={a.id} attachment={a} state={state} onRemove={onRemove} />)}
+      {items.map(({ attachment: a, state }) => (
+        <PendingAttachment key={a.id} attachment={a} state={state} onRemove={onRemove} onAnnotate={onAnnotate} />
+      ))}
     </div>
   );
 }
 
-function PendingAttachment({ attachment: a, state, onRemove }: { attachment: Attachment; state: "uploading" | "ready"; onRemove: (id: string) => void }) {
+function PendingAttachment({
+  attachment: a,
+  state,
+  onRemove,
+  onAnnotate,
+}: {
+  attachment: Attachment;
+  state: "uploading" | "ready";
+  onRemove: (id: string) => void;
+  onAnnotate?: (id: string, file: File) => void | Promise<void>;
+}) {
   // A draft restored after a reload or a room switch keeps only metadata: sign the uploaded picture again.
   const restored = a.type === "image" && !a.previewUrl && state === "ready";
   const [signed, setSigned] = useState<string | null>(null);
+  const [annotating, setAnnotating] = useState(false);
   useEffect(() => {
     if (!restored) return;
     let live = true;
@@ -174,6 +189,7 @@ function PendingAttachment({ attachment: a, state, onRemove }: { attachment: Att
     return () => { live = false; };
   }, [a.id, a.environmentId, restored]);
   const preview = a.previewUrl ?? signed ?? undefined;
+  const canAnnotate = a.type === "image" && state === "ready" && Boolean(preview) && Boolean(onAnnotate);
   return (
     <div className="chat-pending-attachment group relative">
       {preview ? (
@@ -188,9 +204,32 @@ function PendingAttachment({ attachment: a, state, onRemove }: { attachment: Att
           <Spinner />
         </span>
       )}
-      <button onClick={() => onRemove(a.id)} className="composer-remove-attachment absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-pill text-pill-fg" aria-label={`Remove ${a.name}`} title={`Remove ${a.name}`}>
+      <button type="button" onClick={() => onRemove(a.id)} className="composer-remove-attachment absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-pill text-pill-fg" aria-label={`Remove ${a.name}`} title={`Remove ${a.name}`}>
         <X size={11} />
       </button>
+      {canAnnotate && (
+        <button
+          type="button"
+          onClick={() => setAnnotating(true)}
+          className="composer-annotate-attachment absolute -bottom-1.5 -left-1.5 grid size-5 place-items-center rounded-full border border-line bg-elevated text-fg shadow-xs hover:bg-hover"
+          aria-label={`Annotate ${a.name}`}
+          title="Annotate"
+        >
+          <Pencil size={10} aria-hidden="true" />
+        </button>
+      )}
+      {annotating && preview && onAnnotate && (
+        <ImageAnnotatorModal
+          open
+          image={preview}
+          fileName={a.name}
+          onClose={() => setAnnotating(false)}
+          onSave={async ({ file }) => {
+            setAnnotating(false);
+            await onAnnotate(a.id, file);
+          }}
+        />
+      )}
     </div>
   );
 }

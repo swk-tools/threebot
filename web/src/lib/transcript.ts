@@ -9,6 +9,7 @@ import type { McpSignInNotice } from "./mcp";
 import { KNOWN_ITEM_TYPES, askedHere, cardState, compactionLine, isUnknownRequest, notificationLine } from "./t3Cards";
 import { stableEntries } from "./sameEntry";
 import { toToolCallSummary, type ToolCallSummary } from "./toolCalls";
+import type { WorkflowView } from "./t3Extensions";
 
 export { stableEntries };
 export type { ToolCallSummary };
@@ -34,6 +35,8 @@ export type Entry =
   | { kind: "file"; id: string; path: string; item: TurnItem }
   | { kind: "image"; id: string; item: TurnItem; index: number }
   | { kind: "page"; id: string; attachmentId: string; artifactPath?: string; title: string; heights: [number, number][]; height: number }
+  | { kind: "mcp-app"; id: string; server: string; html?: string; resourceUri?: string; title: string; height?: number }
+  | { kind: "workflow"; id: string; workflow: WorkflowView }
   | { kind: "error"; id: string; message: string; detail?: string; link?: { href: string; label: string } }
   /** T3's link, move and feedback cards, and any newer `*_request` this client hands off to T3 Code. */
   | { kind: "card"; id: string; item: TurnItem }
@@ -318,6 +321,18 @@ export function buildEntries(items: TurnItem[], ctx: Ctx): Entry[] {
       case "subagent":
         out.push({ kind: "subagent", id: i.id, item: i });
         break;
+      case "mcp_app":
+      case "mcp_app_widget": {
+        const widget = mcpAppOf(i);
+        if (widget) out.push({ kind: "mcp-app", id: i.id, ...widget });
+        break;
+      }
+      case "workflow":
+      case "durable_workflow": {
+        const workflow = workflowOf(i);
+        if (workflow) out.push({ kind: "workflow", id: i.id, workflow });
+        break;
+      }
       case "todo_list":
       case "proposed_plan":
         out.push({ kind: "plan", id: i.id, item: i });
@@ -418,6 +433,13 @@ export function buildEntries(items: TurnItem[], ctx: Ctx): Entry[] {
           if (previous >= 0) out[previous] = card; else out.push(card);
           break;
         }
+        if (i.status === "completed") {
+          const widget = mcpAppOf(i);
+          if (widget) {
+            out.push({ kind: "mcp-app", id: i.id, ...widget });
+            break;
+          }
+        }
         if (/^preview_(snapshot|screenshot)/.test(name) && i.status === "completed" && hasImage(i)) {
           out.push({ kind: "image", id: i.id, item: i, index: 0 });
           break;
@@ -512,6 +534,53 @@ function pageOf(i: TurnItem): { attachmentId: string; title?: string; height?: n
   }
   const page = out?.htmlRender;
   return page && typeof page.attachmentId === "string" ? page : null;
+}
+
+/** Extract an MCP App interactive widget payload from a turn item or dynamic tool result. */
+function mcpAppOf(i: TurnItem): { server: string; html?: string; resourceUri?: string; title: string; height?: number } | null {
+  let out = i.output;
+  if (typeof out === "string") {
+    try { out = JSON.parse(out); } catch { out = null; }
+  }
+  const raw = (i.mcpApp && typeof i.mcpApp === "object" ? i.mcpApp : null)
+    ?? (out && typeof out === "object" && out.mcpApp && typeof out.mcpApp === "object" ? out.mcpApp : null)
+    ?? (out && typeof out === "object" && out._meta?.ui && typeof out._meta.ui === "object" ? out._meta.ui : null)
+    ?? (i.type === "mcp_app" || i.type === "mcp_app_widget" ? i : null);
+  if (!raw || typeof raw !== "object") return null;
+  const html = typeof raw.html === "string" ? raw.html : undefined;
+  const resourceUri = typeof raw.resourceUri === "string" ? raw.resourceUri : typeof raw.uri === "string" ? raw.uri : undefined;
+  if (!html && !resourceUri) return null;
+  const fullTool = toolName(i);
+  const mcpServerMatch = /^mcp__([^_][^]*?)__/.exec(fullTool);
+  const server = (typeof raw.server === "string" && raw.server.trim())
+    || (typeof i.server === "string" && i.server.trim())
+    || mcpServerMatch?.[1]
+    || "";
+  if (!server) return null;
+  const title = (typeof raw.title === "string" && raw.title.trim()) || (typeof i.title === "string" && i.title.trim()) || "App";
+  const height = typeof raw.height === "number" && Number.isFinite(raw.height) && raw.height > 0 ? raw.height : undefined;
+  return { server, ...(html !== undefined ? { html } : {}), ...(resourceUri !== undefined ? { resourceUri } : {}), title, ...(height !== undefined ? { height } : {}) };
+}
+
+/** Extract a durable workflow view from a workflow turn item. */
+function workflowOf(i: TurnItem): WorkflowView | null {
+  const raw = (i.workflow && typeof i.workflow === "object" ? i.workflow : i) as Record<string, unknown>;
+  const id = typeof raw.id === "string" && raw.id ? raw.id : i.id;
+  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : (typeof i.title === "string" && i.title.trim() ? i.title.trim() : "Workflow");
+  const status = typeof raw.status === "string" && raw.status ? raw.status : (typeof i.status === "string" ? i.status : "running");
+  const progress = typeof raw.progress === "number" && Number.isFinite(raw.progress) ? raw.progress : null;
+  const rawSteps = Array.isArray(raw.steps) ? raw.steps : [];
+  const steps = rawSteps.flatMap((entry, idx) => {
+    if (!entry || typeof entry !== "object") return [];
+    const s = entry as Record<string, unknown>;
+    return [{
+      id: typeof s.id === "string" && s.id ? s.id : `step-${idx}`,
+      title: typeof s.title === "string" && s.title ? s.title : `Step ${idx + 1}`,
+      status: typeof s.status === "string" && s.status ? s.status : "pending",
+      hook: typeof s.hook === "string" && s.hook ? s.hook : null,
+    }];
+  });
+  return { id, title, status, progress, steps };
 }
 
 function hasImage(i: TurnItem) {

@@ -27,8 +27,12 @@ import {
   markdownBlocks,
   stabilizeIncompleteMarkdown,
 } from "../lib/streamingMarkdown";
+import { Check, ImageDown, LoaderCircle } from "lucide-react";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { MermaidDiagram } from "./MermaidDiagram";
+import { CodeBlockPreview, isPreviewableCodeLanguage } from "./CodeBlockPreview";
+import { HtmlRenderDialog } from "./HtmlRenderDialog";
+import { copyTableAsPng } from "../lib/tablePngExport";
 import "./MermaidDiagram.css";
 
 export type RichMarkdownProps = {
@@ -112,14 +116,55 @@ function RichCode({ node, children, className, ...props }: ComponentPropsWithout
   );
 }
 
+function PreviewableCodeBlock({
+  language,
+  source,
+  children,
+}: {
+  language: string;
+  source: string;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState<{ html: string; title: string } | null>(null);
+  return (
+    <>
+      <CodeBlockPreview
+        language={language}
+        source={source}
+        onExpand={({ html, title }) => setExpanded({ html, title })}
+      >
+        {children}
+      </CodeBlockPreview>
+      {expanded && (
+        <HtmlRenderDialog
+          open
+          onClose={() => setExpanded(null)}
+          html={expanded.html}
+          title={expanded.title}
+        />
+      )}
+    </>
+  );
+}
+
 function RichPre(props: ComponentPropsWithoutRef<"pre"> & ExtraProps) {
   const streamingMermaid = useContext(StreamingMermaidContext);
   const code = props.node?.children.find((child) => child.type === "element" && child.tagName === "code");
   if (code?.type === "element") {
-    const classes = code.properties.className ?? [];
+    const rawClasses: unknown = code.properties.className;
+    const classes: string[] = Array.isArray(rawClasses) ? rawClasses.map(String) : typeof rawClasses === "string" ? rawClasses.split(/\s+/) : [];
     const source = literalCode(code);
     if (classes.includes("math-display")) return <MathMarkup source={source} display />;
     if (classes.includes("language-mermaid")) return <MermaidDiagram source={source.replace(/\n$/, "")} streaming={streamingMermaid} />;
+    const langClass = classes.find((cls) => cls.startsWith("language-"));
+    const language = langClass ? langClass.slice("language-".length) : null;
+    if (language && isPreviewableCodeLanguage(language)) {
+      return (
+        <PreviewableCodeBlock language={language} source={source.replace(/\n$/, "")}>
+          <MarkdownCodeBlock {...props} />
+        </PreviewableCodeBlock>
+      );
+    }
   }
   return <MarkdownCodeBlock {...props} />;
 }
@@ -140,10 +185,64 @@ function textOfNode(node: ReactNode): string {
 function RichTable({ children, node: _node, sortable = true, ...props }: ComponentPropsWithoutRef<"table"> & ExtraProps & { sortable?: boolean }) {
   const hintId = useId();
   const scroll = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
   const [scrollable, setScrollable] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ col: number; dir: "asc" | "desc" } | null>(null);
+  const [pngState, setPngState] = useState<"idle" | "copying" | "copied" | "error">("idle");
+  const pngResetTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (pngResetTimer.current !== null) window.clearTimeout(pngResetTimer.current);
+  }, []);
+
+  const handleCopyPng = async () => {
+    const tableEl = tableRef.current;
+    if (!tableEl || pngState === "copying") return;
+    if (pngResetTimer.current !== null) {
+      window.clearTimeout(pngResetTimer.current);
+      pngResetTimer.current = null;
+    }
+    setPngState("copying");
+    try {
+      await copyTableAsPng(tableEl);
+      setPngState("copied");
+      pngResetTimer.current = window.setTimeout(() => {
+        pngResetTimer.current = null;
+        setPngState("idle");
+      }, 2000);
+    } catch {
+      setPngState("error");
+      pngResetTimer.current = window.setTimeout(() => {
+        pngResetTimer.current = null;
+        setPngState("idle");
+      }, 3000);
+    }
+  };
+
+  const pngLabel =
+    pngState === "copied" ? "Table PNG copied" : pngState === "copying" ? "Copying table PNG…" : pngState === "error" ? "Couldn't copy table PNG" : "Copy table as PNG";
+
+  const copyPngButton = (
+    <button
+      type="button"
+      onClick={() => void handleCopyPng()}
+      disabled={pngState === "copying"}
+      aria-label={pngLabel}
+      title={pngLabel}
+      className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
+    >
+      {pngState === "copied" ? (
+        <Check size={12} aria-hidden="true" />
+      ) : pngState === "copying" ? (
+        <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
+      ) : (
+        <ImageDown size={12} aria-hidden="true" />
+      )}
+      <span>{pngState === "copied" ? "Copied" : pngState === "error" ? "Failed" : "PNG"}</span>
+    </button>
+  );
 
   const parts = Children.toArray(children);
   const thead = parts.find((c) => isValidElement(c) && c.type === "thead");
@@ -196,7 +295,7 @@ function RichTable({ children, node: _node, sortable = true, ...props }: Compone
 
   return (
     <div className="md-table" data-scrollable={scrollable ? "true" : undefined} data-at-end={atEnd ? "true" : "false"}>
-      {interactive && (
+      {interactive ? (
         <div className="md-table-toolbar flex items-center justify-between gap-2 border-b border-line bg-card px-2.5 py-1.5">
           <input
             type="search"
@@ -206,9 +305,16 @@ function RichTable({ children, node: _node, sortable = true, ...props }: Compone
             aria-label="Filter table rows"
             className="w-44 bg-transparent text-[12px] outline-none placeholder:text-faint"
           />
-          <span className="text-[11px] text-muted">
-            {visibleRows.length} / {bodyRows.length}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-muted">
+              {visibleRows.length} / {bodyRows.length}
+            </span>
+            {copyPngButton}
+          </div>
+        </div>
+      ) : (
+        <div role="toolbar" aria-label="Table actions" className="md-table-actions flex justify-end px-1.5 pt-1">
+          {copyPngButton}
         </div>
       )}
       <div
@@ -224,7 +330,7 @@ function RichTable({ children, node: _node, sortable = true, ...props }: Compone
         }}
       >
         {interactive ? (
-          <table {...props}>
+          <table ref={tableRef} {...props}>
             <thead>
               <tr>
                 {headCells.map((cell, idx) => (
@@ -242,7 +348,7 @@ function RichTable({ children, node: _node, sortable = true, ...props }: Compone
             <tbody>{visibleRows}</tbody>
           </table>
         ) : (
-          <table {...props}>{children}</table>
+          <table ref={tableRef} {...props}>{children}</table>
         )}
       </div>
       {scrollable && (

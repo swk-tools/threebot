@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { watchProviderData } from "../lib/providerData";
 import { parseProviderUsage, resetsIn, limitGroups, groupUsage, totalIn, formatTokens, readBotUsage, readUsageAccounts, type BotUsage, type UsageAccount, type UsageAccounts, type ProviderUsage, type UsageLimitCard, type UsageSeries } from "../lib/usageApi";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { UsageDashboardCard } from "./UsageDashboardCard";
+import { ProviderUsageLimits } from "./ProviderUsageLimits";
 import { Pill, Spinner } from "./ui";
 import { useApp } from "../store";
 import { botColor } from "../lib/character";
@@ -153,10 +155,12 @@ export function UsagePanel() {
   }, [range, attempt]);
   const retry = () => setAttempt((n) => n + 1);
   return <div className="usage-panel usage-page">
+    <UsageDashboardCard days={range === "7" ? 7 : 30} className="mb-5" />
     <p className="usage-label">Limits</p>
     {error && <p role="alert">{error} <Pill variant="soft" onClick={retry}>Retry</Pill></p>}
     {!providers && !error && <Spinner />}
     <div className="usage-cards">{cards.map((card) => <LimitCard key={card.title} card={card} />)}</div>
+    <div className="mt-3 empty:hidden"><ProviderUsageLimits /></div>
     {providers?.length === 0 && <p>No provider limits reported.</p>}
     {providers && <LimitNotes providers={providers} />}
 

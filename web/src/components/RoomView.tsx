@@ -635,7 +635,7 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
               <Pill variant="danger" disabled={resetting} onClick={() => void startOver()}>{resetting && <Spinner />} Start over</Pill>
             </div>
           )}
-          <PendingAttachments items={attachments.items} onRemove={attachments.remove} />
+          <PendingAttachments items={attachments.items} onRemove={attachments.remove} onAnnotate={attachments.replace} />
           {offline && (
             <p className="px-3 pt-1.5 text-[11.5px] text-muted">You're offline. Your draft is kept here until the connection is back.</p>
           )}

@@ -1,7 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import clsx from "clsx";
 import { defaultUrlTransform, type ExtraProps } from "react-markdown";
-import { ArrowDown, AudioLines, ChevronDown, ChevronLeft, Globe, Monitor, PanelRight } from "lucide-react";
+import { ArrowDown, AudioLines, ChevronDown, ChevronLeft, Globe, Monitor, PanelRight, Share2 } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { botTextColor, bubbleColors } from "../lib/character";
 import { BotMention, BotEvent, MENTION_FOCUS } from "./BotMention";
@@ -47,7 +47,13 @@ import { getTriggerDisplayModelName } from "../lib/modelTraits";
 import { SideChatPill, SideChatSheet } from "./SideChat";
 import { ContextMeter, type ContextUsage } from "./ContextMeter";
 import { detectEmptyTurnFromTranscript, EmptyTurnCard, OutputVerificationBar, type VerifiedOutputFile } from "./TurnRecovery";
-import { ListenButton } from "./ListenButton";
+import { ListenButton, type ListenHighlight } from "./ListenButton";
+import { McpAppWidget } from "./McpAppWidget";
+import { WorkflowCard, WorkflowList } from "./WorkflowCard";
+import { SnoozeIndefinitelyButton, ThreadTagsBar } from "./ThreadTagsBar";
+import { GuestShareDialog } from "./GuestShareDialog";
+import { useHistoryPrefetch } from "../lib/historyPrefetch";
+import { useT3Feature } from "../lib/t3Extensions";
 import { MemoryTaintBanner, type MemoryTaintProposal } from "./MemoryTaintBanner";
 import type { Bot, Provider, Run, ThreadShell, TurnItem } from "../lib/types";
 import { splitBubbles } from "../lib/chatBehavior";
@@ -73,18 +79,49 @@ const VoiceDock = optionalView(() => loadVoiceDock().then((module) => module.Voi
 const BotExchange = optionalView(() => import("./BotExchange").then((module) => module.BotExchange));
 const NEEDS_CONNECTION = "This needs a connection the first time it opens. Try again when you're back online.";
 
-const ConversationWork = memo(function ConversationWork({ threadId, readOnly }: { threadId: string; readOnly: boolean }) {
+const ConversationWork = memo(function ConversationWork({ threadId, readOnly, offline }: { threadId: string; readOnly: boolean; offline: boolean }) {
   const t = useT();
   const state = useRuntimeWork(threadId);
   return <>
     <QueuedWork state={state} />
     {state.plans.slice(-3).map(plan => <ArtifactPlan key={plan.id} threadId={threadId} plan={plan} />)}
     <GoalCard threadId={threadId} state={state} readOnly={readOnly} />
+    {!offline && <WorkflowList threadId={threadId} />}
     {/* Keyed so a PR linked in two threads gets fresh chip state (read, hide rule, timer) per thread. */}
     <TaskChanges key={threadId} state={state} />
     {state.error && <p className="my-2 text-[12px] text-muted" role="status">{t("chat.taskDetailsUnavailable")}</p>}
   </>;
 });
+
+function ChatGuestShareTrigger({ threadId }: { threadId: string }) {
+  const supported = useT3Feature("guestShare");
+  const [open, setOpen] = useState(false);
+  if (!supported) return null;
+  return (
+    <>
+      <IconButton title="Share with a guest" aria-label="Share with a guest" onClick={() => setOpen(true)}>
+        <Share2 size={15} />
+      </IconButton>
+      {open && <GuestShareDialog threadId={threadId} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function ChatThreadMetaBar({ threadId, initialTags }: { threadId: string; initialTags?: readonly string[] }) {
+  const tagsSupported = useT3Feature("threadTags");
+  const snoozeSupported = useT3Feature("threadSnooze");
+  const [tags, setTags] = useState<string[]>(() => [...(initialTags ?? [])]);
+  useEffect(() => {
+    setTags([...(initialTags ?? [])]);
+  }, [threadId, initialTags]);
+  if (!tagsSupported && !snoozeSupported) return null;
+  return (
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+      {tagsSupported ? <ThreadTagsBar threadId={threadId} tags={tags} onChange={setTags} /> : <span />}
+      {snoozeSupported && <SnoozeIndefinitelyButton threadId={threadId} onSnoozed={() => toast("Snoozed until you wake it")} />}
+    </div>
+  );
+}
 
 const ArtifactPlan = memo(function ArtifactPlan({ threadId, plan }: { threadId: string; plan: Parameters<typeof PlanMessage>[0]["plan"] & { runId?: string } }) {
   const inTranscript = useApp(s => Object.values(s.threadData[threadId]?.items ?? {}).some(item => (item.type === "todo_list" || item.type === "proposed_plan") && item.planId === plan.id));
@@ -235,10 +272,28 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
     setOlderLoading(true);
     void loadOlderMessages(threadId).then((added) => { setRevealOlder(added ? threadId : null); setStuckThread(added ? null : threadId); }).finally(() => setOlderLoading(false));
   };
+  const loadOlderPage = useCallback(async () => {
+    if (!threadId || olderLoading || hiddenCount > 0) return;
+    setOlderLoading(true);
+    try {
+      const added = await loadOlderMessages(threadId);
+      setRevealOlder(added ? threadId : null);
+      setStuckThread(added ? null : threadId);
+    } finally {
+      setOlderLoading(false);
+    }
+  }, [hiddenCount, threadId, olderLoading]);
   // Scrolling up loads earlier messages before the top is reached. After a failed load, the button is there to try again.
   const earlierButton = useRef<HTMLButtonElement>(null);
   const loadAhead = useEffectEvent((seen: IntersectionObserverEntry[]) => { if (seen.at(-1)?.isIntersecting) showEarlier(); });
   const hasEarlier = hiddenCount > 0 || (!!data?.hasMoreHistory && !offline && !data.stale);
+  useHistoryPrefetch({
+    container: scroller,
+    hasMore: hiddenCount === 0 && !!data?.hasMoreHistory && !offline && !data.stale && stuckThread !== threadId,
+    loadOlder: loadOlderPage,
+    enabled: showJump && !offline && data?.stale !== true,
+    eager: false,
+  });
   useEffect(() => {
     if (!hasEarlier || !earlierButton.current || !showJump || olderLoading || stuckThread === threadId) return;
     const observer = new IntersectionObserver(loadAhead, { root: scroller.current, rootMargin: "2000px 0px 0px" });
@@ -347,6 +402,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
             />
           )}
           <DevServerPill bot={bot} />
+          {threadId && !archived && !offline && <ChatGuestShareTrigger threadId={threadId} />}
           <IconButton className="chat-computer" title={t("chat.openComputer")} onClick={() => openDialog({ kind: "computer", slug: bot.slug })}>
             <Monitor size={16} />
           </IconButton>
@@ -370,6 +426,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
         <WorkspaceFileContext value={workspace}>
         <div className={clsx("chat-messages mx-auto flex w-full max-w-[960px] flex-col px-4 pb-4", embedded ? "pt-3" : "pt-16")}>
           <ChatBanners bot={bot} threadId={threadId} data={data} isChild={isChild} offline={offline} />
+          {threadId && !embedded && !archived && !offline && <ChatThreadMetaBar threadId={threadId} initialTags={shell?.tags} />}
           {greeting && !embedded && (
             <BotBubble text={settings?.userName ? t("chat.greetingNamed", { name: settings.userName }) : t("chat.greeting")} />
           )}
@@ -402,7 +459,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
             />
           )}
           {threadId && !archived && <PendingMemoryTaint bot={bot} threadId={threadId} items={items} runCount={runs.length} />}
-          {threadId && <ConversationWork threadId={threadId} readOnly={archived} />}
+          {threadId && <ConversationWork threadId={threadId} readOnly={archived} offline={offline} />}
           {threadId && <WatchdogNotice bot={bot} threadId={threadId} currentThreadId={threadId} active={!offline && data?.stale !== true && (working || !!shell?.pendingRuntimeRequest)} />}
           {threadId && !archived && <ChildApprovals bot={bot} threadId={threadId} />}
           {threadId && <ForceStop threadId={threadId} items={items} readOnly={archived} />}
@@ -560,16 +617,14 @@ const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOp
       return <ThreadReport entry={entry} bot={bot} />;
     case "bot":
       return (
-        <MessageImages>
-          <div className={tight ? "mt-1" : "mt-3"}>
-            {entry.attachments.length > 0 && <AttachmentList attachments={entry.attachments} align="start" onAsk={onAsk} />}
-            {entry.text && <BotBubble text={entry.text} at={entry.at} threadId={threadId} itemId={entry.id} runId={entry.runId} onReply={onReply} onCite={onCite} streaming={entry.streaming} />}
-            <div className="mt-0.5 flex items-center gap-1 px-1">
-              <MessageTime at={entry.at} />
-              {entry.text && !entry.streaming && <ListenButton replyId={entry.id} text={entry.text} compact />}
-            </div>
-          </div>
-        </MessageImages>
+        <BotReplyRow
+          entry={entry}
+          tight={tight}
+          threadId={threadId}
+          onReply={onReply}
+          onCite={onCite}
+          onAsk={onAsk}
+        />
       );
     case "approval":
       return <ApprovalCard entry={entry} threadId={threadId} />;
@@ -590,6 +645,10 @@ const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOp
       return <ToolImage entry={entry} threadId={threadId} botName={bot.name} />;
     case "page":
       return <PageCard entry={entry} threadId={threadId} onAsk={onAsk ? (text) => onAsk(entry.title, text, entry.artifactPath ?? `attachment:${entry.attachmentId}`) : undefined} />;
+    case "mcp-app":
+      return <div className="my-2 w-full max-w-[720px]"><McpAppWidget threadId={threadId} server={entry.server} html={entry.html} resourceUri={entry.resourceUri} title={entry.title} height={entry.height} /></div>;
+    case "workflow":
+      return <div className="my-2 w-full max-w-[560px]"><WorkflowCard workflow={entry.workflow} /></div>;
     case "error":
       return <ErrorLine message={entry.message} detail={entry.detail} link={entry.link} />;
     case "card":
@@ -603,7 +662,49 @@ const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOp
   }
 });
 
-export function BotBubble({ text, at, threadId, itemId, runId, onReply, onCite, streaming = false }: { text: string; at?: string; threadId?: string; itemId?: string; runId?: string | null; onReply?: (text: string, itemId?: string, partial?: boolean) => void; onCite?: (text: string) => void; streaming?: boolean }) {
+function BotReplyRow({
+  entry,
+  tight,
+  threadId,
+  onReply,
+  onCite,
+  onAsk,
+}: {
+  entry: Extract<Entry, { kind: "bot" }>;
+  tight: boolean;
+  threadId: string;
+  onReply?: (text: string, itemId?: string, partial?: boolean) => void;
+  onCite?: (text: string) => void;
+  onAsk?: (fileName: string, text: string, path?: string | null) => Promise<void>;
+}) {
+  const [speechHighlight, setSpeechHighlight] = useState<ListenHighlight | null>(null);
+  return (
+    <MessageImages>
+      <div className={tight ? "mt-1" : "mt-3"}>
+        {entry.attachments.length > 0 && <AttachmentList attachments={entry.attachments} align="start" onAsk={onAsk} />}
+        {entry.text && (
+          <BotBubble
+            text={entry.text}
+            at={entry.at}
+            threadId={threadId}
+            itemId={entry.id}
+            runId={entry.runId}
+            onReply={onReply}
+            onCite={onCite}
+            streaming={entry.streaming}
+            activeParagraph={speechHighlight?.paragraph}
+          />
+        )}
+        <div className="mt-0.5 flex items-center gap-1 px-1">
+          <MessageTime at={entry.at} />
+          {entry.text && !entry.streaming && <ListenButton replyId={entry.id} text={entry.text} compact onHighlight={setSpeechHighlight} />}
+        </div>
+      </div>
+    </MessageImages>
+  );
+}
+
+export function BotBubble({ text, at, threadId, itemId, runId, onReply, onCite, streaming = false, activeParagraph }: { text: string; at?: string; threadId?: string; itemId?: string; runId?: string | null; onReply?: (text: string, itemId?: string, partial?: boolean) => void; onCite?: (text: string) => void; streaming?: boolean; activeParagraph?: number }) {
   // Agents often write several short paragraphs; they read best as stacked bubbles.
   const workspace = useContext(WorkspaceFileContext);
   // Files linked here open as this message saw them. A message still streaming shows the live file: the Bot
@@ -623,8 +724,13 @@ export function BotBubble({ text, at, threadId, itemId, runId, onReply, onCite, 
               // and highlighted code blocks stay mounted and preserve interactive state across completion.
               const blocks = parts.length === 1 ? markdownBlocks(p) : [p];
               const activeBubble = streaming && i === parts.length - 1;
+              const spoken = activeParagraph !== undefined && activeParagraph >= 0 && (parts.length === 1 || activeParagraph === i);
               return (
-                <div key={i} className="md bubble fade-up rounded-[18px] bg-bubble-bot px-3.5 py-[7px] text-[14px] leading-[22px] break-words">
+                <div
+                  key={i}
+                  data-speech-paragraph={spoken ? "active" : undefined}
+                  className={clsx("md bubble fade-up rounded-[18px] bg-bubble-bot px-3.5 py-[7px] text-[14px] leading-[22px] break-words", spoken && "ring-1 ring-accent/40")}
+                >
                   {blocks.map((block, b) => (
                     <MessageContent key={b} text={block} isAnimating={activeBubble && b === blocks.length - 1} />
                   ))}

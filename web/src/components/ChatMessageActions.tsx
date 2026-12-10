@@ -64,7 +64,7 @@ function renderedMessageText(body: HTMLElement) {
     const annotation = math.querySelector('annotation[encoding="application/x-tex"]');
     math.replaceWith(document.createTextNode(annotation?.textContent ?? math.querySelector(".katex-html")?.textContent ?? ""));
   }
-  for (const control of clone.querySelectorAll('.code-copy-button,.mermaid-toolbar,.mermaid-canvas,.md-table-toolbar,.md-table-hint,[role="toolbar"],input,textarea,select,[role="status"],[role="alert"],[hidden],[aria-hidden="true"],.sr-only,svg,script,style')) control.remove();
+  for (const control of clone.querySelectorAll('.code-copy-button,.code-block-preview-bar,.mermaid-toolbar,.mermaid-canvas,.md-table-toolbar,.md-table-hint,[role="toolbar"],input,textarea,select,[role="status"],[role="alert"],[hidden],[aria-hidden="true"],.sr-only,svg,script,style')) control.remove();
   const staging = document.createElement("div");
   staging.setAttribute("aria-hidden", "true"); staging.inert = true;
   staging.style.cssText = "position:fixed;left:-100000px;top:0;opacity:0;pointer-events:none;contain:layout style paint;";

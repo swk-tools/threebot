@@ -112,6 +112,52 @@ class ChatDraft {
     release(item.attachment);
   };
 
+  replaceAttachment = async (id: string, rawFile: File) => {
+    const previous = this.snapshot.attachments.find((item) => item.attachment.id === id);
+    if (!previous) return;
+    this.retryMessageId = null;
+    const file = typedFile(rawFile);
+    const placeholder: Attachment = {
+      type: file.type.startsWith("image/") ? "image" : "file",
+      id: uuid(),
+      name: file.name,
+      mimeType: file.type || "image/png",
+      sizeBytes: file.size,
+      previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+    };
+    this.update({
+      attachments: this.snapshot.attachments.map((item) =>
+        item.attachment.id === id ? { state: "uploading", attachment: placeholder } : item,
+      ),
+    }, true);
+    try {
+      const uploaded = await uploadAttachment(file);
+      if (!this.snapshot.attachments.some((item) => item.attachment.id === placeholder.id)) {
+        release(uploaded);
+        release(placeholder);
+        release(previous.attachment);
+        return;
+      }
+      this.update({
+        attachments: this.snapshot.attachments.map((item) =>
+          item.attachment.id === placeholder.id ? { state: "ready", attachment: uploaded } : item,
+        ),
+      });
+      release(placeholder);
+      release(previous.attachment);
+    } catch {
+      if (this.snapshot.attachments.some((item) => item.attachment.id === placeholder.id)) {
+        this.update({
+          attachments: this.snapshot.attachments.map((item) =>
+            item.attachment.id === placeholder.id ? previous : item,
+          ),
+        });
+        toast(`Couldn't attach ${file.name}`);
+      }
+      release(placeholder);
+    }
+  };
+
   addFiles = async (files: FileList | File[]) => {
     this.retryMessageId = null;
     const selected = Array.from(files, typedFile).map((file) => ({ file, attachment: {

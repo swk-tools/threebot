@@ -8,6 +8,7 @@ import type { CodingMachine, CodingWork, Machine } from "../lib/types";
 import { Group, Row, Select } from "./SettingsParts";
 import { Pill, Spinner } from "./ui";
 import { MACHINE_STATUS, machineDot } from "./MachineBadge";
+import { HostResourcesBadge } from "./HostResourcesBadge";
 import { loadMachines, refreshBots, toast, useApp } from "../store";
 
 export const LOCAL: CodingMachine = { environmentId: "local", label: "This machine" };
@@ -123,6 +124,7 @@ function MachineRow({ machine }: { machine: Machine }) {
         <span className={clsx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px]", machine.status === "online" ? "bg-success/15 text-success" : machine.status === "asleep" ? "bg-attention/15 text-attention" : "bg-danger/15 text-danger")}>
           <span aria-hidden="true" className={clsx("size-1.5 rounded-full", machineDot(machine.status))} />{MACHINE_STATUS[machine.status]}
         </span>
+        {machine.local && <HostResourcesBadge />}
       </div>
       <div className="mt-0.5 text-[12.5px] text-muted">{details}</div>
       <div className="mt-0.5 text-[12px] text-muted">{ROUTE[machine.route]}</div>

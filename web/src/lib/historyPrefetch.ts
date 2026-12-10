@@ -21,12 +21,13 @@ export const anchoredScrollTop = (before: { scrollTop: number; scrollHeight: num
  * Watch a scroll container and call `loadOlder` when the reader nears the top. Keeps the reader's place
  * when the page lands. `loadOlder` resolves once its items are rendered (or rejects; the next scroll retries).
  */
-export function useHistoryPrefetch({ container, hasMore, loadOlder, enabled = true, screens = 2 }: {
+export function useHistoryPrefetch({ container, hasMore, loadOlder, enabled = true, screens = 2, eager = true }: {
   container: RefObject<HTMLElement | null>;
   hasMore: boolean;
   loadOlder: () => Promise<void>;
   enabled?: boolean;
   screens?: number;
+  eager?: boolean;
 }) {
   const loading = useRef(false);
   const latest = useRef({ hasMore, loadOlder, screens });
@@ -49,7 +50,7 @@ export function useHistoryPrefetch({ container, hasMore, loadOlder, enabled = tr
     };
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(check); };
     element.addEventListener("scroll", onScroll, { passive: true });
-    check();
+    if (eager) check();
     return () => { element.removeEventListener("scroll", onScroll); if (frame) cancelAnimationFrame(frame); };
-  }, [container, enabled]);
+  }, [container, enabled, eager]);
 }

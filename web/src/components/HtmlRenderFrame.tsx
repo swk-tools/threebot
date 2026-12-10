@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 import clsx from "clsx";
 import { Maximize2 } from "lucide-react";
 import {
@@ -55,6 +55,16 @@ export type HtmlRenderFrameProps = {
   onHeightChange?: (height: number) => void;
   /** Optional inline status chip text (e.g. "Updated"). */
   statusText?: string;
+  /** Optional custom aria-label for the expand button (defaults to `Open visual, <title>`). */
+  expandLabel?: string;
+  /** Optional extra CSS class on the expand button (e.g. `"page-card-expand"`). */
+  expandClassName?: string;
+  /** Optional ref attached to the expand button for focus restoration. */
+  expandRef?: Ref<HTMLButtonElement>;
+  /** Optional extra CSS class on the iframe viewport wrapper. */
+  viewportClassName?: string;
+  /** Optional extra CSS class on the status chip. */
+  statusClassName?: string;
   /** Optional extra CSS class on the outer card. */
   className?: string;
 };
@@ -82,6 +92,11 @@ export function HtmlRenderFrame({
   onCommandPalette,
   onHeightChange,
   statusText,
+  expandLabel,
+  expandClassName,
+  expandRef,
+  viewportClassName,
+  statusClassName,
   className,
 }: HtmlRenderFrameProps) {
   const reactId = useId();
@@ -221,7 +236,7 @@ export function HtmlRenderFrame({
       data-html-render-frame
       data-cache-key={cacheKey}
     >
-      <div ref={viewportRef} className="html-render-frame-viewport">
+      <div ref={viewportRef} className={clsx("html-render-frame-viewport", viewportClassName)}>
         <iframe
           ref={iframeRef}
           srcDoc={srcDoc}
@@ -233,17 +248,18 @@ export function HtmlRenderFrame({
       </div>
       {onExpand && (
         <button
+          ref={expandRef}
           type="button"
-          className="html-render-frame-expand"
+          className={clsx("html-render-frame-expand", expandClassName)}
           onClick={onExpand}
-          aria-label={`Open visual, ${safeTitle}`}
+          aria-label={expandLabel ?? `Open visual, ${safeTitle}`}
           title="Open expanded view"
         >
           <Maximize2 size={15} aria-hidden="true" />
         </button>
       )}
       {statusText !== undefined && (
-        <span role="status" className="html-render-frame-status">
+        <span role="status" className={clsx("html-render-frame-status", statusClassName)}>
           {statusText || null}
         </span>
       )}

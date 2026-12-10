@@ -253,6 +253,7 @@ export function applyServerConfig(cfg: any) {
       freshContext: cfg.environment?.capabilities?.freshContext === true,
       scheduledTaskThreadModes: cfg.environment?.capabilities?.scheduledTaskThreadModes === true,
       linkThreadStream: cfg.environment?.capabilities?.linkThreadStream === true,
+      htmlPreviewTheme: cfg.environment?.capabilities?.htmlPreviewTheme === true,
     };
   }
   set(patch);
