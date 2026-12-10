@@ -929,6 +929,8 @@ export const catalog: MessageCatalog = {
   "apps.hostedTitle": "Apps alojadas (Executor)",
   "apps.hostedDesc": "Inicio de sesión con un clic para Gmail, Calendar, Drive, X",
   "apps.hostedNeedsToken": "Las apps alojadas están activadas, pero Executor aún no ha iniciado sesión en este equipo.",
+  "apps.hostedPartial": "No se pudieron comprobar algunos detalles de las apps alojadas.",
+  "apps.hostedCatalogFailed": "No se pudieron cargar las apps alojadas para explorarlas.",
   "apps.useLocalMcp": "Usar MCP local en su lugar",
   "apps.useMcp": "Usar servidor MCP en su lugar",
   "apps.nextSession": "Los Bots reciben los cambios cuando empieza su próxima sesión.",

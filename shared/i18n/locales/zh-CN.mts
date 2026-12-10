@@ -929,6 +929,8 @@ export const catalog: MessageCatalog = {
   "apps.hostedTitle": "托管应用 (Executor)",
   "apps.hostedDesc": "一键登录 Gmail、日历、云端硬盘、X",
   "apps.hostedNeedsToken": "托管应用已开启，但这台电脑上的 Executor 还未登录。",
+  "apps.hostedPartial": "无法检查部分托管应用的详细信息。",
+  "apps.hostedCatalogFailed": "无法加载可浏览的托管应用。",
   "apps.useLocalMcp": "改用本地 MCP",
   "apps.useMcp": "改用 MCP 服务器",
   "apps.nextSession": "Bot 会在下次会话开始时获得这些更改。",

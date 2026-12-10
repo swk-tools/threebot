@@ -1163,6 +1163,18 @@ test("Executor on without its token is one quiet notice in Connected, and a fail
   assert.ok(tab("Connected (0)"));
 });
 
+test("Browse offers no local twin while Executor's own list is still loading", async () => {
+  const slack = { id: "app_slack", slug: "slack", name: "Slack", status: "connected", requirements: [] };
+  let release: () => void = () => {};
+  const status = new Promise<Response>((resolve) => { release = () => resolve(Response.json({ configured: true, hasToken: true, connections: [slack] })); });
+  handleRequest = appsRequests((url) => url === "/api/executor" ? status : Response.json({ entries: [] }));
+  useApp.setState({ executorConfigured: true });
+  await openApps(); await click(tab("Browse")); await settleApps();
+  assert.equal(document.querySelector('[data-app="slack"]'), null, "local Slack isn't offered before hosted Slack is known");
+  release(); await settleApps();
+  assert.equal(document.querySelector('[data-app="slack"]')!.getAttribute("data-source"), "executor");
+});
+
 test("a hosted app list Executor couldn't fully read is shown as a problem with Retry, not as an empty list", async () => {
   handleRequest = appsRequests((url) => url === "/api/executor" ? Response.json({ configured: true, hasToken: true, connections: [], error: "Connection list failed" }) : Response.json({ entries: [] }));
   useApp.setState({ executorConfigured: true });

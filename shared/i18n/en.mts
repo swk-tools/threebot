@@ -929,6 +929,8 @@ export const en = {
   "apps.hostedTitle": "Hosted apps (Executor)",
   "apps.hostedDesc": "One-click sign-in for Gmail, Calendar, Drive, X",
   "apps.hostedNeedsToken": "Hosted apps are on, but Executor isn't signed in on this computer yet.",
+  "apps.hostedPartial": "Some hosted app details couldn't be checked.",
+  "apps.hostedCatalogFailed": "Couldn't load the hosted apps to browse.",
   "apps.useLocalMcp": "Use local MCP instead",
   "apps.useMcp": "Use MCP server instead",
   "apps.nextSession": "Bots get changes when their next session starts.",

@@ -929,6 +929,8 @@ export const catalog: MessageCatalog = {
   "apps.hostedTitle": "ホスト型アプリ (Executor)",
   "apps.hostedDesc": "Gmail、カレンダー、ドライブ、X にワンクリックでサインイン",
   "apps.hostedNeedsToken": "ホスト型アプリはオンですが、このコンピューターではまだ Executor にサインインしていません。",
+  "apps.hostedPartial": "ホスト型アプリの一部の詳細を確認できませんでした。",
+  "apps.hostedCatalogFailed": "参照するホスト型アプリを読み込めませんでした。",
   "apps.useLocalMcp": "代わりにローカル MCP を使う",
   "apps.useMcp": "代わりに MCP サーバーを使う",
   "apps.nextSession": "変更は Bot の次のセッション開始時に反映されます。",

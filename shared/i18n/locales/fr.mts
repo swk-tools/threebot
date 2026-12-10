@@ -929,6 +929,8 @@ export const catalog: MessageCatalog = {
   "apps.hostedTitle": "Apps hébergées (Executor)",
   "apps.hostedDesc": "Connexion en un clic pour Gmail, Agenda, Drive, X",
   "apps.hostedNeedsToken": "Les apps hébergées sont activées, mais Executor n’est pas encore connecté sur cet ordinateur.",
+  "apps.hostedPartial": "Certains détails des apps hébergées n’ont pas pu être vérifiés.",
+  "apps.hostedCatalogFailed": "Impossible de charger les apps hébergées à parcourir.",
   "apps.useLocalMcp": "Utiliser plutôt le MCP local",
   "apps.useMcp": "Utiliser plutôt le serveur MCP",
   "apps.nextSession": "Les Bots reçoivent les changements au début de leur prochaine session.",

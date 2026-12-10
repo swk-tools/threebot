@@ -929,6 +929,8 @@ export const catalog: MessageCatalog = {
   "apps.hostedTitle": "Gehostete Apps (Executor)",
   "apps.hostedDesc": "Anmeldung mit einem Klick für Gmail, Kalender, Drive, X",
   "apps.hostedNeedsToken": "Gehostete Apps sind an, aber Executor ist auf diesem Computer noch nicht angemeldet.",
+  "apps.hostedPartial": "Einige Details zu gehosteten Apps konnten nicht geprüft werden.",
+  "apps.hostedCatalogFailed": "Die gehosteten Apps zum Durchsuchen konnten nicht geladen werden.",
   "apps.useLocalMcp": "Stattdessen lokalen MCP nutzen",
   "apps.useMcp": "Stattdessen MCP-Server nutzen",
   "apps.nextSession": "Bots erhalten Änderungen, wenn ihre nächste Sitzung beginnt.",

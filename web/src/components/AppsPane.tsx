@@ -40,6 +40,7 @@ function useConnectors(wanted: boolean): CatalogConnector[] | null {
 
 /** Executor's installed apps and its catalog, read only while it is on. */
 function useHostedApps(on: boolean) {
+  const t = useT();
   const [status, setStatus] = useState<ExecutorStatus | null>(null);
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
   const [error, setError] = useState("");
@@ -57,13 +58,13 @@ function useHostedApps(on: boolean) {
     setCatalog(null); setCatalogError("");
     if (!ready) return;
     const controller = new AbortController();
-    executorApi.catalog("", controller.signal).then(setCatalog, () => { if (!controller.signal.aborted) { setCatalog([]); setCatalogError("Couldn't load the hosted apps to browse."); } });
+    executorApi.catalog("", controller.signal).then(setCatalog, () => { if (!controller.signal.aborted) { setCatalog([]); setCatalogError(t("apps.hostedCatalogFailed")); } });
     return () => controller.abort();
   }, [ready, attempt]);
   /** An app the sheet or Connect changed, without reading the whole list again. */
   const publish = (app: ExecutorApp) => setStatus((previous) => previous && { ...previous, connections: previous.connections.some((entry) => entry.id === app.id) ? previous.connections.map((entry) => entry.id === app.id ? app : entry) : [...previous.connections, app] });
   // The list answers 200 with an error when Executor couldn't read some apps: that isn't an empty list.
-  const problem = error || (status?.error ? "Some hosted app details couldn't be checked." : "") || catalogError;
+  const problem = error || (status?.error ? t("apps.hostedPartial") : "") || catalogError;
   return { status, catalog, error: problem, ready, publish, retry: () => setAttempt((n) => n + 1) };
 }
 
@@ -119,9 +120,10 @@ export function AppsPane() {
   const hostedApps = hosted.ready ? hosted.status?.connections ?? [] : [];
   // A T3 Code that can't manage MCP servers still has the hosted apps, when Executor is set up here.
   const hostedHere = executorConfigured && !remote;
-  const merged = useMemo(() => !list || (hosted.ready && !hosted.catalog) ? null : list.supported ? connectors ? mergeCatalog({ connectors, executorEntries: hosted.catalog ?? [], servers: list.servers, executorApps: hostedApps, executorOn: hosted.ready }) : null
+  const hostedPending = hostedOn && !hosted.error && (!hosted.status || (hosted.ready && !hosted.catalog));
+  const merged = useMemo(() => !list || hostedPending ? null : list.supported ? connectors ? mergeCatalog({ connectors, executorEntries: hosted.catalog ?? [], servers: list.servers, executorApps: hostedApps, executorOn: hosted.ready }) : null
     : mergeCatalog({ connectors: [], executorEntries: hosted.catalog ?? [], servers: {}, executorApps: hostedApps, executorOn: hosted.ready }),
-    [list, connectors, hosted.catalog, hostedApps, hosted.ready]);
+    [list, connectors, hosted.catalog, hostedApps, hosted.ready, hostedPending]);
 
   const switcher = machines.length > 1 && <MachineSwitcher machines={machines} selected={environmentId} onSelect={setPicked} />;
   if (!list) return <>{switcher}{error ? <p role="alert" className="px-1 text-[13px] text-danger">{error}</p> : <div role="status" className="grid h-32 place-items-center"><Spinner /></div>}</>;

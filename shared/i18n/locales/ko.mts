@@ -929,6 +929,8 @@ export const catalog: MessageCatalog = {
   "apps.hostedTitle": "호스팅 앱 (Executor)",
   "apps.hostedDesc": "Gmail, 캘린더, 드라이브, X에 원클릭 로그인",
   "apps.hostedNeedsToken": "호스팅 앱이 켜져 있지만 이 컴퓨터에서 Executor에 아직 로그인하지 않았습니다.",
+  "apps.hostedPartial": "일부 호스팅 앱 세부 정보를 확인할 수 없습니다.",
+  "apps.hostedCatalogFailed": "둘러볼 호스팅 앱을 불러올 수 없습니다.",
   "apps.useLocalMcp": "대신 로컬 MCP 사용",
   "apps.useMcp": "대신 MCP 서버 사용",
   "apps.nextSession": "변경 사항은 Bot의 다음 세션이 시작될 때 적용됩니다.",
