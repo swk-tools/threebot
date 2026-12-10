@@ -1,0 +1,383 @@
+/* Scoped styles for Wave 4H interactive HtmlRenderFrame, HtmlRenderDialog, CodeBlockPreview,
+   MermaidExportBar, and ImageAnnotatorModal. Additive-only to stay conflict-free. */
+
+.html-render-frame-card {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  margin-block: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  background: var(--bg-app);
+  color: var(--fg);
+}
+
+.html-render-frame-viewport {
+  position: relative;
+  width: 100%;
+  padding: 16px 18px;
+  box-sizing: border-box;
+}
+
+.html-render-frame-viewport iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.html-render-frame-expand {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  color: var(--fg-muted);
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+
+.html-render-frame-expand:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.html-render-frame-expand:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.html-render-frame-status {
+  display: flex;
+  width: fit-content;
+  margin: 0 18px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.html-render-frame-status:not(:empty) {
+  margin-bottom: 14px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--fg);
+}
+
+/* ---------- HtmlRenderDialog ---------- */
+
+.html-render-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: var(--bg-app);
+  color: var(--fg);
+}
+
+.html-render-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.html-render-dialog::backdrop {
+  background: var(--bg-app);
+}
+
+.html-render-dialog-header {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
+  background: var(--bg-app);
+}
+
+.html-render-dialog-title {
+  min-width: 0;
+  flex: 1 1 140px;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.html-render-dialog-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.html-render-dialog-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-card);
+  padding: 2px;
+}
+
+.html-render-dialog-btn {
+  display: inline-flex;
+  min-width: 30px;
+  min-height: 30px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  padding: 0 10px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.html-render-dialog-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.html-render-dialog-btn[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.html-render-dialog-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.html-render-dialog-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.html-render-dialog-update {
+  flex: none;
+  padding: 0 16px;
+  background: var(--bg-card);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.html-render-dialog-update:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.html-render-dialog-stage {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+.html-render-dialog-column {
+  width: 100%;
+  max-width: 1144px;
+  margin-inline: auto;
+}
+
+.html-render-dialog-column[data-wide="true"] {
+  max-width: none;
+}
+
+.html-render-dialog-zoom-shell {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+}
+
+.html-render-dialog-zoom-shell iframe {
+  display: block;
+  border: 0;
+  background: transparent;
+  transform-origin: top left;
+}
+
+/* ---------- CodeBlockPreview ---------- */
+
+.code-block-preview-shell {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 8px 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card-inner);
+}
+
+.code-block-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+  padding: 5px 8px 5px 12px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.code-block-preview-lang {
+  margin-right: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-transform: lowercase;
+}
+
+.code-block-preview-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-app);
+  padding: 2px;
+}
+
+.code-block-preview-tab {
+  min-height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 0 9px;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.code-block-preview-tab[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.code-block-preview-md {
+  padding: 14px 16px;
+  color: var(--fg);
+}
+
+/* ---------- MermaidExportBar ---------- */
+
+.mermaid-export-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mermaid-export-btn {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  padding: 2px 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mermaid-export-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.mermaid-export-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mermaid-export-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- ImageAnnotatorModal ---------- */
+
+.image-annotator-modal {
+  width: min(980px, calc(100vw - 32px));
+  height: min(860px, calc(100dvh - 32px));
+  overflow: hidden;
+}
+
+.image-annotator-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+  padding: 8px 14px;
+}
+
+.image-annotator-stage {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background: var(--bg-app);
+  padding: 16px;
+}
+
+.image-annotator-canvas-wrap {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-card);
+}
+
+.image-annotator-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 62dvh;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.image-annotator-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  padding: 10px 14px;
+  background: var(--bg-elevated);
+}
