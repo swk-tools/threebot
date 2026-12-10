@@ -114,6 +114,8 @@ import { createTailscaleServiceRoutes } from "./routes/tailscale-service.mts";
 import { createMcpRoutes } from "./routes/mcp.mts";
 import { createMcpServers } from "./mcp-servers.mts";
 import { createWebhookRoutes } from "./routes/webhooks.mts";
+import { createSetupRoutes } from "./routes/setup.mts";
+import { pickReadyModel, type T3ProviderSummary } from "./t3-setup.mts";
 import type { HttpError } from "./routes/router.mts";
 import { createDatabase, type AuditInput } from "./db.mts";
 import { createT3Adapter } from "./t3-adapter.mts";
@@ -197,21 +199,23 @@ cfg.botMcpUrl = (process.env.BOT_MCP_URL ?? `http://127.0.0.1:${cfg.port}/mcp/bo
 // token dropped beside the server (how installer releases ship it).
 const tokenPath = process.env.T3_TOKEN_FILE
   ?? (existsSync(path.join(dataRoot, "t3-token")) ? path.join(dataRoot, "t3-token") : path.join(here, ".t3-token"));
-const token = (process.env.T3_TOKEN ?? readIfExists(tokenPath) ?? "").trim();
+const setupTokenFile = process.env.T3_TOKEN_FILE ?? path.join(dataRoot, "t3-token");
+let localToken = (process.env.T3_TOKEN ?? readIfExists(tokenPath) ?? "").trim();
 const appDir = path.join(cfg.botsRoot, ".botapp");
 const routeFiles = [process.env.T3_ENVIRONMENTS_FILE, pairedRoutesFile(appDir)].filter((file): file is string => Boolean(file));
 async function configuredRoutes() {
   const sources = await Promise.all(routeFiles.map((file) => readRoutes(file).catch(() => ({}))));
   return sources.reduceRight<Awaited<ReturnType<typeof readRoutes>>>((routes, source) => Object.assign(routes, source), {});
 }
-const remoteOnly = process.env.THREEBOT_REMOTE_ONLY === "1" || (!token && Object.keys(await configuredRoutes()).length > 0);
-if (!token && !remoteOnly) {
+const remoteOnly = process.env.THREEBOT_REMOTE_ONLY === "1" || (!localToken && Object.keys(await configuredRoutes()).length > 0);
+if (!localToken && !remoteOnly && secondaryProfile) {
   console.error("No T3 token: set T3_TOKEN or T3_TOKEN_FILE");
   process.exit(1);
 }
 await fs.mkdir(appDir, { recursive: true });
 function requireLocalT3() {
   if (remoteOnly) throw Object.assign(new Error("Local T3 is disabled in remote-only mode."), { status: 503 });
+  if (!localToken) throw Object.assign(new Error("T3 Code isn't connected yet. Complete setup in Threebot or run `threebot up`."), { status: 503, code: "t3_setup_required" });
 }
 // The local T3's environment id, kept a minute: a thread ref may name this machine by its id.
 let localIdentity: { id: string | null; at: number } | null = null;
@@ -223,7 +227,11 @@ async function localEnvironmentId() {
   if (id) localIdentity = { id, at: Date.now() };
   return id;
 }
-const environmentRouter = createEnvironmentRouter({ local: { baseUrl: cfg.t3Url, token }, localId: localEnvironmentId, file: routeFiles });
+const localTarget = {
+  baseUrl: cfg.t3Url,
+  get token() { return localToken; },
+};
+const environmentRouter = createEnvironmentRouter({ local: localTarget, localId: localEnvironmentId, file: routeFiles });
 async function resolveEnvironment(environmentId: string | null | undefined) {
   if (!environmentId || environmentId === localIdentity?.id) {
     requireLocalT3();
@@ -475,7 +483,7 @@ async function startSelfUpdate({ target, onExit }: { target?: string; onExit?: (
 const watchdogNotices = new Map<string, WatchdogSignal>();
 let watchdogScanning = false;
 async function scanWatchdog() {
-  if (watchdogScanning || remoteOnly) return;
+  if (watchdogScanning || remoteOnly || !localToken) return;
   watchdogScanning = true;
   try {
     const threads = await shellThreads(false);
@@ -751,7 +759,7 @@ function botDir(slug: string) {
   if (!SLUG_RE.test(slug)) throw Object.assign(new Error("bad slug"), { status: 400 });
   return path.join(cfg.botsRoot, slug);
 }
-const projectsClient = new T3Client({ baseUrl: cfg.t3Url, token, beforeRequest: checkProfileT3 });
+const projectsClient = new T3Client({ baseUrl: cfg.t3Url, token: localToken, beforeRequest: checkProfileT3 });
 let archivedProjectsCache: { ids: ReadonlySet<string>; expiresAt: number } | undefined;
 const mainBots = createMainBotRegistry({
   botsRoot: cfg.botsRoot,
@@ -1393,7 +1401,7 @@ function executorClient(backend: string = executorConfig.active) {
 // A T3 RPC connection for looking up the Bots' browser tabs, opened on first use.
 const connectLocalT3 = createSharedT3Client(() => new T3Client({
   baseUrl: cfg.t3Url,
-  token,
+  token: localToken,
   clientLabel: "bot-gateway-vault",
   beforeRequest: checkProfileT3,
   timeoutMs: 15_000,
@@ -1748,6 +1756,7 @@ const server = http.createServer(async (req, res) => {
     if (await machineRoutes().handle(req, res, url)) return;
     if (await tailscaleServiceRoutes.handle(req, res, url)) return;
     if (await mcpRoutes().handle(req, res, url)) return;
+    if (await setupRoutes.handle(req, res, url)) return;
     const profileRoute = /^\/api\/profiles(?:\/([a-z][a-z0-9-]{0,31})(?:\/(restart))?)?$/.exec(p);
     // Settings → Beta → User profiles: while it's off, the default profile has no profiles at all.
     if ((profileRoute || p === "/api/profile-connections") && !(await profilesOn())) {
@@ -1757,7 +1766,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/profile-connections" && req.method === "GET") {
       if (!isLocalProfileRequest(req, profileId, cfg.port)) return send(res, 403, { error: "Check connections on the host device" });
       const connections = await profileConnections({
-        home: profileRoot, profiles: readProfileList(), current: profileId, t3Url: cfg.t3Url, token,
+        home: profileRoot, profiles: readProfileList(), current: profileId, t3Url: cfg.t3Url, token: localToken,
         gatewayStatus: managedProfiles?.status(),
       });
       return send(res, 200, { connections }, { "cache-control": "no-store" });
@@ -1775,7 +1784,7 @@ const server = http.createServer(async (req, res) => {
         if (!id && req.method === "POST") {
           requireJson(req);
           const { name, color, avatar, t3Url, token: newToken, t3SecretsDir } = await readBody(req, 8192);
-          const created = await addLocalProfile({ home: profileRoot, primaryPort: cfg.port, primaryT3Url: cfg.t3Url, primaryT3SecretsDir: cfg.t3SecretsDir, primaryToken: token,
+          const created = await addLocalProfile({ home: profileRoot, primaryPort: cfg.port, primaryT3Url: cfg.t3Url, primaryT3SecretsDir: cfg.t3SecretsDir, primaryToken: localToken,
             reservedPorts: exposure.tailnetPort ? [exposure.tailnetPort] : [], name, color, avatar, t3Url, token: newToken, t3SecretsDir });
           await syncProfileGateways();
           return send(res, 201, { ...directory(), created: created.id }, { "cache-control": "no-store" });
@@ -1793,7 +1802,7 @@ const server = http.createServer(async (req, res) => {
           const isStandaloneTokenRenewal = t3Token !== undefined
             && [name, color, avatar, archived, port, t3Url, t3SecretsDir].every(value => value === undefined);
           if (isStandaloneTokenRenewal) {
-            await renewProfileToken(profileRoot, cfg.port, id, t3Token, token);
+            await renewProfileToken(profileRoot, cfg.port, id, t3Token, localToken);
             managedProfiles?.reload(id);
             return send(res, 200, directory(), { "cache-control": "no-store" });
           }
@@ -1803,7 +1812,7 @@ const server = http.createServer(async (req, res) => {
           }, {
             primaryT3Url: cfg.t3Url,
             primaryT3SecretsDir: cfg.t3SecretsDir,
-            primaryToken: token,
+            primaryToken: localToken,
             reservedPorts: exposure.tailnetPort ? [exposure.tailnetPort] : [],
           });
           await syncProfileGateways();
@@ -1826,7 +1835,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 400, { error: error instanceof Error ? error.message : "Couldn't update profiles" });
       }
     }
-    if (p === "/api/config") return send(res, 200, { botsRoot: cfg.botsRoot, accessLogout: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN) && !onTailnet(req, exposure), executorUrl: executorConfig.profile?.credential ? executorConfig.profile.publicUrl : null, sandbox: sandbox.mode });
+    if (p === "/api/config") return send(res, 200, { botsRoot: cfg.botsRoot, accessLogout: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN) && !onTailnet(req, exposure), executorUrl: executorConfig.profile?.credential ? executorConfig.profile.publicUrl : null, sandbox: sandbox.mode, needsT3Setup: !remoteOnly && !localToken });
     if (p === "/api/watchdog" && req.method === "GET") return send(res, 200, Object.fromEntries(watchdogNotices), { "cache-control": "no-store" });
     if (p === "/api/audit" && req.method === "GET") {
       const botSlug = url.searchParams.get("bot") ?? undefined;
@@ -2177,9 +2186,12 @@ async function handleFailoverBot(slug: string, input: { targetEnvironmentId?: st
   const prevEnvId = activeEnvironmentOf(bot, localId);
   const prevLabel = allMachines.find((m) => m.environmentId === prevEnvId)?.label ?? prevEnvId;
   const settings = await settingsOrDefaults();
-  const modelSelection = bot.model ?? settings.defaultModel ?? { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
-  const runtimeMode = settings.autoReview === false ? "full-access" : "auto";
   const targetAdapter = environmentPool.adapter(target.local ? "local" : target.environmentId);
+  const discoveredModel = (!bot.model && !settings.defaultModel)
+    ? await targetAdapter.call<{ providers?: T3ProviderSummary[] }>("server.getConfig", {}).then((c) => pickReadyModel(c?.providers)).catch(() => null)
+    : null;
+  const modelSelection = bot.model ?? settings.defaultModel ?? discoveredModel ?? { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
+  const runtimeMode = settings.autoReview === false ? "full-access" : "auto";
   await ensureBotGitRepo(bot.workspaceRoot).catch(() => {});
   const result = await executeBotFailover({
     bot,
@@ -2214,7 +2226,7 @@ async function handleFailoverBot(slug: string, input: { targetEnvironmentId?: st
   void nodeSync.syncAll().catch(() => {});
   return { ...result, target: { environmentId: target.environmentId, label: target.label } };
 }
-const t3Mcp = createT3Mcp({ baseUrl: cfg.t3Url, token, file: path.join(appDir, "machines", "t3-mcp.json"),
+const t3Mcp = createT3Mcp({ baseUrl: cfg.t3Url, token: () => localToken, file: path.join(appDir, "machines", "t3-mcp.json"),
   fetcher: async (url, init) => { requireLocalT3(); await checkProfileT3?.(); return fetch(url, init); },
 });
 async function machineFor(environmentId: string): Promise<Machine> {
@@ -2245,7 +2257,7 @@ const outageAlerts = createOutageAlerts({
 function startMachineMonitor() {
   let busy = false;
   const tick = async () => {
-    if (busy) return;
+    if (busy || (!remoteOnly && !localToken)) return;
     busy = true;
     try { await outageAlerts.observe((await machines.list({ maxAge: 0 })).machines, botWorkOn); }
     catch (error) { console.error("machines: monitor", (error as Error).message); }
@@ -2291,11 +2303,15 @@ function codingWorkPatch(value: unknown): CodingWork | null {
   return { preferred: machine(work.preferred), fallback: machine(work.fallback) };
 }
 
-const provisioner = remoteOnly ? null : startProvisioner({ t3Url: cfg.t3Url, token, beforeRequest: checkProfileT3, listBots: async () => (await listBots()).filter(bot => !importingSlugs.has(bot.slug)), saveBot, getSettings: settingsOrDefaults, writeInstructions: writeBotInstructions, localEnvironmentId });
+const createLocalProvisioner = () => startProvisioner({ t3Url: cfg.t3Url, token: localToken, beforeRequest: checkProfileT3, listBots: async () => (await listBots()).filter(bot => !importingSlugs.has(bot.slug)), saveBot, getSettings: settingsOrDefaults, writeInstructions: writeBotInstructions, localEnvironmentId });
+let provisioner: ReturnType<typeof startProvisioner> | null = !remoteOnly && localToken ? createLocalProvisioner() : null;
 
 // T3 settles a thread after a week idle; the threads Threebot owns stay active. A new thread is
 // caught within the hour, long before it could settle.
-const keepActive = () => void keepBotThreadsActive().catch((error) => console.error("[auto-settle]", (error as Error).message ?? error));
+const keepActive = () => {
+  if (!remoteOnly && !localToken) return;
+  void keepBotThreadsActive().catch((error) => console.error("[auto-settle]", (error as Error).message ?? error));
+};
 setTimeout(keepActive, 5_000).unref();
 setInterval(keepActive, 3_600_000).unref();
 
@@ -2303,7 +2319,7 @@ setInterval(keepActive, 3_600_000).unref();
 // stay out of T3's active list. Every minute, quiet Bot threads that a message woke are settled again.
 let settling = false;
 const settleBots = () => {
-  if (settling) return;
+  if (settling || (!remoteOnly && !localToken)) return;
   settling = true;
   void settleBotThreads().catch((error) => console.error("[settle]", (error as Error).message ?? error)).finally(() => { settling = false; });
 };
@@ -2328,7 +2344,39 @@ const pushNotifier = createPushNotifier({
   // that matched its old behaviour (the Bot's chat notifies, its own and new threads stay silent).
   routines: { alerts: (taskId) => routinePrefs.get(taskId) },
 });
-if (!remoteOnly) pushNotifier.start();
+let pushNotifierStarted = false;
+function activateLocalT3(nextToken: string) {
+  const trimmed = nextToken.trim();
+  if (!trimmed) return;
+  localToken = trimmed;
+  projectsClient.token = trimmed;
+  localIdentity = null;
+  if (!remoteOnly) {
+    provisioner?.stop();
+    provisioner = createLocalProvisioner();
+  }
+  if (!remoteOnly && !pushNotifierStarted) {
+    pushNotifierStarted = true;
+    pushNotifier.start();
+  }
+  events.emit("machines", { action: "connected" });
+  void scanWatchdog();
+}
+if (!remoteOnly && localToken) {
+  pushNotifierStarted = true;
+  pushNotifier.start();
+}
+const setupRoutes = createSetupRoutes({
+  t3Url: cfg.t3Url,
+  tokenFile: setupTokenFile,
+  hasLocalToken: () => Boolean(localToken),
+  remoteOnly,
+  secondaryProfile,
+  isLocalRequest: (req) => isLocalProfileRequest(req, profileId, cfg.port),
+  activateToken: activateLocalT3,
+  emitEvent: (data) => events.emit("setup", data),
+  send,
+});
 
 if (envTailnet) {
   if (!exposure.tailnetUsers.size) throw new Error("TAILNET_PORT needs TAILNET_USERS");

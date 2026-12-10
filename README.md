@@ -43,21 +43,23 @@ The screens are real runs on sample data.
 
 ## Run it
 
-You need [T3 Code](https://t3.codes) on the same machine, with a provider signed in, and Node 22.18 or newer.
+You need Node 22.18 or newer (on Windows, Node comes bundled with the installer). Don't have [T3 Code](https://t3.codes) yet? `threebot up` — and the Threebot app's first-run setup — installs T3 Code automatically and walks you through connecting an AI provider.
 
 ```sh
 curl -fsSL https://threebot.dev/install.sh | sh
 threebot up
 ```
 
-On Windows, download `Threebot-Setup-<version>.exe` from [releases](https://github.com/swk-tools/threebot/releases) for a one-click install with no admin prompt, or the portable bundle (`Threebot-<version>-win64.zip`): unzip it and double-click `Threebot.exe`. Both install into `%LOCALAPPDATA%\Programs\Threebot`, add Start Menu and Startup shortcuts, start the gateway and open the app; Node and the icon come with them. Or use PowerShell:
+On Windows, download `Threebot-Setup-<version>.exe` from [releases](https://github.com/swk-tools/threebot/releases) for a one-click install with no admin prompt, or the portable bundle (`Threebot-<version>-win64.zip`): unzip it and double-click `Threebot.exe`. Both install into `%LOCALAPPDATA%\Programs\Threebot`, add Start Menu and Startup shortcuts, start the gateway and open the app; Node and the icon come with them. If T3 Code isn't installed yet, Threebot offers a one-click install right inside the app and guides you through connecting your AI provider. Or use PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/swk-tools/threebot/main/install.ps1 | iex
 threebot up
 ```
 
-The installer downloads the latest [release](https://github.com/swk-tools/threebot/releases), checks it against the release's SHA-256 sums and installs it in `~/.threebot`. `threebot up` asks T3 Code for a token, starts Threebot as a background service (launchd on macOS, systemd on Linux, the Startup folder on Windows) and prints its address, <http://127.0.0.1:3780>. Open it and create your first Bot.
+The installer downloads the latest [release](https://github.com/swk-tools/threebot/releases), checks it against the release's SHA-256 sums and installs it in `~/.threebot`. `threebot up` installs and starts T3 Code if it isn't on this machine yet, issues a token, starts Threebot as a background service (launchd on macOS, systemd on Linux, the Startup folder on Windows) and prints its address, <http://127.0.0.1:3780>. Open it to connect an AI provider (or use the ones T3 Code already has) and create your first Bot.
+
+Already run T3 Desktop or your own `t3 serve`? Use `threebot up --no-start-t3` so Threebot never installs a T3 background service (`--no-install-t3` also skips downloading T3 Code). On a VPS or in a container without a user service manager, `threebot up` starts `t3 serve` in the background instead, and saves the token even if T3 Code can't start yet. With no desktop, `threebot up` prints an SSH tunnel command for opening Threebot from your computer, and terminal sign-in commands for Claude, Codex and OpenCode.
 
 To use it on your phone, open **Settings → Remote access**:
 
