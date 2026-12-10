@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { Window } from "happy-dom";
-import { buildOnce, domWindow, entryChunk, isModule } from "./support.mts";
+import { buildOnce, domWindow, entryChunk, readBundledCss } from "./support.mts";
 import { MessageChannel } from "node:worker_threads";
 import avatarConfig from "../../shared/avatar-config.json" with { type: "json" };
 import { fileURLToPath } from "node:url";
@@ -46,8 +46,7 @@ const bundle = await buildOnce({
       export { Modal } from ${JSON.stringify(`${src}components/ui.tsx`)};
       export { keepFullscreen } from ${JSON.stringify(`${src}lib/fullscreen.ts`)};
       export { useApp } from ${JSON.stringify(`${src}store.ts`)};
-      export { forgetPetdexManifest } from ${JSON.stringify(`${src}lib/petdex.ts`)};` : undefined,
-    transform: (code, id) => isModule(id, `${src}components/Details.tsx`) ? { code: `${code}\nexport { AvatarDialog };`, map: null } : undefined }],
+      export { forgetPetdexManifest } from ${JSON.stringify(`${src}lib/petdex.ts`)};` : undefined }],
   ssr: { noExternal: true }, build: { ssr: "virtual:settings-tests", write: false },
 });
 const entry = entryChunk(bundle);
@@ -223,7 +222,7 @@ test("General saves theme, accent, timezone and trimmed name through real PUTs",
 
 test("Square corners is a per-device switch that zeroes every radius", async () => {
   // happy-dom doesn't cascade this rule, so the Playwright run checks computed radii; here the rule must exist and match.
-  const css = (await readFile(new URL("../src/index.css", import.meta.url), "utf8")).match(/\[data-corners="square"\] \*,[^}]+\}/)?.[0];
+  const css = (await readBundledCss(new URL("../src/index.css", import.meta.url))).match(/\[data-corners="square"\] \*,[^}]+\}/)?.[0];
   assert.match(css ?? "", /::before[\s\S]*::after \{ border-radius: 0 !important; \}/);
   try {
     useApp.setState({ settingsPane: "appearance" }); await render();

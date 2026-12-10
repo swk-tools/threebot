@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, FileText, Image as ImageIcon, Search, TriangleAlert } from "lucide-react";
 import clsx from "clsx";
 import { Avatar } from "./Avatar";
+import { FannedThumbnails, type FannedThumbnailItem } from "./FannedThumbnails";
 import { Modal, Pill, Spinner } from "./ui";
 import { openDialog, toast, useApp } from "../store";
 import { comparePinnedBots } from "../lib/botRoles";
@@ -182,6 +183,28 @@ export function ShareDialog({ shareId }: { shareId: string }) {
 
 function SharePreview({ payload, files }: { payload: SharePayload; files: (File | null)[] }) {
   const link = payload.url ? safeShareLink(payload.url) : null;
+  const fannedItems = useMemo<FannedThumbnailItem[]>(() => {
+    if (payload.files.length <= 1) return [];
+    return payload.files.map((meta, index) => {
+      const blob = files[index];
+      const previewUrl = blob && meta.mimeType.startsWith("image/") && typeof URL.createObjectURL === "function"
+        ? URL.createObjectURL(blob)
+        : null;
+      return {
+        id: `${index}:${meta.name}`,
+        name: meta.name,
+        mimeType: meta.mimeType,
+        previewUrl,
+        status: issueFor(meta, blob) ? "failed" : "completed",
+      };
+    });
+  }, [payload.files, files]);
+  useEffect(() => () => {
+    if (typeof URL.revokeObjectURL !== "function") return;
+    for (const item of fannedItems) {
+      if (item.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(item.previewUrl);
+    }
+  }, [fannedItems]);
   return (
     <div className="share-preview">
       {payload.title && <div className="text-[14px] leading-5 font-medium break-words text-fg">{payload.title}</div>}
@@ -189,6 +212,7 @@ function SharePreview({ payload, files }: { payload: SharePayload; files: (File 
       {payload.url && (link
         ? <a className="share-link mt-1 block text-[12.5px]" href={link} target="_blank" rel="noopener noreferrer">{payload.url}</a>
         : <p className="mt-1 text-[12.5px] break-all text-muted">{payload.url}</p>)}
+      {fannedItems.length > 1 && <FannedThumbnails items={fannedItems} className="mt-3" />}
       {payload.files.length > 0 && <ul aria-label="Shared files" className="mt-3 space-y-2">
         {payload.files.map((file, index) => <li key={index} className="share-file">
           {file.mimeType.startsWith("image/") ? <ImageIcon size={16} aria-hidden="true" className="share-file-icon" /> : <FileText size={16} aria-hidden="true" className="share-file-icon" />}

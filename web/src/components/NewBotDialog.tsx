@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, FolderGit2, Laptop, Pencil, Server } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderGit2, Laptop, Pencil, Server, Sparkles } from "lucide-react";
 import { Avatar, useLegacyValidatorRevision } from "./Avatar";
 import { AvatarEditorDialog, AvatarPicker, type AvatarDraft } from "./AvatarEditor";
+import { TemplateStore } from "./TemplateStore";
 import { Modal, Pill, Spinner } from "./ui";
 import { createBot, defaultModel, deleteBot, ensureBotSection, openDialog, releaseBot, toast, updateBot, useApp } from "../store";
 import { DEFAULT_AVATAR } from "../lib/character";
@@ -12,6 +13,7 @@ import { composeBotInstructions, BOT_INSTRUCTIONS_MAX } from "../lib/botInstruct
 import { BOT_TEMPLATES, parseBotBundle, type BotTemplate } from "../lib/botTemplates";
 import { BotImportPreview } from "./BotArchive";
 import { availableSections } from "../lib/sections";
+import { useT } from "../i18n";
 
 export { AvatarPicker } from "./AvatarEditor";
 
@@ -23,6 +25,7 @@ export function botHostMachines(machines: Machine[] | null | undefined): Machine
 }
 
 export function NewBotDialog() {
+  const t = useT();
   const bots = useApp((s) => s.bots);
   const rooms = useApp((s) => s.rooms);
   const providers = useApp((s) => s.providers);
@@ -48,6 +51,7 @@ export function NewBotDialog() {
   const [avatar, setAvatar] = useState<AvatarDraft>({ ...DEFAULT_AVATAR });
   const [picker, setPicker] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [browsingTemplates, setBrowsingTemplates] = useState(false);
   // "More options" starts collapsed and only the person opens or closes it.
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -94,13 +98,13 @@ export function NewBotDialog() {
       if (first) await updateBot(Object.values(useApp.getState().bots)[0].slug, { pinned: true });
       close();
     } catch (e) {
-      toast(e instanceof Error ? e.message : "Couldn't create the Bot");
+      toast(e instanceof Error ? e.message : t("bots.create.error"));
       setBusy(false);
     }
   };
 
   return (
-    <Modal onClose={close} title="Create New Bot" className="new-bot-sheet w-[440px]">
+    <Modal onClose={close} title={t("bots.create.title")} className="new-bot-sheet w-[440px]">
       <div className="dialog-body">
         {(needsT3Setup || (providersLoaded && providers.length === 0)) && (
           <div className="mx-5 mt-3 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[12.5px]">
@@ -116,15 +120,20 @@ export function NewBotDialog() {
             )}
           </div>
         )}
-        <div className="px-5 pt-3"><button type="button" className="min-h-11 rounded-xl border border-line px-4 text-[13px]" onClick={() => setImporting(true)}>Import Bot…</button><span className="ml-2 text-[12px] text-muted">From a ZIP archive</span></div>
+        <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
+          <button type="button" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-line px-3.5 text-[13px] hover:bg-hover" onClick={() => setBrowsingTemplates(true)}>
+            <Sparkles size={14} aria-hidden="true" /> Browse Templates
+          </button>
+          <button type="button" className="min-h-11 rounded-xl border border-line px-4 text-[13px] hover:bg-hover" onClick={() => setImporting(true)}>{t("bots.archive.importButton")}</button>
+        </div>
         <div className="new-bot-preview flex flex-col items-center px-5 pt-5">
-          <button type="button" aria-label="Edit Bot avatar" onClick={() => setPicker(true)}><Avatar {...avatar} picture={avatar.avatarImage} petdex={avatar.avatarPetdex} definition={avatar.avatarDefinition} size={184} state="idle" /></button>
+          <button type="button" aria-label={t("bots.avatar.editAria")} onClick={() => setPicker(true)}><Avatar {...avatar} picture={avatar.avatarImage} petdex={avatar.avatarPetdex} definition={avatar.avatarDefinition} size={184} state="idle" /></button>
           <input
-            aria-label="Name your Bot"
+            aria-label={t("bots.create.namePlaceholder")}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && create()}
-            placeholder="Name your Bot"
+            placeholder={t("bots.create.namePlaceholder")}
             className="new-bot-name mt-4 h-10 w-full rounded-xl border border-line bg-transparent text-center text-[14px] outline-none placeholder:text-faint focus:border-line-strong"
           />
           <input
@@ -132,76 +141,83 @@ export function NewBotDialog() {
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && create()}
-            placeholder="What is it for? (optional)"
+            placeholder={t("bots.create.rolePlaceholder")}
             className="new-bot-role mt-1 h-8 w-full border-0 bg-transparent text-center text-[13px] text-muted outline-none placeholder:text-faint focus:text-fg"
           />
         </div>
         <div className="new-bot-more mx-5 mt-2">
           <button type="button" aria-expanded={more} aria-controls="new-bot-more-panel" onClick={() => setMore(!more)} className="new-bot-more-toggle flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-[13.5px] text-muted hover:bg-hover hover:text-fg">
-            <ChevronRight size={14} aria-hidden="true" className={more ? "shrink-0 rotate-90 transition-transform" : "shrink-0 transition-transform"} /> <span className="shrink-0 whitespace-nowrap">More options</span>
+            <ChevronRight size={14} aria-hidden="true" className={more ? "shrink-0 rotate-90 transition-transform" : "shrink-0 transition-transform"} /> <span className="shrink-0 whitespace-nowrap">{t("bots.create.moreOptions")}</span>
             <span className="ml-auto min-w-0 truncate text-[12px] font-normal text-faint">{moreSummary}</span>
           </button>
           {more && <div id="new-bot-more-panel" className="new-bot-more-panel space-y-3 px-1 pt-2 pb-1">
             {hosts.length > 0 && <span className="relative block w-full">
-              <select aria-label="Host machine" value={host?.environmentId ?? ""} disabled={busy} onChange={(e) => setHostChoice(e.target.value)} className="new-bot-host h-9 w-full rounded-xl border border-line px-9 text-[14px] outline-none focus:border-line-strong">
-                <option value="">This machine</option>
+              <select aria-label={t("bots.create.hostMachine")} value={host?.environmentId ?? ""} disabled={busy} onChange={(e) => setHostChoice(e.target.value)} className="new-bot-host h-9 w-full rounded-xl border border-line px-9 text-[14px] outline-none focus:border-line-strong">
+                <option value="">{t("bots.create.thisMachine")}</option>
                 {hosts.map((machine) => <option key={machine.environmentId} value={machine.environmentId}>{machine.label}</option>)}
               </select>
               {host?.laptop ? <Laptop size={15} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" /> : <Server size={15} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />}
               <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted" />
             </span>}
             <span className="relative block w-full">
-              <select aria-label="Section" value={sectionChoice} disabled={busy} onChange={(e) => setSectionChoice(e.target.value)} className="new-bot-section h-9 w-full rounded-xl border border-line px-9 text-[14px] outline-none focus:border-line-strong">
-                <option value="">Unassigned</option>
+              <select aria-label={t("bots.create.section")} value={sectionChoice} disabled={busy} onChange={(e) => setSectionChoice(e.target.value)} className="new-bot-section h-9 w-full rounded-xl border border-line px-9 text-[14px] outline-none focus:border-line-strong">
+                <option value="">{t("nav.unassigned")}</option>
                 {sections?.map((section) => <option key={section} value={SECTION_PREFIX + section}>{section}</option>)}
-                <option value="new">New section…</option>
+                <option value="new">{t("nav.newSection")}</option>
               </select>
               <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted" />
             </span>
             {newSection && <input
-              aria-label="Section name"
-              placeholder="Section name"
+              aria-label={t("nav.sectionNamePrompt")}
+              placeholder={t("nav.sectionNamePrompt")}
               value={sectionName}
               disabled={busy}
               onChange={(e) => setSectionName(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && create()}
               className="h-9 w-full rounded-xl border border-line bg-transparent px-3 text-[13px] outline-none placeholder:text-faint focus:border-line-strong"
             />}
-            <div className="new-bot-templates flex w-full flex-wrap items-center gap-1.5" aria-label="Start from a role" role="group">
+            <div className="new-bot-templates flex w-full flex-wrap items-center gap-1.5" aria-label={t("bots.create.startFromRole")} role="group">
               {BOT_TEMPLATES.map((tpl) => (
                 <button key={tpl.id} type="button" onClick={() => applyTemplate(tpl)} disabled={busy} className="rounded-full border border-line px-2.5 py-1 text-[11.5px] text-muted hover:bg-hover hover:text-fg">
                   {tpl.name}
                 </button>
               ))}
               <label className="cursor-pointer rounded-full border border-line px-2.5 py-1 text-[11.5px] text-muted hover:bg-hover hover:text-fg">
-                Import JSON template…
+                {t("bots.create.importJsonTemplate")}
                 <input type="file" aria-label="Import a JSON template" accept=".json,.threebot.json" className="hidden" onChange={(e) => { void importBundle(e.target.files?.[0]); e.target.value = ""; }} />
               </label>
             </div>
-            <label className="block text-[12.5px] text-muted">What should it do?
-              <textarea value={does} maxLength={BOT_INSTRUCTIONS_MAX} onChange={(e) => setDoes(e.target.value)} rows={2} placeholder="Review code changes and tell me what blocks a merge." className="mt-1 w-full rounded-xl border border-line bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-faint focus:border-line-strong" />
+            <label className="block text-[12.5px] text-muted">{t("bots.create.whatShouldItDo")}
+              <textarea value={does} maxLength={BOT_INSTRUCTIONS_MAX} onChange={(e) => setDoes(e.target.value)} rows={2} placeholder={t("bots.create.whatShouldItDoPlaceholder")} className="mt-1 w-full rounded-xl border border-line bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-faint focus:border-line-strong" />
             </label>
-            <label className="block text-[12.5px] text-muted">What should it not do?
-              <textarea value={doesNot} maxLength={BOT_INSTRUCTIONS_MAX} onChange={(e) => setDoesNot(e.target.value)} rows={2} placeholder="Don't touch the billing settings." className="mt-1 w-full rounded-xl border border-line bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-faint focus:border-line-strong" />
+            <label className="block text-[12.5px] text-muted">{t("bots.create.whatShouldItNotDo")}
+              <textarea value={doesNot} maxLength={BOT_INSTRUCTIONS_MAX} onChange={(e) => setDoesNot(e.target.value)} rows={2} placeholder={t("bots.create.whatShouldItNotDoPlaceholder")} className="mt-1 w-full rounded-xl border border-line bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-faint focus:border-line-strong" />
             </label>
-            <label className="block text-[12.5px] text-muted">How should it talk to you?
+            <label className="block text-[12.5px] text-muted">{t("bots.create.howShouldItTalk")}
               <input value={style} maxLength={BOT_INSTRUCTIONS_MAX} onChange={(e) => setStyle(e.target.value)} onKeyDown={(e) => e.key === "Enter" && create()} placeholder="Spanish, direct, technical." className="mt-1 h-9 w-full rounded-xl border border-line bg-transparent px-3 text-[13px] outline-none placeholder:text-faint focus:border-line-strong" />
             </label>
             {instructions.length > BOT_INSTRUCTIONS_MAX * 0.9 && <p className={tooLong ? "text-right text-[11.5px] text-danger" : "text-right text-[11.5px] text-muted"}>{instructions.length.toLocaleString()} / {BOT_INSTRUCTIONS_MAX.toLocaleString()}</p>}
             <AvatarPicker shape={avatar.shape} color={avatar.color} disabled={busy} onChange={(shape, color) => setAvatar({ ...avatar, shape, color, avatarImage: null, avatarPetdex: null, avatarDefinition: shape === avatar.shape ? avatar.avatarDefinition : null })} />
           </div>}
-          {tooLong && <p role="alert" className="mt-2 text-[12px] text-danger">The instructions in More options are too long. Shorten them to {BOT_INSTRUCTIONS_MAX.toLocaleString()} characters or fewer.</p>}
-          {!more && newSection && !sectionName.trim() && <p role="alert" className="mt-2 text-[12px] text-danger">Name the new section in More options.</p>}
+          {tooLong && <p role="alert" className="mt-2 text-[12px] text-danger">{t("bots.create.instructionsTooLong", { max: BOT_INSTRUCTIONS_MAX.toLocaleString() })}</p>}
+          {!more && newSection && !sectionName.trim() && <p role="alert" className="mt-2 text-[12px] text-danger">{t("bots.create.nameNewSectionError")}</p>}
         </div>
       </div>
       <div className="dialog-footer flex items-center gap-2 border-t border-line px-3 py-3">
         <Pill onClick={create} disabled={!canCreate}>
-          {busy && <Spinner />} Create
+          {busy && <Spinner />} {t("common.create")}
         </Pill>
         <button type="button" disabled={busy} onClick={() => openDialog("adopt-project")} className="new-bot-from-project ml-auto flex h-9 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-muted hover:bg-hover hover:text-fg">
-          <FolderGit2 size={14} aria-hidden="true" /> From an existing project
+          <FolderGit2 size={14} aria-hidden="true" /> {t("bots.create.fromProject")}
         </button>
       </div>
+      {browsingTemplates && (
+        <Modal onClose={() => setBrowsingTemplates(false)} title="Browse Templates" className="template-store-modal h-[min(760px,90vh)] w-[min(920px,95vw)]">
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+            <TemplateStore onClose={() => { setBrowsingTemplates(false); close(); }} />
+          </div>
+        </Modal>
+      )}
       {importing && <BotImportPreview onClose={() => setImporting(false)} onComplete={close} />}
       {picker && <AvatarEditorDialog initial={avatar} onSave={async draft => { setAvatar(draft); }} onClose={() => setPicker(false)} />}
     </Modal>
@@ -209,6 +225,7 @@ export function NewBotDialog() {
 }
 
 export function RenameBotDialog({ slug }: { slug: string }) {
+  const t = useT();
   const bot = useApp((s) => s.bots[slug]);
   const [name, setName] = useState(bot?.name ?? "");
   const [busy, setBusy] = useState(false);
@@ -223,21 +240,21 @@ export function RenameBotDialog({ slug }: { slug: string }) {
       await updateBot(slug, { name: name.trim(), ...avatar });
       close();
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Couldn't rename the Bot");
+      toast(error instanceof Error ? error.message : t("bots.edit.error"));
       setBusy(false);
     }
   };
   return (
-    <Modal onClose={close} onBack={close} title="Edit Bot" className="edit-bot-sheet w-[380px]" headerActions={<Pill onClick={save} disabled={busy || !name.trim()}>Done</Pill>}>
+    <Modal onClose={close} onBack={close} title={t("bots.edit.title")} className="edit-bot-sheet w-[380px]" headerActions={<Pill onClick={save} disabled={busy || !name.trim()}>{t("common.done")}</Pill>}>
       <div className="edit-bot-body dialog-body p-4">
-        <button type="button" className="edit-bot-avatar relative mx-auto mb-5 block" aria-label="Edit Bot avatar" onClick={() => setPicker(true)}><Avatar {...avatar} picture={avatar.avatarImage} petdex={avatar.avatarPetdex} definition={avatar.avatarDefinition} size={88} /><span className="absolute -right-2 -bottom-2 grid size-10 place-items-center rounded-full border border-line bg-elevated"><Pencil size={20} /></span></button>
-        <label className="edit-bot-label block text-muted" htmlFor="edit-bot-name">Name</label>
+        <button type="button" className="edit-bot-avatar relative mx-auto mb-5 block" aria-label={t("bots.avatar.editAria")} onClick={() => setPicker(true)}><Avatar {...avatar} picture={avatar.avatarImage} petdex={avatar.avatarPetdex} definition={avatar.avatarDefinition} size={88} /><span className="absolute -right-2 -bottom-2 grid size-10 place-items-center rounded-full border border-line bg-elevated"><Pencil size={20} /></span></button>
+        <label className="edit-bot-label block text-muted" htmlFor="edit-bot-name">{t("bots.edit.nameLabel")}</label>
         <input id="edit-bot-name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} autoComplete="off" className="edit-bot-name h-10 w-full rounded-xl border border-line bg-transparent px-3 text-[14px] outline-none focus:border-line-strong" />
-        <p className="edit-bot-label text-muted">Appearance</p>
-        <button type="button" className="edit-bot-appearance flex w-full items-center justify-between rounded-2xl bg-card p-4 text-left" onClick={() => setPicker(true)}>Avatar<ChevronRight size={20} className="text-muted" /></button>
+        <p className="edit-bot-label text-muted">{t("bots.edit.appearance")}</p>
+        <button type="button" className="edit-bot-appearance flex w-full items-center justify-between rounded-2xl bg-card p-4 text-left" onClick={() => setPicker(true)}>{t("bots.edit.avatar")}<ChevronRight size={20} className="text-muted" /></button>
       </div>
       {picker && <BotAvatarEditor bot={bot} initial={avatar} onSave={async draft => { setAvatar(draft); }} onClose={() => setPicker(false)} />}
-      <div className="edit-bot-footer flex justify-end gap-2 p-3"><Pill variant="soft" onClick={close}>Cancel</Pill></div>
+      <div className="edit-bot-footer flex justify-end gap-2 p-3"><Pill variant="soft" onClick={close}>{t("common.cancel")}</Pill></div>
     </Modal>
   );
 }
@@ -252,6 +269,7 @@ function BotAvatarEditor({ bot, initial, onSave, onClose }: { bot: Bot; initial:
 }
 
 export function DeleteBotDialog({ slug }: { slug: string }) {
+  const t = useT();
   const bot = useApp((s) => s.bots[slug]);
   const [busy, setBusy] = useState(false);
   const close = () => openDialog(null);
@@ -260,11 +278,11 @@ export function DeleteBotDialog({ slug }: { slug: string }) {
   return (
     <Modal onClose={close} className="w-[400px]">
       <div className="p-5">
-        <div className="text-[15px] font-semibold">Delete {bot.name}?</div>
-        <p className="mt-2 text-[13.5px] text-muted">This erases its conversation, memory and routines. Its folder is moved to the trash on the server.</p>
+        <div className="text-[15px] font-semibold">{t("bots.delete.title", { name: bot.name })}</div>
+        <p className="mt-2 text-[13.5px] text-muted">{t("bots.delete.warning")}</p>
       </div>
       <div className="flex justify-end gap-2 border-t border-line p-3">
-        <Pill variant="soft" onClick={close}>Cancel</Pill>
+        <Pill variant="soft" onClick={close}>{t("common.cancel")}</Pill>
         <Pill
           variant="danger"
           disabled={busy}
@@ -274,12 +292,12 @@ export function DeleteBotDialog({ slug }: { slug: string }) {
               await deleteBot(slug);
               close();
             } catch (error) {
-              toast(error instanceof Error ? error.message : "Couldn't delete the Bot");
+              toast(error instanceof Error ? error.message : t("bots.delete.error"));
               setBusy(false);
             }
           }}
         >
-          {busy && <Spinner />} Delete
+          {busy && <Spinner />} {t("common.delete")}
         </Pill>
       </div>
     </Modal>
@@ -288,6 +306,7 @@ export function DeleteBotDialog({ slug }: { slug: string }) {
 
 /** A Bot made from a project goes back to being that project: nothing of the project is deleted. */
 export function ReleaseBotDialog({ slug }: { slug: string }) {
+  const t = useT();
   const bot = useApp((s) => s.bots[slug]);
   const [busy, setBusy] = useState(false);
   const close = () => openDialog(null);
@@ -295,27 +314,27 @@ export function ReleaseBotDialog({ slug }: { slug: string }) {
   return (
     <Modal onClose={close} className="release-bot-sheet w-[420px]">
       <div className="p-5">
-        <div className="text-[15px] font-semibold">Turn {bot.name} back into a plain project?</div>
-        <p className="mt-2 text-[13.5px] text-muted">The project, its T3 threads and its git history stay exactly as they are. The Bot's instructions and settings files leave the folder, and its memory and library are archived on the server, not deleted.</p>
+        <div className="text-[15px] font-semibold">{t("bots.release.title", { name: bot.name })}</div>
+        <p className="mt-2 text-[13.5px] text-muted">{t("bots.release.warning")}</p>
         <p className="mt-2 truncate font-mono text-[12px] text-muted" title={bot.workspaceRoot}>{bot.workspaceRoot}</p>
       </div>
       <div className="flex justify-end gap-2 border-t border-line p-3">
-        <Pill variant="soft" onClick={close}>Cancel</Pill>
+        <Pill variant="soft" onClick={close}>{t("common.cancel")}</Pill>
         <Pill
           disabled={busy}
           onClick={async () => {
             setBusy(true);
             try {
               await releaseBot(slug);
-              toast(`${bot.name} is a plain project again`);
+              toast(t("bots.release.success", { name: bot.name }));
               close();
             } catch (error) {
-              toast(error instanceof Error ? error.message : "Couldn't turn the Bot back into a project");
+              toast(error instanceof Error ? error.message : t("bots.release.error"));
               setBusy(false);
             }
           }}
         >
-          {busy && <Spinner />} Turn back
+          {busy && <Spinner />} {t("bots.release.confirm")}
         </Pill>
       </div>
     </Modal>

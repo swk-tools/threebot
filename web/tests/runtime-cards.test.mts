@@ -115,7 +115,9 @@ test('remote child cards open the exact machine and live subagent updates replac
 
 for (const [status, label] of [["expired", "Expired"], ["cancelled", "Cancelled"], ["resolved", "Resolved"]] as const) test(`approval ${status} is truthful and non-actionable`, async () => {
   const value = fixtures.approval(); value.request.status = status; await render("approval", value);
-  assert.match(document.body.textContent, new RegExp(label)); assert.equal(document.querySelectorAll("button").length, 0); assert.equal(calls.length, 0);
+  assert.match(document.body.textContent, new RegExp(label));
+  assert.equal([...document.querySelectorAll("button")].filter((el) => !el.closest("[data-request-receipt]") || el.getAttribute("aria-expanded") === null).length, 0);
+  assert.equal(calls.length, 0);
 });
 
 test("resolved approval uses authoritative request decision over stale item", async () => {
@@ -125,13 +127,15 @@ test("resolved approval uses authoritative request decision over stale item", as
 
 test("approval presents only provider choices and sends their existing decisions", async () => {
   const value = fixtures.approval(); value.item.options = [{ decision: "acceptForSession", label: "Allow for session", warning: "Applies for this session" }, { decision: "decline", label: "Reject action" }];
-  await render("approval", value); assert.equal(document.querySelectorAll("button").length, 2); assert.match(document.body.textContent, /Applies for this session/);
+  await render("approval", value);
+  assert.equal([...document.querySelectorAll('[data-approval-actions] button')].filter((el) => !el.closest(".rule-action-menu")).length, 2);
+  assert.match(document.body.textContent, /Applies for this session/);
   await click(button("Allow for session")); assertCommand({ type: "runtime-request.respond", decision: "acceptForSession" });
 });
 
 for (const kind of ["approval", "question"]) test(`${kind} not_resumable request has no response controls`, async () => {
   const value = fixtures[kind](); value.request.responseCapability = { type: "not_resumable", reason: "Example session ended" }; await render(kind, value);
-  assert.equal([...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button,input")].filter((el) => !el.disabled).length, 0); assert.match(document.body.textContent, /Unavailable/); assert.equal(calls.length, 0);
+  assert.equal([...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button,input")].filter((el) => !el.disabled && !(el.closest("[data-request-receipt]") && el.getAttribute("aria-expanded") !== null)).length, 0); assert.match(document.body.textContent, /Unavailable/); assert.equal(calls.length, 0);
 });
 
 test("the model selector lists T3's models and writes T3 selections", async () => {
@@ -269,6 +273,8 @@ test("message question dismissal sends existing dismiss command once", async () 
 test("resolved question reads nested attachment-answer payload and request answers", async () => {
   const value = fixtures.question(); value.request = undefined; value.item.status = "completed"; value.item.questionAnswer = { requestId: "request-1", answers: { choice: "first-id" }, attachmentsByQuestionId: {} };
   await render("question", value);
+  assert.match(document.body.textContent, /Answered 'First'/);
+  await click(button("Show"));
   assert.equal(button("First").getAttribute("aria-pressed"), "true");
   assert.equal(button("First").querySelector("svg"), null, "native accepted choices retain their letter badge");
   assert.equal(button("First").querySelector("span").textContent, "A");
@@ -281,7 +287,7 @@ test("resolved question reads nested attachment-answer payload and request answe
 
 for (const status of ["cancelled", "resolved"] as const) test(`question ${status} stops action even with stale waiting item`, async () => {
   const value = fixtures.question(); value.request.status = status; await render("question", value);
-  assert.ok([...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button,input")].every((el) => el.disabled)); assert.match(document.body.textContent, new RegExp(status === "resolved" ? "Answered" : status, "i")); assert.equal(calls.length, 0);
+  assert.ok([...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button,input")].filter((el) => !(el.closest("[data-request-receipt]") && el.getAttribute("aria-expanded") !== null)).every((el) => el.disabled)); assert.match(document.body.textContent, new RegExp(status === "resolved" ? "Answered" : status, "i")); assert.equal(calls.length, 0);
 });
 
 test("expired question keeps its options for a new quoted message instead of answering the old request", async () => {
@@ -380,6 +386,7 @@ test("resolved custom answer shows authoritative literal multiline text", async 
   value.item.questionAnswer = { requestId: "request-1", answers: { choice: literal }, attachmentsByQuestionId: {}, questionTextById: { choice: question.question } };
   value.request = undefined;
   await render("question", value);
+  await click(button("Show"));
   assert.ok(document.body.textContent.includes(literal), "accepted custom text retains exact whitespace");
   assert.equal(document.querySelector("b"), null, "answer text is not interpreted as HTML");
   assert.doesNotMatch(document.body.textContent, /Unsubmitted proposal/);
@@ -394,6 +401,8 @@ test("resolved multi-step history reviews one answer at a time without sending",
   await render("question", value);
   await act(async () => root.render(null));
   await render("question", structuredClone(value));
+  assert.ok(document.querySelector("[data-request-receipt]"), "answered question collapses to a receipt");
+  await click(button("Show"));
   assert.match(document.body.textContent, /Which example\?/);
   assert.doesNotMatch(document.body.textContent, /Add accepted detail/);
   assert.equal(button("First").getAttribute("aria-pressed"), "true");
@@ -462,7 +471,7 @@ for (const status of ["expired", "cancelled", "unavailable"] as const) test(`que
 
 for (const status of ["saved", "declined", "cancelled"]) test(`secret ${status} has no editable or response controls`, async () => {
   const value = fixtures.secret(); value.item.secretStatus = status; await render("secret", value);
-  assert.equal(document.querySelectorAll("input,button").length, 0); assert.match(document.body.textContent, new RegExp(status === "saved" ? "Saved securely" : status, "i")); assert.equal(calls.length, 0);
+  assert.equal([...document.querySelectorAll("input,button")].filter((el) => !(el.closest("[data-request-receipt]") && el.getAttribute("aria-expanded") !== null)).length, 0); assert.match(document.body.textContent, new RegExp(status === "saved" ? "Saved securely" : status, "i")); assert.equal(calls.length, 0);
 });
 
 test("secret card opens the agent's sign-in page: its url, else the one link in the reason, http(s) only", async () => {
@@ -483,7 +492,7 @@ test("secret card opens the agent's sign-in page: its url, else the one link in 
 
 test("stale pending secret is not actionable after item cancellation", async () => {
   const value = fixtures.secret(); value.item.status = "cancelled"; await render("secret", value);
-  assert.equal(document.querySelectorAll("input,button").length, 0); assert.match(document.body.textContent, /Cancelled/);
+  assert.equal([...document.querySelectorAll("input,button")].filter((el) => !(el.closest("[data-request-receipt]") && el.getAttribute("aria-expanded") !== null)).length, 0); assert.match(document.body.textContent, /Cancelled/);
 });
 
 test("secret hides its value, locks decline while saving and retains draft on sanitized failure", async () => {
@@ -599,7 +608,12 @@ test("real transcript projection makes resolved cards non-actionable and expired
     await render(entry.kind, entry);
     if (entry.kind === "question") {
       assert.equal(button("First").disabled, false); assert.match(document.body.textContent, /sent as a new message/);
-    } else assert.ok([...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button,input")].every((el) => el.disabled));
+    } else {
+      const actionControls = [...document.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button,input")].filter(
+        (el) => !(el.closest("[data-request-receipt]") && el.getAttribute("aria-expanded") !== null),
+      );
+      assert.ok(actionControls.every((el) => el.disabled));
+    }
   }
   assert.equal(calls.length, 0);
 });

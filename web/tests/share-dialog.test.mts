@@ -7,7 +7,7 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
 import postcss, { type Declaration, type Rule, type AtRule } from "postcss";
-import { buildOnce, domWindow, entryChunk } from "./support.mts";
+import { buildOnce, domWindow, entryChunk, readBundledCss } from "./support.mts";
 import {
   MAX_SHARE_FILE_BYTES, SHARE_CACHE, safeShareLink, shareBase, shareFileIssue, shareIdFromSearch, shareKey, shareMessage, withoutShareParam,
   type SharePayload,
@@ -377,7 +377,7 @@ test("the sheet's CSS keeps 44px targets, a sticky safe-area footer and reduced 
 });
 
 test("the sheet's foreground tokens keep 4.5:1 on Light, Dark and Graphite surfaces", async () => {
-  const text = await readFile(new URL("../src/index.css", import.meta.url), "utf8");
+  const text = await readBundledCss(new URL("../src/index.css", import.meta.url));
   const sheet = postcss.parse(text);
   const custom = new Map<string, Map<string, string>>();
   for (const node of sheet.nodes) {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,7 +7,7 @@ import { after, afterEach, beforeEach, test } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
 import postcss, { type Declaration, type Rule } from "postcss";
-import { buildOnce, domWindow, isModule } from "./support.mts";
+import { buildOnce, domWindow, isModule, readBundledCss } from "./support.mts";
 import { fileURLToPath } from "node:url";
 
 // DOM lifecycle and CSS conditions/declarations only: happy-dom does not prove
@@ -83,7 +83,7 @@ for (const output of bundle.output) { const file = join(directory, output.fileNa
 const filename = join(directory, "entry.mjs");
 const { createElement: h, act, createRoot, Shell, useNarrow, MOBILE_LAYOUT_QUERY, Details, useApp, t3 } = await import(pathToFileURL(filename).href);
 const sheets = await Promise.all(["index.css", "mobile-chat.css", "mobile-settings.css"].map(async (name) => ({
-  name, css: postcss.parse(await readFile(join(src, name), "utf8")),
+  name, css: postcss.parse(await readBundledCss(join(src, name))),
 })));
 // Select source branches explicitly; don't imply happy-dom parses these queries
 // or lays out the result as a browser does.

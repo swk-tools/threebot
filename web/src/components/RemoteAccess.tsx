@@ -7,6 +7,27 @@ import { openDialog, toast, useApp } from "../store";
 import { ReleaseNotesView } from "./ReleaseNotes";
 import { Group, Row } from "./SettingsParts";
 import { IconButton, Pill, Spinner, Switch } from "./ui";
+import { channelForVersion, NightlyBadge, normalizeUpdateChannel, UpdateChannelPicker, type UpdateChannel } from "./UpdateChannelPicker";
+
+const UPDATE_CHANNEL_STORAGE_KEY = "threebot.updateChannel";
+
+function readStoredUpdateChannel(): UpdateChannel | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(UPDATE_CHANNEL_STORAGE_KEY);
+    return raw ? normalizeUpdateChannel(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredUpdateChannel(channel: UpdateChannel): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(UPDATE_CHANNEL_STORAGE_KEY, channel);
+  } catch {
+    // Storage may be unavailable in private browsing.
+  }
+}
 
 export const message = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong");
 
@@ -131,6 +152,9 @@ export function UpdatesPane({ t3 }: { t3: React.ReactNode }) {
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState<string | null>(null);
+  const [channel, setChannel] = useState<UpdateChannel>(() => readStoredUpdateChannel() ?? "stable");
+  const [channelLoaded, setChannelLoaded] = useState(false);
+  const [channelBusy, setChannelBusy] = useState(false);
 
   const check = async (force: boolean) => {
     setChecking(true);
@@ -138,6 +162,59 @@ export function UpdatesPane({ t3 }: { t3: React.ReactNode }) {
     finally { setChecking(false); }
   };
   useEffect(() => { void check(false); }, []);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/updates/channel", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const body = await res.json().catch(() => null) as { channel?: unknown } | null;
+        return body?.channel !== undefined ? normalizeUpdateChannel(body.channel) : null;
+      })
+      .then((remoteChannel) => {
+        if (!live) return;
+        if (remoteChannel) {
+          setChannel(remoteChannel);
+          writeStoredUpdateChannel(remoteChannel);
+        }
+        setChannelLoaded(true);
+      })
+      .catch(() => { if (live) setChannelLoaded(true); });
+    return () => { live = false; };
+  }, []);
+  useEffect(() => {
+    if (channelLoaded || readStoredUpdateChannel() || !info?.version) return;
+    setChannel(channelForVersion(info.version));
+  }, [channelLoaded, info?.version]);
+
+  const changeChannel = async (next: UpdateChannel) => {
+    const previous = channel;
+    setChannel(next);
+    writeStoredUpdateChannel(next);
+    setChannelBusy(true);
+    try {
+      const res = await fetch("/api/updates/channel", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ channel: next }),
+      });
+      if (res.ok) {
+        const body = await res.json().catch(() => null) as { channel?: unknown } | null;
+        const saved = body?.channel !== undefined ? normalizeUpdateChannel(body.channel, next) : next;
+        setChannel(saved);
+        writeStoredUpdateChannel(saved);
+        await check(true);
+      } else if (res.status !== 404 && res.status !== 405 && res.status !== 501) {
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        setChannel(previous);
+        writeStoredUpdateChannel(previous);
+        setError(body?.error || `Couldn't switch update channel (${res.status})`);
+      }
+    } catch {
+      // Gateway without /api/updates/channel falls back to local preference gracefully.
+    } finally {
+      setChannelBusy(false);
+    }
+  };
 
   const update = async () => {
     setError("");
@@ -171,7 +248,7 @@ export function UpdatesPane({ t3 }: { t3: React.ReactNode }) {
   return <>
     {error && <p role="alert" className="mb-4 rounded-xl bg-danger/10 px-3.5 py-3 text-[13px] text-danger">{error}</p>}
     <Group>
-      <Row title="Threebot" desc={desc}>
+      <Row title={<span className="inline-flex flex-wrap items-center gap-2"><span>Threebot</span><NightlyBadge version={info?.version} channel={channel} /></span>} desc={desc}>
         {updating ? <Spinner /> : <span className="flex shrink-0 items-center gap-3">
           {info?.checkedAt && <span className="text-[12.5px] text-muted">Last checked {timeAgo(info.checkedAt)}</span>}
           {info?.updateAvailable && canUpdate
@@ -179,6 +256,13 @@ export function UpdatesPane({ t3 }: { t3: React.ReactNode }) {
             : <Pill variant="soft" disabled={checking} onClick={() => void check(true)}>{checking ? "Checking…" : "Check now"}</Pill>}
         </span>}
       </Row>
+      <UpdateChannelPicker
+        value={channel}
+        onChange={changeChannel}
+        currentVersion={info?.version}
+        disabled={Boolean(updating)}
+        busy={channelBusy}
+      />
       {info && <Row title="Update automatically" desc={autoDesc}>
         <Switch checked={info.auto} onChange={(v) => void setAuto(v)} label="Update automatically" />
       </Row>}

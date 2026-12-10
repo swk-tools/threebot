@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import clsx from "clsx";
-import { ArrowUp, AudioLines, Eraser, MessageCircle, Mic, X } from "lucide-react";
+import { ArrowUp, AudioLines, Eraser, MessageCircle, Mic, TriangleAlert, X } from "lucide-react";
 import { PendingAttachments } from "./ChatAttachments";
 import { ComposerActions, type ComposerAction } from "./ComposerActions";
 import { useVoiceSettings } from "./voiceSettings";
@@ -8,9 +8,12 @@ import { requestMicrophone, readVoiceSettings, voiceLang } from "../lib/voiceCha
 import { appendDictation, dictationEngine, speechLanguage, speechProblem, speechStatus, SPEECH_SAMPLE_RATE, startRecording, transcribe, type Recording } from "../lib/t3Speech";
 import { cloudTranscription, PROVIDER_LABELS, transcribeInCloud } from "../lib/cloudSpeech";
 import { startLiveDictation, type LiveDictation } from "../lib/cloudLive";
-import { IconButton, Spinner } from "./ui";
+import { IconButton, Pill, Spinner } from "./ui";
 import { useReportLocalActivity } from "./ActivityAvatar";
-import { canStartFresh, startSideChat, toast, useApp } from "../store";
+import { canStartFresh, setBotModel, setDetailsOpen, startSideChat, toast, useApp } from "../store";
+import { t3 } from "../lib/t3";
+import { chatModelFrom } from "../lib/routines";
+import { evaluateVisionGuard } from "../lib/visionGuard";
 import { canStartSideChat, parseSideCommand } from "../lib/sideChats";
 import type { Bot } from "../lib/types";
 import { composerFocusBehavior, isClearCommand, listNewline, replaceText } from "../lib/chatBehavior";
@@ -23,8 +26,10 @@ import { WorkFeedback } from "./QueuedWork";
 import { MentionMenu } from "./MentionMenu";
 import { activeMentionQuery, mentionCaret, mentionEdit, mentionSuggestions, type MentionBot } from "../lib/mentionMenu";
 import "../mobile-chat.css";
+import { useT } from "../i18n";
 
 export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline, inVoiceChat, onVoiceChat, availableBots }: { bot: Bot; threadId: string | null; citeTo?: { current: ((quote: string) => void) | null }; working: boolean; embedded: boolean; offline: boolean; inVoiceChat: boolean; onVoiceChat: () => void; availableBots?: MentionBot[] }) {
+  const t = useT();
   const draft = chatDraft(bot, threadId);
   const { text, attachments: atts, sending, failed, replyTo, fresh } = useSyncExternalStore(draft.subscribe, draft.getSnapshot, draft.getSnapshot);
   const { setText, addFiles, setReply, setFresh } = draft;
@@ -43,21 +48,55 @@ export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline
   const sideChatsOn = useApp((s) => !embedded && s.runtimeFeatures.sideChats && canStartSideChat(threadId ? s.threads[threadId] : null));
   const submitSide = async (prompt: string) => {
     if (!threadId) return;
-    if (atts.length) return toast("Side chats can't take attachments yet");
+    if (atts.length) return toast(t("chat.composer.sideChatNoAttachments"));
     const saved = text;
     setText("");
     if (!await startSideChat(bot, threadId, prompt) && !draft.getSnapshot().text) setText(saved);
   };
   const side = embedded ? null : parseSideCommand(text);
   const freshOn = useApp((s) => !embedded && canStartFresh(threadId, s));
+  const providers = useApp((s) => s.providers);
+  const shell = useApp((s) => (threadId ? s.threads[threadId] : undefined));
+  const project = useApp((s) => (bot.projectId ? s.projects[bot.projectId] : undefined));
+  const currentModel = threadId === bot.mainThreadId
+    ? chatModelFrom(bot, shell, project)
+    : shell?.modelSelection ?? project?.defaultModelSelection ?? null;
+  const visionGuard = useMemo(
+    () => evaluateVisionGuard({ selection: currentModel, providers, attachments: atts }),
+    [currentModel, providers, atts],
+  );
+  const visionKey = `${currentModel?.instanceId ?? ""}:${currentModel?.model ?? ""}:${atts.map((item) => item.attachment.id).join(",")}`;
+  const [visionDismissedKey, setVisionDismissedKey] = useState<string | null>(null);
+  const [switchingVisionModel, setSwitchingVisionModel] = useState(false);
+  const showVisionWarning = visionGuard.shouldWarn && Boolean(visionGuard.warning) && visionDismissedKey !== visionKey;
+  const switchVisionModel = async () => {
+    const suggested = visionGuard.warning?.actions[0].suggestedModel;
+    if (!suggested) {
+      setDetailsOpen(true);
+      return;
+    }
+    setSwitchingVisionModel(true);
+    try {
+      if (threadId && threadId !== bot.mainThreadId) {
+        await t3.dispatch({ type: "thread.model-selection.set", threadId, modelSelection: suggested.selection });
+      } else {
+        await setBotModel(bot.slug, suggested.selection);
+      }
+      toast(`Switched to ${suggested.displayName}`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't switch model");
+    } finally {
+      setSwitchingVisionModel(false);
+    }
+  };
   const startFresh = () => { setFresh(true); ta.current?.focus({ preventScroll: true }); };
   // The screen's own lines in the composer's menu; the files belong to the shared component.
   const composerActions: ComposerAction[] = [
-    ...(sideChatsOn ? [{ key: "side-chat", label: "Side chat", icon: MessageCircle, onSelect: () => void startSideChat(bot, threadId!) }] : []),
-    ...(freshOn && !fresh ? [{ key: "start-fresh", label: "Start fresh", icon: Eraser, onSelect: startFresh }] : []),
+    ...(sideChatsOn ? [{ key: "side-chat", label: t("chat.composer.sideChat"), icon: MessageCircle, onSelect: () => void startSideChat(bot, threadId!) }] : []),
+    ...(freshOn && !fresh ? [{ key: "start-fresh", label: t("chat.composer.startFresh"), icon: Eraser, onSelect: startFresh }] : []),
   ];
   const clearCommand = () => {
-    if (!freshOn) return toast(embedded ? "Side chats can't start fresh" : "Starting fresh needs a newer T3 Code");
+    if (!freshOn) return toast(embedded ? t("chat.composer.startFreshSideChatUnsupported") : t("chat.composer.startFreshNeedsNewerT3"));
     setText("");
     startFresh();
   };
@@ -329,24 +368,58 @@ export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline
             />
           )}
           <div className="px-3"><WorkFeedback action={specialSend} /></div>
-          {sending && <p role="status" className="px-3 text-[12px] text-muted">Sending…</p>}
+          {sending && <p role="status" className="px-3 text-[12px] text-muted">{t("chat.composer.sending")}</p>}
           {failed.map((message) => (
-            <div key={message.id} role="group" aria-label="Unsent message" className="min-w-0 border-b border-line px-3 py-2 text-[12.5px]">
-              <p className="text-danger">Delivery not confirmed</p>
+            <div key={message.id} role="group" aria-label={t("chat.composer.unsentGroupAria")} className="min-w-0 border-b border-line px-3 py-2 text-[12.5px]">
+              <p className="text-danger">{t("chat.composer.deliveryNotConfirmed")}</p>
               <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words">{parseReply(message.text).text}</p>
               {message.attachments.map((attachment) => <p key={attachment.id} className="truncate">{attachment.name}</p>)}
               <div className="flex flex-wrap gap-3 pt-1">
-                <button disabled={sending} onClick={() => draft.retry(message.id)} aria-label="Retry failed message" className="hover:underline disabled:opacity-50">Retry</button>
-                <button disabled={sending || !!text || atts.length > 0} onClick={() => draft.restore(message.id)} aria-label="Edit failed message" className="hover:underline disabled:opacity-50">Edit{(text || atts.length > 0) ? " (clear draft first)" : ""}</button>
-                <button onClick={() => draft.discard(message.id)} aria-label="Discard failed message" className="text-muted hover:underline">Discard</button>
+                <button disabled={sending} onClick={() => draft.retry(message.id)} aria-label={t("chat.composer.retryMessageAria")} className="hover:underline disabled:opacity-50">{t("common.retry")}</button>
+                <button disabled={sending || !!text || atts.length > 0} onClick={() => draft.restore(message.id)} aria-label={t("chat.composer.editMessageAria")} className="hover:underline disabled:opacity-50">{(text || atts.length > 0) ? t("chat.composer.editClearDraftFirst") : t("common.edit")}</button>
+                <button onClick={() => draft.discard(message.id)} aria-label={t("chat.composer.discardMessageAria")} className="text-muted hover:underline">{t("common.discard")}</button>
               </div>
             </div>
           ))}
+          {showVisionWarning && visionGuard.warning && (
+            <div
+              role="status"
+              data-vision-guard-banner=""
+              className="mx-3 mt-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12.5px] text-fg"
+            >
+              <TriangleAlert size={14} aria-hidden="true" className="shrink-0 text-amber-500" />
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">{visionGuard.warning.title}</div>
+                <div className="text-[12px] text-muted">{visionGuard.warning.message}</div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Pill
+                  variant="soft"
+                  disabled={switchingVisionModel}
+                  onClick={() => void switchVisionModel()}
+                  className="h-7 px-2.5 text-[12px]"
+                >
+                  {switchingVisionModel ? "Switching…" : visionGuard.warning.actions[0].label}
+                </Pill>
+                <button
+                  type="button"
+                  disabled={offline || sending || atts.some((item) => item.state === "uploading")}
+                  onClick={() => {
+                    setVisionDismissedKey(visionKey);
+                    submit();
+                  }}
+                  className="h-7 rounded-full px-2.5 text-[12px] font-medium text-muted hover:bg-hover hover:text-fg disabled:opacity-40"
+                >
+                  {visionGuard.warning.actions[1].label}
+                </button>
+              </div>
+            </div>
+          )}
           <PendingAttachments items={atts} onRemove={draft.removeAttachment} />
-          {fresh && freshOn && <div className="composer-reply composer-fresh" role="status"><span>Your next message starts a fresh session. {bot.name} won't see earlier messages, only its memory and files.</span><button type="button" aria-label="Keep the current session" title="Keep the current session" onClick={() => setFresh(false)}><X size={16} aria-hidden="true" /></button></div>}
-          {replyTo && <div className="composer-reply"><span title={replyText(replyTo)}>{replyLabel(replyText(replyTo))}</span><button type="button" aria-label="Cancel reply" onClick={() => setReply(null)}><X size={16} aria-hidden="true" /></button></div>}
+          {fresh && freshOn && <div className="composer-reply composer-fresh" role="status"><span>{t("chat.composer.startFreshNotice", { bot: bot.name })}</span><button type="button" aria-label={t("chat.composer.keepCurrentSession")} title={t("chat.composer.keepCurrentSession")} onClick={() => setFresh(false)}><X size={16} aria-hidden="true" /></button></div>}
+          {replyTo && <div className="composer-reply"><span title={replyText(replyTo)}>{replyLabel(replyText(replyTo))}</span><button type="button" aria-label={t("chat.composer.cancelReply")} onClick={() => setReply(null)}><X size={16} aria-hidden="true" /></button></div>}
           {offline && (
-            <p className="composer-offline px-3 pt-1.5 text-[11.5px] text-muted">You're offline. Your draft is kept here until the connection is back.</p>
+            <p className="composer-offline px-3 pt-1.5 text-[11.5px] text-muted">{t("chat.composer.offlineDraftNotice")}</p>
           )}
           <div className="composer-controls flex items-end gap-1.5 p-1.5" data-expanded={replying}>
             <ComposerActions mobile={mobile} onFiles={addFiles} actions={composerActions} resetKey={`${bot.slug}:${threadId ?? ""}`} />
@@ -444,14 +517,14 @@ export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline
                   submit();
                 }
               }}
-              placeholder={embedded ? "Ask on the side" : `Ask ${bot.name}`}
+              placeholder={embedded ? t("chat.composer.sidePlaceholder") : t("chat.composer.placeholder", { bot: bot.name })}
               className="scroll-thin max-h-[120px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[7px] text-[14px] leading-[22px] outline-none placeholder:text-faint"
             />
-            {!inVoiceChat && <IconButton onClick={dictate} aria-pressed={listening} aria-busy={transcribing} disabled={transcribing} className={clsx("composer-dictate size-9", listening ? "bg-danger text-white hover:bg-danger hover:text-white animate-pulse" : "bg-hover text-muted")} title={transcribing ? "Transcribing…" : "Start voice input"} aria-label={transcribing ? "Transcribing" : `Start voice input (${voiceLang(settings)})`}>
+            {!inVoiceChat && <IconButton onClick={dictate} aria-pressed={listening} aria-busy={transcribing} disabled={transcribing} className={clsx("composer-dictate size-9", listening ? "bg-danger text-white hover:bg-danger hover:text-white animate-pulse" : "bg-hover text-muted")} title={transcribing ? t("chat.voice.transcribing") : t("chat.voice.startInput")} aria-label={transcribing ? "Transcribing" : t("chat.voice.startInputWithLang", { lang: voiceLang(settings) })}>
               {transcribing ? <Spinner /> : <Mic size={16} />}
             </IconButton>}
             {threadId && <ComposerRunAction threadId={threadId} working={working} hasDraft={!!text.trim() || atts.length > 0} inVoiceChat={inVoiceChat || embedded} onVoiceChat={onVoiceChat} />}
-            {(text.trim() || atts.length > 0) && <IconButton onClick={submit} disabled={offline || sending || specialSend.disabled || atts.some((item) => item.state === "uploading")} className="size-9 bg-pill text-pill-fg hover:bg-pill hover:text-pill-fg hover:opacity-90" title={offline ? "You're offline. Reconnect to send." : "Send"}>
+            {(text.trim() || atts.length > 0) && <IconButton onClick={submit} disabled={offline || sending || specialSend.disabled || atts.some((item) => item.state === "uploading")} className="size-9 bg-pill text-pill-fg hover:bg-pill hover:text-pill-fg hover:opacity-90" title={offline ? t("chat.composer.sendOfflineTooltip") : t("common.send")}>
               <ArrowUp size={17} />
             </IconButton>}
           </div>
@@ -463,8 +536,9 @@ export function ChatComposer({ bot, threadId, citeTo, working, embedded, offline
 
 /** A receipt clears the draft, but only work state decides whether Stop disappears. */
 function ComposerRunAction({ threadId, working, hasDraft, inVoiceChat, onVoiceChat }: { threadId: string; working: boolean; hasDraft: boolean; inVoiceChat: boolean; onVoiceChat: () => void }) {
+  const t = useT();
   const running = useThreadRunning(threadId, working);
   if (running) return <StopAllButton threadId={threadId} working={working} />;
   if (hasDraft || inVoiceChat) return null;
-  return <IconButton onClick={onVoiceChat} className="size-9 bg-pill text-pill-fg hover:bg-pill hover:text-pill-fg hover:opacity-90" title="Start voice chat"><AudioLines size={17} /></IconButton>;
+  return <IconButton onClick={onVoiceChat} className="size-9 bg-pill text-pill-fg hover:bg-pill hover:text-pill-fg hover:opacity-90" title={t("chat.voice.startCall")}><AudioLines size={17} /></IconButton>;
 }

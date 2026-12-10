@@ -10,6 +10,7 @@ import { Avatar } from "./Avatar";
 import { ModelPicker } from "./ModelPicker";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Modal, Pill, Spinner } from "./ui";
+import { useT } from "../i18n";
 
 const T3_STEPS: ReadonlyArray<{ id: "installing" | "starting" | "token"; label: string }> = [
   { id: "installing", label: "Install T3 Code" },
@@ -27,6 +28,7 @@ function stepOrder(step: SetupStatus["task"]["step"]): number {
 }
 
 function CopyCommand({ command }: { command: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -47,7 +49,7 @@ function CopyCommand({ command }: { command: string }) {
         className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-sans text-muted hover:bg-hover hover:text-fg"
       >
         {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-        <span>{copied ? "Copied" : "Copy"}</span>
+        <span>{copied ? t("common.copied") : t("common.copy")}</span>
       </button>
     </div>
   );
@@ -136,6 +138,7 @@ function HeadlessHint() {
 }
 
 export function ProviderSetupBody({ platform: serverPlatform, t3Url, headless = false, onDone }: { platform?: string | null; t3Url?: string | null; headless?: boolean; onDone?: () => void }) {
+  const t = useT();
   const providers = useApp((s) => s.providers);
   const allProviders = useApp((s) => s.allProviders);
   const settings = useApp((s) => s.settings);
@@ -186,7 +189,7 @@ export function ProviderSetupBody({ platform: serverPlatform, t3Url, headless = 
         </p>
         <Pill variant="soft" disabled={checking} onClick={() => void checkNow()}>
           {checking ? <Spinner size={13} /> : <RefreshCw size={13} aria-hidden="true" />}
-          {checking ? "Checking…" : "Check providers"}
+          {checking ? t("common.checking") : "Check providers"}
         </Pill>
       </div>
 
@@ -219,7 +222,7 @@ export function ProviderSetupBody({ platform: serverPlatform, t3Url, headless = 
 
       {onDone && (
         <div className="flex justify-end pt-1">
-          <Pill onClick={onDone}>Done</Pill>
+          <Pill onClick={onDone}>{t("common.done")}</Pill>
         </div>
       )}
     </div>
@@ -246,6 +249,7 @@ export function ProviderSetupDialog() {
 
 /** Full-pane first-run guided onboarding: Step 1 (T3 Code) → Step 2 (AI provider) → Step 3 (First Bot). */
 export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
+  const t = useT();
   const needsT3Setup = useApp((s) => s.needsT3Setup);
   const providers = useApp((s) => s.providers);
   const providersLoaded = useApp((s) => s.providersLoaded);
@@ -316,7 +320,7 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
             <Avatar shape="sparkle" color="teal" size={48} />
             <Avatar shape="clover" color="orange" size={48} />
           </div>
-          <h1 className="mt-4 text-[24px] font-medium tracking-tight">Set up Threebot</h1>
+          <h1 className="mt-4 text-[24px] font-medium tracking-tight">{t("setup.title")}</h1>
           <p className="mt-1.5 max-w-[440px] text-[13.5px] text-muted">
             {activeStep === 1
               ? "Threebot runs your personal agents on T3 Code using your own AI subscriptions or local models."
@@ -362,7 +366,7 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
                     ? "T3 Code is running on this machine"
                     : status?.t3Installed
                       ? "T3 Code is installed"
-                      : "Install T3 Code"}
+                      : t("setup.steps.installT3Title")}
                 </h2>
                 <p className="mt-1 text-[13px] text-muted">
                   {status?.t3Reachable
@@ -416,7 +420,7 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
                   </p>
                 )}
                 <div className="mt-3">
-                  <Pill variant="soft" onClick={() => void loadStatus()}>Check again</Pill>
+                  <Pill variant="soft" onClick={() => void loadStatus()}>{t("common.checkAgain")}</Pill>
                 </div>
               </div>
             ) : (
@@ -426,7 +430,7 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
                   {isRunning ? "Setting up T3 Code…" : t3ActionLabel}
                 </Pill>
                 <Pill variant="soft" disabled={starting || isRunning} onClick={() => void loadStatus()}>
-                  Check again
+                  {t("common.checkAgain")}
                 </Pill>
                 <a
                   href="https://t3.codes"
@@ -451,7 +455,7 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
                 <p className="mt-1 text-muted">Start it in a terminal on this machine (keep it running with tmux, systemd or your container's start command):</p>
                 <CopyCommand command="t3 serve --no-browser" />
                 <div className="mt-2">
-                  <Pill variant="soft" onClick={() => void loadStatus()}>Check again</Pill>
+                  <Pill variant="soft" onClick={() => void loadStatus()}>{t("common.checkAgain")}</Pill>
                 </div>
               </div>
             )}
@@ -478,7 +482,7 @@ export function SetupExperience({ onSkip }: { onSkip?: () => void }) {
             <ProviderSetupBody platform={status?.platform} t3Url={status?.t3Url} headless={status?.headless} />
             <div className="mt-5 flex justify-center">
               <Pill className="h-10 px-5 text-[14px]" onClick={() => { useApp.setState({ setupFlowActive: false }); openDialog("new-bot"); }}>
-                Meet your first Bot
+                {t("setup.welcome.meetFirstBot")}
               </Pill>
             </div>
           </section>

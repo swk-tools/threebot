@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
-import { buildOnce, domWindow, entryChunk } from "./support.mts";
+import { buildOnce, domWindow, entryChunk, readBundledCss } from "./support.mts";
 import { measureMemorySnapshot } from "../../shared/memory-snapshot.mts";
 import { fileURLToPath } from "node:url";
 
@@ -85,7 +85,7 @@ const notice = (scope: Element, title: string) => [...scope.querySelectorAll("di
 const describedBy = (textarea: HTMLTextAreaElement) => (textarea.getAttribute("aria-describedby") ?? "").split(/\s+/u).filter(Boolean).map((id) => document.getElementById(id));
 // Touch targets are a class contract here: happy-dom lays nothing out. Tailwind's spacing step is
 // 0.25rem at the 16px root the app keeps (index.css sets no `--spacing`), so `min-h-11` is 44px.
-assert.doesNotMatch(await readFile(new URL("../src/index.css", import.meta.url), "utf8"), /--spacing\s*:/u, "the app keeps Tailwind's default spacing step");
+assert.doesNotMatch(await readBundledCss(new URL("../src/index.css", import.meta.url)), /--spacing\s*:/u, "the app keeps Tailwind's default spacing step");
 const target = (element: Element | null | undefined, label: string) => {
   assert.ok(element, `${label} is rendered`);
   const heights = [...element.classList].flatMap((name) => {

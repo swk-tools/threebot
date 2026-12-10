@@ -32,7 +32,7 @@ import { requestMicrophone } from "../lib/voiceChat";
 import { isExecutorUrl } from "../lib/executor";
 import { IconButton } from "./ui";
 import { ActivityAvatar } from "./ActivityAvatar";
-import { botMainThreadKey, botReferenceKey, openDialog, openExchange, botStatus, conversationStatus, loadOlderMessages, loadThreadMeta, markVisibleThreadRead, selectThread, sendMessage, setDetailsOpen, toast, useApp, useProjectsOn, watchThread } from "../store";
+import { botMainThreadKey, botReferenceKey, canStartFresh, openDialog, openExchange, botStatus, conversationStatus, loadOlderMessages, loadThreadMeta, markVisibleThreadRead, selectThread, sendMessage, setDetailsOpen, toast, useApp, useProjectsOn, watchThread } from "../store";
 import { threadKey, threadTarget } from "../lib/t3";
 import { threadNewsAt } from "../lib/notificationDots";
 import { MachineBadge } from "./MachineBadge";
@@ -45,7 +45,11 @@ import { ownConversationRoutines, readRoutineReports, reportKey, type RoutineRep
 import { threadMode } from "../lib/routines";
 import { getTriggerDisplayModelName } from "../lib/modelTraits";
 import { SideChatPill, SideChatSheet } from "./SideChat";
-import type { Bot } from "../lib/types";
+import { ContextMeter, type ContextUsage } from "./ContextMeter";
+import { detectEmptyTurnFromTranscript, EmptyTurnCard, OutputVerificationBar, type VerifiedOutputFile } from "./TurnRecovery";
+import { ListenButton } from "./ListenButton";
+import { MemoryTaintBanner, type MemoryTaintProposal } from "./MemoryTaintBanner";
+import type { Bot, Provider, Run, ThreadShell, TurnItem } from "../lib/types";
 import { splitBubbles } from "../lib/chatBehavior";
 import { chatDraft } from "../lib/chatDrafts";
 import { replyLabel, replyText, type ReplyQuote } from "../lib/reply";
@@ -61,6 +65,7 @@ import { useChatScroll } from "../lib/chatScroll";
 import { requestEntryId } from "../lib/runtimeRequests";
 import "../mobile-chat.css";
 import { shellWithCard } from "../lib/t3Cards";
+import { useT, type TranslateFn } from "../i18n";
 
 // Overlays most chats never open load on first use, outside the startup code.
 const loadVoiceDock = () => import("./VoiceDock");
@@ -69,6 +74,7 @@ const BotExchange = optionalView(() => import("./BotExchange").then((module) => 
 const NEEDS_CONNECTION = "This needs a connection the first time it opens. Try again when you're back online.";
 
 const ConversationWork = memo(function ConversationWork({ threadId, readOnly }: { threadId: string; readOnly: boolean }) {
+  const t = useT();
   const state = useRuntimeWork(threadId);
   return <>
     <QueuedWork state={state} />
@@ -76,7 +82,7 @@ const ConversationWork = memo(function ConversationWork({ threadId, readOnly }: 
     <GoalCard threadId={threadId} state={state} readOnly={readOnly} />
     {/* Keyed so a PR linked in two threads gets fresh chip state (read, hide rule, timer) per thread. */}
     <TaskChanges key={threadId} state={state} />
-    {state.error && <p className="my-2 text-[12px] text-muted" role="status">Task details unavailable. Reconnect to refresh.</p>}
+    {state.error && <p className="my-2 text-[12px] text-muted" role="status">{t("chat.taskDetailsUnavailable")}</p>}
   </>;
 });
 
@@ -92,6 +98,7 @@ const ArtifactPlan = memo(function ArtifactPlan({ threadId, plan }: { threadId: 
 });
 
 export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded = false }: { bot: Bot; threadId?: string | null; onBack?: () => void; embedded?: boolean }) {
+  const t = useT();
   useEffect(() => (threadId ? watchThread(threadId) : undefined), [threadId]);
   const data = useApp((s) => (threadId ? s.threadData[threadId] : undefined));
   const offline = useApp((s) => s.offline);
@@ -200,13 +207,19 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
   // A stale paint is history: it cannot say a run is going on right now.
   const working = Boolean(activeRun) && !shell?.pendingRuntimeRequest && data?.stale !== true;
   // A string, so the working line re-renders only when what it can say changes.
-  const phrases = !working ? "" : activeRun?.status === "preparing" ? "Getting ready…" : workingPhrases(items, activeRun?.id ?? null).join("\n");
+  const phrases = !working ? "" : activeRun?.status === "preparing" ? t("chat.streaming.preparing") : workingPhrases(items, activeRun?.id ?? null).join("\n");
   const status = isChild && threadId ? conversationStatus(threadId) : botStatus(bot);
   // A page that is not live says so where the Bot's status goes. "Offline" is only claimed when the
   // browser says so or a live socket went away; otherwise the rows are simply a saved copy.
   const statusText = offline
-    ? (data?.stale ? "Offline · Saved copy" : "Offline")
-    : data?.stale ? "Saved copy" : statusLine(status);
+    ? (data?.stale ? t("chat.status.offlineSavedCopy") : t("common.offline"))
+    : data?.stale ? t("chat.status.savedCopy") : statusLine(status, t);
+  const contextUsage = useMemo(() => extractContextUsage(shell, runs, items, providers), [shell, runs, items, providers]);
+  const emptyTurn = useMemo(
+    () => (!working && !archived && !offline && data?.loaded && !data?.stale ? detectEmptyTurnFromTranscript(runs, items) : null),
+    [working, archived, offline, data?.loaded, data?.stale, runs, items],
+  );
+  const verifiedFiles = useMemo(() => extractVerifiedOutputFiles(runs, items), [runs, items]);
 
   const { scroller, showJump, onScrollCapture, onUserScrollIntent, visibleEntries, hiddenCount, loadEarlier, revealEntry } = useChatScroll({ threadKey: threadId ?? `bot:${bot.slug}`, loaded: data?.loaded === true, entries });
   // Only the latest messages are mounted, so the day they open on can have its divider further up.
@@ -260,14 +273,14 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
     return () => window.clearTimeout(timer);
   }, [jumpStatus]);
   const jumpToQuoteNow = async (quote: ReplyQuote) => {
-    if (typeof quote === "string" || quote.threadId !== threadId || !threadId) { setJumpStatus("Original message unavailable"); return; }
-    setJumpStatus("Loading original message…");
+    if (typeof quote === "string" || quote.threadId !== threadId || !threadId) { setJumpStatus(t("chat.quote.originalUnavailable")); return; }
+    setJumpStatus(t("chat.quote.loadingOriginal"));
     while (!useApp.getState().threadData[threadId]?.items[quote.itemId]) {
       const added = await loadOlderMessages(threadId);
       if (jumpThread.current !== threadId) return;
-      if (!added) { setJumpStatus("Original message unavailable"); return; }
+      if (!added) { setJumpStatus(t("chat.quote.originalUnavailable")); return; }
     }
-    setJumpTarget({ id: quote.itemId, reached: "Original message reached" });
+    setJumpTarget({ id: quote.itemId, reached: t("chat.quote.originalReached") });
   };
   const jumpRef = useRef(jumpToQuoteNow);
   jumpRef.current = jumpToQuoteNow;
@@ -275,7 +288,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
   useEffect(() => {
     if (!jumpTarget) return;
     const entry = entries.find((candidate) => candidate.id === jumpTarget.id);
-    if (!entry) { setJumpStatus("Original message unavailable"); setJumpTarget(null); return; }
+    if (!entry) { setJumpStatus(t("chat.quote.originalUnavailable")); setJumpTarget(null); return; }
     const element = Array.from(scroller.current?.querySelectorAll<HTMLElement>("[data-chat-entry]") ?? []).find((node) => node.dataset.chatEntry === jumpTarget.id);
     if (!element) { revealEntry(jumpTarget.id); return; }
     element.scrollIntoView({ block: "center" });
@@ -285,7 +298,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
     element.classList.add("chat-jump-highlight");
     window.setTimeout(() => element.classList.remove("chat-jump-highlight"), 2000);
     setJumpStatus(jumpTarget.reached); setJumpTarget(null);
-  }, [jumpTarget, entries, visibleEntries]);
+  }, [jumpTarget, entries, visibleEntries, t]);
   // A notification opened this chat on a request card: bring it into view once it has loaded. One that
   // isn't a card here (a child's approval shows under the chat) leaves the chat at its latest message.
   const requestFocus = useApp((s) => s.requestFocus?.thread === threadId ? s.requestFocus.request : null);
@@ -297,9 +310,9 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
     // still says it is waiting on it, the card is on its way.
     if (!card && (data.stale || pendingRequest === requestFocus)) return;
     useApp.setState({ requestFocus: null });
-    if (card) setJumpTarget({ id: card, reached: "Request reached" });
+    if (card) setJumpTarget({ id: card, reached: t("chat.quote.requestReached") });
     else scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [requestFocus, data?.loaded, data?.stale, entries, pendingRequest]);
+  }, [requestFocus, data?.loaded, data?.stale, entries, pendingRequest, t]);
   const citeTo = useRef<((quote: string) => void) | null>(null);
   const cite = useCallback((quote: string) => citeTo.current?.(quote), []);
   const voiceObservation = useMemo(() => {
@@ -314,21 +327,31 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
       <span className="sr-only" role="status">{jumpStatus}</span>
       {!embedded && <header className="chat-header pointer-events-none absolute inset-x-0 top-0 z-10 flex h-[52px] items-center justify-center bg-gradient-to-b from-[var(--bg-chat)] from-50% to-transparent px-3">
         {(onBack || isChild) && (
-          <IconButton onClick={isChild ? () => selectThread(bot, shell?.lineage.parentThreadId ?? bot.mainThreadId ?? threadId) : onBack} className="chat-back pointer-events-auto absolute left-2" aria-label={isChild ? "Back to parent thread" : "Back"}>
+          <IconButton onClick={isChild ? () => selectThread(bot, shell?.lineage.parentThreadId ?? bot.mainThreadId ?? threadId) : onBack} className="chat-back pointer-events-auto absolute left-2" aria-label={isChild ? t("chat.backToParentThread") : t("common.back")}>
             <ChevronLeft size={24} />
           </IconButton>
         )}
-        <button onClick={() => setDetailsOpen(!detailsOpen)} onPointerEnter={preloadDetails} onFocus={preloadDetails} className={clsx("chat-title pointer-events-auto flex h-8 items-center gap-2 rounded-full border border-line bg-chat/80 pr-3.5 pl-1.5 backdrop-blur hover:bg-hover", hasDevServers ? "max-w-[35%] max-sm:max-w-[55%]" : "max-w-[55%]")} title="View conversation details">
+        <button onClick={() => setDetailsOpen(!detailsOpen)} onPointerEnter={preloadDetails} onFocus={preloadDetails} className={clsx("chat-title pointer-events-auto flex h-8 items-center gap-2 rounded-full border border-line bg-chat/80 pr-3.5 pl-1.5 backdrop-blur hover:bg-hover", hasDevServers ? "max-w-[35%] max-sm:max-w-[55%]" : "max-w-[55%]")} title={t("chat.viewDetails")}>
           <ActivityAvatar threadId={threadId} status={status} shape={identity.shape} color={identity.color} picture={identity.avatarImage} petdex={identity.avatarPetdex} size={onBack ? 26 : 24} />
           <span className="chat-title-text min-w-0"><span className="chat-title-name flex min-w-0 items-center gap-1.5 text-[13.5px]"><span className="truncate">{identity.name}</span>{threadId && threadTarget(threadId).environmentId && <MachineBadge environmentId={threadTarget(threadId).environmentId!} />}</span>{statusText && <span className="chat-status block truncate text-[11px] text-muted">{statusText}</span>}</span>
         </button>
         <div className="pointer-events-auto absolute right-3 flex items-center gap-1">
+          {contextUsage && threadId && !archived && (
+            <ContextMeter
+              threadId={threadId}
+              threadTitle={shell?.title ?? identity.name}
+              usage={contextUsage}
+              disabled={offline || working}
+              onCompact={() => sendMessage(bot.slug, "/compact", [], threadId)}
+              onStartFresh={(payload) => sendMessage(bot.slug, payload.reference, [], threadId, undefined, canStartFresh(threadId))}
+            />
+          )}
           <DevServerPill bot={bot} />
-          <IconButton className="chat-computer" title="Open computer" onClick={() => openDialog({ kind: "computer", slug: bot.slug })}>
+          <IconButton className="chat-computer" title={t("chat.openComputer")} onClick={() => openDialog({ kind: "computer", slug: bot.slug })}>
             <Monitor size={16} />
           </IconButton>
           {!detailsOpen && (
-            <IconButton title="Show details" onPointerEnter={preloadDetails} onFocus={preloadDetails} onClick={() => setDetailsOpen(true)}>
+            <IconButton title={t("chat.showDetails")} onPointerEnter={preloadDetails} onFocus={preloadDetails} onClick={() => setDetailsOpen(true)}>
               <PanelRight size={16} />
             </IconButton>
           )}
@@ -348,15 +371,37 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
         <div className={clsx("chat-messages mx-auto flex w-full max-w-[960px] flex-col px-4 pb-4", embedded ? "pt-3" : "pt-16")}>
           <ChatBanners bot={bot} threadId={threadId} data={data} isChild={isChild} offline={offline} />
           {greeting && !embedded && (
-            <BotBubble text={`Hey${settings?.userName ? ` ${settings.userName}` : ""}, good to meet you. What do you want me around for? Anything concrete, or more of a general sidekick?`} />
+            <BotBubble text={settings?.userName ? t("chat.greetingNamed", { name: settings.userName }) : t("chat.greeting")} />
           )}
-          {hasEarlier && <button ref={earlierButton} className="mx-auto my-3 rounded-full bg-card px-4 py-2 text-[13px] text-muted hover:bg-hover disabled:opacity-60" disabled={olderLoading} onClick={showEarlier}>{olderLoading ? "Loading…" : "Load earlier messages"}</button>}
+          {hasEarlier && <button ref={earlierButton} className="mx-auto my-3 rounded-full bg-card px-4 py-2 text-[13px] text-muted hover:bg-hover disabled:opacity-60" disabled={olderLoading} onClick={showEarlier}>{olderLoading ? t("common.loading") : t("chat.loadEarlier")}</button>}
           {openDay?.kind === "date" && <DateSep at={openDay.at} />}
           {visibleEntries.map((e, i) => (
             <div key={e.id} className="chat-entry" data-chat-entry={e.id} tabIndex={-1}>
               <EntryView entry={e} prevKind={visibleEntries[i - 1]?.kind} bot={bot} threadId={threadId!} onOpenFile={openWorkspaceFile} onReply={archived ? undefined : reply} onCite={archived ? undefined : cite} onJump={jumpToQuote} accent={settings?.accent ?? "bot"} onAsk={archived ? undefined : askAboutFile} />
             </div>
           ))}
+          {emptyTurn && threadId && (
+            <EmptyTurnCard
+              runId={emptyTurn.runId}
+              disabled={offline}
+              onRetry={({ idempotencyKey }) => sendMessage(bot.slug, emptyTurn.promptText || "Please try again.", [], threadId, idempotencyKey)}
+            />
+          )}
+          {verifiedFiles.length > 0 && (
+            <OutputVerificationBar
+              files={verifiedFiles}
+              disabled={offline || working}
+              onOpenFile={openWorkspaceFile}
+              onRedo={archived || !threadId ? undefined : (missingPaths) =>
+                sendMessage(
+                  bot.slug,
+                  `These claimed files were not found on disk: ${missingPaths.map((p) => `\`${p}\``).join(", ")}. Please create or save them.`,
+                  [],
+                  threadId,
+                )}
+            />
+          )}
+          {threadId && !archived && <PendingMemoryTaint bot={bot} threadId={threadId} items={items} runCount={runs.length} />}
           {threadId && <ConversationWork threadId={threadId} readOnly={archived} />}
           {threadId && <WatchdogNotice bot={bot} threadId={threadId} currentThreadId={threadId} active={!offline && data?.stale !== true && (working || !!shell?.pendingRuntimeRequest)} />}
           {threadId && !archived && <ChildApprovals bot={bot} threadId={threadId} />}
@@ -374,7 +419,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
             if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
           }}
           className="absolute bottom-28 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line bg-elevated shadow-[var(--shadow-pop)]"
-          aria-label="Scroll to latest"
+          aria-label={t("chat.scrollToLatest")}
         >
           <ArrowDown size={15} />
         </button>
@@ -382,7 +427,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
 
       {threadId && !embedded && <SideChatPill parentThreadId={threadId} />}
       {voiceChat && threadId && <VoiceDock bot={identity === bot ? bot : { ...bot, ...identity }} threadId={threadId} observation={voiceObservation} onEnd={() => setVoiceChat(false)} onFail={() => { toast(NEEDS_CONNECTION); setVoiceChat(false); }} />}
-      {archived ? <div className="shrink-0 px-5 py-5 text-center text-[13px] text-muted">Archived Bot · This conversation is read-only.</div> : <ChatComposer key={threadId ?? bot.slug} bot={bot} threadId={threadId} citeTo={citeTo} working={working} embedded={embedded} offline={offline} inVoiceChat={voiceChat} onVoiceChat={async () => {
+      {archived ? <div className="shrink-0 px-5 py-5 text-center text-[13px] text-muted">{t("chat.archivedReadOnly")}</div> : <ChatComposer key={threadId ?? bot.slug} bot={bot} threadId={threadId} citeTo={citeTo} working={working} embedded={embedded} offline={offline} inVoiceChat={voiceChat} onVoiceChat={async () => {
         if (!threadId || !voiceChatSupported()) return;
         // Fetch the dock while the microphone prompt is up.
         void loadVoiceDock().catch(() => {});
@@ -432,6 +477,7 @@ function ThreadReport({ entry, bot }: { entry: Extract<Entry, { kind: "thread-re
 
 /** Opens the sending thread beside this Bot; a machine the gateway can't reach hands off to T3 Code. */
 function ReportThreadLink({ bot, sender, title }: { bot: Bot; sender: { threadId: string; environmentId: string | null }; title: string }) {
+  const t = useT();
   const machine = useApp((s) => sender.environmentId ? s.machines?.find((candidate) => candidate.environmentId === sender.environmentId) : undefined);
   // threadKey reads this machine's own environment id as a local thread.
   const key = threadKey({ threadId: sender.threadId, environmentId: sender.environmentId ?? undefined });
@@ -440,16 +486,17 @@ function ReportThreadLink({ bot, sender, title }: { bot: Bot; sender: { threadId
   const href = local ? `?bot=${encodeURIComponent(botReferenceKey(bot))}&thread=${encodeURIComponent(sender.threadId)}`
     : inApp ? `?bot=${encodeURIComponent(botReferenceKey(bot))}&environment=${encodeURIComponent(sender.environmentId!)}&thread=${encodeURIComponent(sender.threadId)}`
     : threadLink({ kind: "remote", threadId: sender.threadId, environmentId: sender.environmentId!, label: machine?.label ?? "Another machine" });
-  return <a className="md-link shrink-0" href={href} target={inApp ? undefined : "_blank"} rel={inApp ? undefined : "noreferrer"} title={`Open ${title}`} data-thread-id={sender.threadId} onClick={(e) => {
+  return <a className="md-link shrink-0" href={href} target={inApp ? undefined : "_blank"} rel={inApp ? undefined : "noreferrer"} title={t("chat.openThreadTitle", { title })} data-thread-id={sender.threadId} onClick={(e) => {
     if (inApp && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); selectThread(bot, key); }
-  }}>Open thread</a>;
+  }}>{t("chat.openThread")}</a>;
 }
 
 function ReplyChip({ quote, onJump }: { quote: ReplyQuote; onJump?: (quote: ReplyQuote) => void }) {
+  const t = useT();
   const text = replyText(quote), label = replyLabel(text);
   // The visible quote is the button's name (WCAG 2.5.3); the description carries what a click does.
   if (typeof quote === "string" || !onJump) return <div><p className="chat-reply-chip" title={text}>{label}</p></div>;
-  return <button type="button" className="chat-reply-chip" title={text} aria-description="Jump to quoted message" onClick={() => onJump(quote)}>{label}</button>;
+  return <button type="button" className="chat-reply-chip" title={text} aria-description={t("chat.quote.jumpDescription")} onClick={() => onJump(quote)}>{label}</button>;
 }
 
 function duration(seconds: number) {
@@ -517,7 +564,10 @@ const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOp
           <div className={tight ? "mt-1" : "mt-3"}>
             {entry.attachments.length > 0 && <AttachmentList attachments={entry.attachments} align="start" onAsk={onAsk} />}
             {entry.text && <BotBubble text={entry.text} at={entry.at} threadId={threadId} itemId={entry.id} runId={entry.runId} onReply={onReply} onCite={onCite} streaming={entry.streaming} />}
-            <MessageTime at={entry.at} className="mt-0.5 block px-1" />
+            <div className="mt-0.5 flex items-center gap-1 px-1">
+              <MessageTime at={entry.at} />
+              {entry.text && !entry.streaming && <ListenButton replyId={entry.id} text={entry.text} compact />}
+            </div>
           </div>
         </MessageImages>
       );
@@ -687,8 +737,8 @@ function AttachmentList({ attachments, align, onAsk }: { attachments: unknown[];
 }
 
 /** What the agent is doing right now, shown under its name. Quiet states show nothing. */
-function statusLine(status: string) {
-  return status === "working" ? "Working…" : status === "waiting" ? "Waiting for you" : status === "failed" ? "Something went wrong" : "";
+function statusLine(status: string, t: TranslateFn) {
+  return status === "working" ? t("chat.status.working") : status === "waiting" ? t("chat.status.waiting") : status === "failed" ? t("chat.status.failed") : "";
 }
 
 // ---------- file viewer ----------
@@ -698,4 +748,203 @@ function FileViewer({ bot, threadId, path, itemId, onClose, onOpenFile, onAsk }:
   return <WorkspaceFileContext value={{ workspaceRoot: bot.workspaceRoot, threadId, fromPath: validated ?? undefined, openFile: onOpenFile }}>
     <WorkspaceResourceViewer key={`${itemId ?? "live"}:${path}`} itemId={itemId} resource={threadId && validated ? { _tag: "workspace-file", threadId, path: validated } : null} title={validated ?? "File unavailable"} onClose={onClose} onAsk={ask} renderText={(content) => /\.md$/i.test(path) ? <MessageContent text={content} /> : <pre className="whitespace-pre-wrap">{content}</pre>} />
   </WorkspaceFileContext>;
+}
+
+const positiveNumber = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : null;
+
+function extractContextUsage(
+  shell: ThreadShell | undefined,
+  runs: readonly Run[],
+  items: readonly TurnItem[],
+  providers: readonly Provider[],
+): ContextUsage | null {
+  const shellAny = shell as Record<string, unknown> | undefined;
+  const latestRun = [...runs].sort((a, b) => b.ordinal - a.ordinal)[0] as Record<string, unknown> | undefined;
+  const modelMeta = shell?.modelSelection
+    ? providers
+        .find((p) => p.instanceId === shell.modelSelection?.instanceId)
+        ?.models.find((m) => m.slug === shell.modelSelection?.model) as Record<string, unknown> | undefined
+    : undefined;
+  const modelMax =
+    positiveNumber(modelMeta?.contextWindow) ??
+    positiveNumber(modelMeta?.maxContextTokens) ??
+    positiveNumber((modelMeta?.capabilities as Record<string, unknown> | undefined)?.contextWindow) ??
+    null;
+
+  const candidates = [
+    shellAny?.contextUsage,
+    latestRun?.contextUsage,
+    latestRun?.tokenUsage,
+    latestRun?.usage,
+  ];
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== "object") continue;
+    const rec = raw as Record<string, unknown>;
+    const input = positiveNumber(rec.input ?? rec.inputTokens);
+    const cached = positiveNumber(rec.cached ?? rec.cacheReadTokens ?? rec.cachedInputTokens);
+    const cacheWrite = positiveNumber(rec.cacheWrite ?? rec.cacheWriteTokens);
+    const output = positiveNumber(rec.output ?? rec.outputTokens);
+    const system = positiveNumber(rec.system ?? rec.systemTokens);
+    const used =
+      positiveNumber(rec.usedTokens ?? rec.totalTokens ?? rec.contextTokens) ??
+      ((input ?? 0) + (cached ?? 0) + (cacheWrite ?? 0) + (output ?? 0) + (system ?? 0) || null);
+    const max = positiveNumber(rec.maxTokens ?? rec.contextWindow ?? rec.maxContextTokens) ?? modelMax;
+    if (used && max) {
+      const breakdown = {
+        ...(system !== null ? { system } : {}),
+        ...(input !== null ? { input } : {}),
+        ...(cached !== null ? { cached } : {}),
+        ...(cacheWrite !== null ? { cacheWrite } : {}),
+        ...(output !== null ? { output } : {}),
+      };
+      return {
+        usedTokens: used,
+        maxTokens: max,
+        ...(Object.keys(breakdown).length > 0 ? { breakdown } : {}),
+      };
+    }
+  }
+
+  // Compaction turn items report afterTokenCount when T3 compacts context.
+  const latestCompaction = [...items]
+    .reverse()
+    .find((item) => item.type === "compaction" && positiveNumber(item.afterTokenCount) !== null);
+  const afterTokens = latestCompaction ? positiveNumber(latestCompaction.afterTokenCount) : null;
+  if (afterTokens && modelMax) {
+    return { usedTokens: afterTokens, maxTokens: modelMax };
+  }
+  return null;
+}
+
+function extractVerifiedOutputFiles(runs: readonly Run[], items: readonly TurnItem[]): VerifiedOutputFile[] {
+  const latestRun = [...runs]
+    .filter((run) => run.status === "completed")
+    .sort((a, b) => b.ordinal - a.ordinal)[0];
+  if (!latestRun) return [];
+
+  const out: VerifiedOutputFile[] = [];
+  const seen = new Set<string>();
+  const collect = (rawList: unknown) => {
+    if (!Array.isArray(rawList)) return;
+    for (const entry of rawList) {
+      if (!entry || typeof entry !== "object") continue;
+      const rec = entry as Record<string, unknown>;
+      if (typeof rec.path !== "string" || !rec.path.trim() || typeof rec.exists !== "boolean") continue;
+      const path = rec.path.trim();
+      if (seen.has(path)) continue;
+      seen.add(path);
+      out.push({
+        path,
+        exists: rec.exists,
+        size: typeof rec.size === "number" && Number.isFinite(rec.size) ? rec.size : 0,
+        ...(rec.action === "created" || rec.action === "updated" ? { action: rec.action } : {}),
+      });
+    }
+  };
+
+  const runRec = latestRun as Record<string, unknown>;
+  collect(runRec.verifiedFiles);
+  collect((runRec.outputVerification as Record<string, unknown> | undefined)?.files);
+  for (const item of items) {
+    if (item.runId !== latestRun.id) continue;
+    collect(item.verifiedFiles);
+    collect((item.outputVerification as Record<string, unknown> | undefined)?.files);
+    if (item.type === "file_verification") collect(item.files);
+  }
+  return out;
+}
+
+function PendingMemoryTaint({
+  bot,
+  threadId,
+  items,
+  runCount,
+}: {
+  bot: Bot;
+  threadId: string;
+  items: readonly TurnItem[];
+  runCount: number;
+}) {
+  const [remoteProposals, setRemoteProposals] = useState<MemoryTaintProposal[]>([]);
+  const [dismissedIds, setDismissedIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  useEffect(() => {
+    setDismissedIds(new Set());
+  }, [bot.slug, threadId]);
+
+  useEffect(() => {
+    if (typeof fetch !== "function") return;
+    const controller = new AbortController();
+    fetch(`/api/bots/${encodeURIComponent(bot.slug)}/memory/pending`, { cache: "no-store", signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok || !res.headers.get("content-type")?.includes("application/json")) return;
+        const body = await res.json().catch(() => null) as { proposals?: unknown } | null;
+        if (!controller.signal.aborted && Array.isArray(body?.proposals)) {
+          setRemoteProposals(body.proposals as MemoryTaintProposal[]);
+        }
+      })
+      .catch(() => { /* Older gateways without /memory/pending silently skip. */ });
+    return () => controller.abort();
+  }, [bot.slug, runCount]);
+
+  const proposals = useMemo(() => {
+    const fromItems: MemoryTaintProposal[] = [];
+    for (const item of items) {
+      if (item.type !== "memory_taint_proposal" || item.status === "completed" || item.status === "cancelled") continue;
+      if (typeof item.fact !== "string" || !item.fact.trim()) continue;
+      fromItems.push({
+        id: typeof item.proposalId === "string" ? item.proposalId : item.id,
+        botSlug: bot.slug,
+        scope: item.scope === "shared" ? "shared" : "bot",
+        noteName: typeof item.noteName === "string" ? item.noteName : null,
+        fact: item.fact,
+        source:
+          item.source === "web" || item.source === "email" || item.source === "external-file" || item.source === "webhook" || item.source === "mcp"
+            ? item.source
+            : "web",
+        sourceLabel: typeof item.sourceLabel === "string" ? item.sourceLabel : undefined,
+        sourceUrl: typeof item.sourceUrl === "string" ? item.sourceUrl : undefined,
+        excerpt: typeof item.excerpt === "string" ? item.excerpt : undefined,
+      });
+    }
+    const merged = new Map<string, MemoryTaintProposal>();
+    for (const proposal of [...remoteProposals, ...fromItems]) {
+      if (!dismissedIds.has(proposal.id)) merged.set(proposal.id, proposal);
+    }
+    return [...merged.values()];
+  }, [items, remoteProposals, dismissedIds, bot.slug]);
+
+  if (proposals.length === 0) return null;
+
+  const act = async (proposal: MemoryTaintProposal, decision: "keep" | "discard") => {
+    try {
+      const res = await fetch(
+        `/api/bots/${encodeURIComponent(bot.slug)}/memory/pending/${encodeURIComponent(proposal.id)}/${decision}`,
+        { method: "POST" },
+      );
+      if (!res.ok && res.status !== 404) {
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error || `Couldn't ${decision} memory proposal`);
+      }
+    } catch (error) {
+      if (error instanceof TypeError) {
+        // Network unavailable or mocked test environment without route — dismiss locally.
+      } else {
+        throw error;
+      }
+    }
+    setDismissedIds((prev) => new Set([...prev, proposal.id]));
+    setRemoteProposals((prev) => prev.filter((p) => p.id !== proposal.id));
+    if (decision === "keep") toast("Saved to memory");
+  };
+
+  return (
+    <MemoryTaintBanner
+      proposals={proposals}
+      onKeep={(proposal) => act(proposal, "keep")}
+      onDiscard={(proposal) => act(proposal, "discard")}
+      className="my-2 w-full max-w-[560px]"
+    />
+  );
 }

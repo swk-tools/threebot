@@ -2,9 +2,10 @@
 // Details, the add/edit sheet and T3's sign-ins. Secrets are write-only: a stored one shows as "Stored"
 // with Replace, never its value.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Copy, ExternalLink, KeyRound, Lock, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
+import { Copy, ExternalLink, KeyRound, Lock, Plus, RefreshCw, Store, Trash2, TriangleAlert } from "lucide-react";
 import { Group } from "./SettingsParts";
 import { McpServerIcon, useMcpIcons } from "./McpServerIcon";
+import { CatalogStore } from "./CatalogStore";
 import { Modal, Pill, Spinner, Switch } from "./ui";
 import { loadMachines, toast, useApp } from "../store";
 import type { Bot, Machine, TurnItem } from "../lib/types";
@@ -72,6 +73,7 @@ export function McpServersPane() {
   const { notices: ownNotices } = useSignInNotices(Object.values(bots).map((bot) => bot.mainThreadId));
   const notices = remote ? [] : ownNotices;
   const [editing, setEditing] = useState<{ name: string | null; copy?: { name: string; server: McpServer }; note?: string } | null>(null);
+  const [view, setView] = useState<"installed" | "catalog">("installed");
   const [busy, setBusy] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [signingIn, setSigningIn] = useState<string | null>(null);
@@ -126,6 +128,39 @@ export function McpServersPane() {
   };
   return <>
     {switcher}
+    <div role="tablist" aria-label="MCP servers views" className="mb-4 inline-flex items-center gap-1 rounded-full bg-card p-1 text-[13px]">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={view === "installed"}
+        onClick={() => setView("installed")}
+        className={`h-8 rounded-full px-3.5 font-medium transition-colors ${view === "installed" ? "bg-elevated text-fg shadow-xs" : "text-muted hover:text-fg"}`}
+      >
+        Installed ({names.length})
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={view === "catalog"}
+        onClick={() => setView("catalog")}
+        className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 font-medium transition-colors ${view === "catalog" ? "bg-elevated text-fg shadow-xs" : "text-muted hover:text-fg"}`}
+      >
+        <Store size={13} aria-hidden="true" /> Browse Catalog
+      </button>
+    </div>
+    {view === "catalog" ? (
+      <CatalogStore
+        compact
+        installedServerNames={names}
+        environmentId={environmentId}
+        onInstallConnector={async (connector, input) => {
+          const serverName = freeName(connector.id, names);
+          await mcpApi.save(serverName, input, environmentId);
+          notifyMcpChange();
+          await reload();
+        }}
+      />
+    ) : <>
     <SignInBanners notices={notices} icons={icons} harness={noticeHarness} />
     <Group title={remote ? `Available to Bots on ${remote.label}` : "Available to Bots"}>
       {names.length === 0 && <p className="px-4 py-3.5 text-[13px] text-muted">{remote ? `No MCP servers on ${remote.label} yet.` : "No MCP servers yet. Add one to give your Bots its tools."}</p>}
@@ -142,6 +177,7 @@ export function McpServersPane() {
     {piBots.length > 0 && <p className="mt-3 mb-3 px-1 text-[13px] leading-5 text-fg">{PI_PANE_NOTE}</p>}
     <div className="flex flex-wrap items-center gap-2">
       <Pill onClick={() => setEditing({ name: null })}><Plus size={14} /> Add server</Pill>
+      <Pill variant="soft" onClick={() => setView("catalog")}><Store size={13} /> Browse Catalog</Pill>
       {!remote && directPeers.length > 0 && names.length > 0 && (
         <Pill variant="soft" disabled={syncing} onClick={() => void syncFleet()} title="Push these MCP server definitions to all online paired machines via T3 settings">
           <RefreshCw size={13} /> {syncing ? "Syncing…" : `Sync to ${directPeers.length} machine${directPeers.length === 1 ? "" : "s"}`}
@@ -151,6 +187,7 @@ export function McpServersPane() {
     <p className="mt-4 px-1 text-[12.5px] leading-5 text-muted">{remote ? `Bots on ${remote.label} get changes when their next session starts.` : piBots.length ? PI_PANE_HINT : "Bots get changes when their next session starts. Open a server to choose which Bots get it."}</p>
     <SuggestedConnectors servers={list.servers} machine={remote?.label} onAdd={(entry) => setEditing({ name: null, copy: { name: freeName(entry.name, names), server: { enabled: true, url: entry.url } }, note: entry.note })} />
     {!remote && <CopyFromMachine taken={names} onCopy={(copy) => setEditing({ name: null, copy })} />}
+    </>}
     {editing && <ServerEditor note={editing.note} name={editing.name} icon={editing.name ? icons[editing.name] : undefined} initialName={editing.copy?.name} server={editing.name ? list.servers[editing.name] : editing.copy?.server} taken={names}
       environmentId={environmentId} machine={remote?.label} targets={targets}
       list={editing.name ? list : undefined} reload={reload} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}

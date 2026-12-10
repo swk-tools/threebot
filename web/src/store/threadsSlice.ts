@@ -4,13 +4,9 @@ import { revokeAssetHandles } from "../lib/assetCopies";
 import { deleteThreadSnapshots } from "../lib/fileSnapshots";
 import { isDrawingJob } from "../lib/avatarDrawing";
 import { isWorkflowStep, listedThreads } from "../lib/workflowSteps";
-import { botBadge, notificationContent, notificationTarget, threadRoute, waitingThread } from "../lib/notification";
-import { appRouteUrl } from "../../../shared/deep-link.mts";
 import { chatOnScreen, threadNeedsRead } from "../lib/notificationDots";
 import { MOBILE_LAYOUT_QUERY } from "../lib/layout";
-import { enablePushNotifications, pushTurnedOff } from "../lib/push";
-import { effectiveAlerts, routineOwner, routinePlace, routineTag } from "../lib/routineAlerts";
-import { canStartSideChat, isSideChat, sideChatTitle } from "../lib/sideChats";
+import { canStartSideChat, sideChatTitle } from "../lib/sideChats";
 import {
   environmentHttp, environmentPrefix, environmentT3, t3, t3http, threadClient, threadKey,
   threadTarget, uuid, type StreamHandle, type ThreadTarget,
@@ -18,24 +14,31 @@ import {
 import { threadGroupsSetting } from "../lib/threadGroups";
 import { forgetRecords, readView, ROOM_VIEW_BYTES, writeView } from "../lib/threadCache";
 import { agentStatus, isProjectEnrichment } from "../lib/threadFamily";
-import { t3AppLink } from "../lib/botThreads";
-import { handoffOptions, linkAnswerPayload, pendingCardFor, setLiveThreads, shellWithCard, withPendingCard, linkFailureMessage, type HandoffOption, type LinkAnswer, type PeerLink } from "../lib/t3Cards";
+import { setLiveThreads, shellWithCard } from "../lib/t3Cards";
 import { createTurnItemBatcher } from "../lib/turnItemBatch";
-import type { Bot, Machine, ProjectShell, Run, RuntimeRequest, ScheduledTask, Subagent, ThreadPreview, ThreadShell, TurnItem } from "../lib/types";
+import type { Bot, Machine, ProjectShell, Run, RuntimeRequest, Subagent, ThreadShell, TurnItem } from "../lib/types";
 import { get, set, storeShared, useApp, type Attachment, type ThreadData } from "./context";
-import { botMainThreadKey, botReferenceKey, isSnoozed, previewForThread, refreshPreviews, schedulePreviews } from "./botsSlice";
-import { linkedOnly, openAppLink } from "./authSlice";
-import { select, toast } from "./uiSlice";
+import { botMainThreadKey, botReferenceKey, schedulePreviews } from "./botsSlice";
+import { linkedOnly } from "./authSlice";
+import { toast } from "./uiSlice";
+import { emptyThread, formatOutgoingMessageText, mainThreadIds, normalizeThreadMeta, projectionItems, scopedShell } from "./threadHelpers";
+import { closeAnsweredNotifications, closeThreadNotices, completionNotification, notifyIfNeeded, requestNotificationPermission, watchedView } from "./threadNotifications";
+import {
+  acceptHandoffRequest, answerFeedbackRequest, answerLinkRequest, answerQuestion, answerSecret,
+  assetUrl, declineHandoffRequest, dismissQuestion, listFiles, readFile, respondRequest,
+  t3ThreadHref, threadHandoffOptions, threadPeerLinks,
+} from "./threadRequests";
 
-export { t3http, environmentT3, environmentHttp, threadClient, threadKey, threadTarget };
+export { t3http, environmentT3, environmentHttp, threadClient, threadKey, threadTarget, scopedShell };
+export { watchedView, completionNotification, requestNotificationPermission };
+export {
+  respondRequest, answerQuestion, dismissQuestion, answerSecret,
+  threadPeerLinks, answerLinkRequest, threadHandoffOptions, acceptHandoffRequest,
+  declineHandoffRequest, answerFeedbackRequest, t3ThreadHref, assetUrl, listFiles, readFile,
+};
 
 let shellSub: StreamHandle | null = null;
 const remoteShellSubs = new Map<string, { handle: StreamHandle; cleanup: () => void }>();
-const mainThreadIds = (s: { bots: Record<string, Bot> }) => new Set(Object.values(s.bots).flatMap((bot) => {
-  if (!bot.mainThreadId) return [];
-  const env = bot.activeEnvironmentId ?? bot.environmentId;
-  return env && env !== "local" ? [bot.mainThreadId, threadKey({ environmentId: env, threadId: bot.mainThreadId })] : [bot.mainThreadId];
-}));
 
 /** Maintain live shell subscriptions for every online directly paired remote T3 environment. */
 export function syncRemoteShells(machines: Machine[] | null | undefined) {
@@ -194,227 +197,20 @@ export function loadThreadMeta(threadId: string): Promise<void> {
 
 async function readThreadMeta(threadId: string) {
   const meta = await api.threadMeta(threadId).catch(() => null);
-  if (meta) set((s) => ({ threadMeta: { ...s.threadMeta, [threadId]: { ...meta, voiceCalls: (meta.voiceCalls ?? []).filter((call) => call.seconds >= 10) } } }));
+  if (meta) set((s) => ({ threadMeta: { ...s.threadMeta, [threadId]: normalizeThreadMeta(meta) } }));
 }
 
 export async function toggleReaction(threadId: string, itemId: string, emoji: string) {
   if (threadTarget(threadId).environmentId) throw new Error("Reactions are not available on this linked machine");
   const meta = await api.toggleReaction(threadId, itemId, emoji);
-  set((s) => ({ threadMeta: { ...s.threadMeta, [threadId]: { ...meta, voiceCalls: (meta.voiceCalls ?? []).filter((call) => call.seconds >= 10) } } }));
+  set((s) => ({ threadMeta: { ...s.threadMeta, [threadId]: normalizeThreadMeta(meta) } }));
 }
 
 export async function recordVoiceCall(threadId: string, seconds: number) {
   if (seconds < 10) return;
   if (threadTarget(threadId).environmentId) return;
   const meta = await api.addVoiceCall(threadId, seconds);
-  set((s) => ({ threadMeta: { ...s.threadMeta, [threadId]: { ...meta, voiceCalls: (meta.voiceCalls ?? []).filter((call) => call.seconds >= 10) } } }));
-}
-
-// ---------- notifications ----------
-export function watchedView(): { bot: string | null; room: string | null; thread: string | null } {
-  if (document.visibilityState !== "visible" || !document.hasFocus()) return { bot: null, room: null, thread: null };
-  const state = get();
-  if (state.page === "room" && state.selectedRoom) return { bot: null, room: state.selectedRoom, thread: null };
-  if (state.page) return { bot: null, room: null, thread: null };
-  return { bot: state.selected, room: null, thread: state.selectedThreadId };
-}
-function watchingThread(bot: Bot, threadId: string): boolean {
-  const view = watchedView();
-  return view.bot === bot.slug && (view.thread ?? bot.mainThreadId) === threadId;
-}
-const ACTIVE = ["preparing", "queued", "starting", "running", "waiting"];
-
-function botByThread(thread: ThreadShell): Bot | null {
-  const side = isSideChat(thread);
-  const mainThreadId = side ? thread.lineage.parentThreadId : thread.id;
-  return mainThreadId ? Object.values(get().bots).find((bot) => bot.mainThreadId === mainThreadId) ?? null : null;
-}
-
-function taskMode(task: ScheduledTask): string {
-  return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
-}
-
-function boundRoutine(threadId: string, bots: Bot[]): { task: ScheduledTask; bot: Bot } | null {
-  const state = get();
-  const candidates = state.tasks.filter((task) => task.threadId === threadId && taskMode(task) !== "new_thread");
-  if (candidates.length !== 1) return null;
-  const task = candidates[0];
-  const owner = routineOwner(task, bots, state.routineAlerts);
-  if (owner.kind !== "bot" || owner.bot.hidden) return null;
-  return { task, bot: owner.bot };
-}
-
-function previewRoutine(preview: ThreadPreview | null | undefined, bots: Bot[], projectId: string | null | undefined): { task: ScheduledTask; bot: Bot } | null {
-  if (!preview?.routine?.taskId) return null;
-  const state = get();
-  const task = state.tasks.find((entry) => entry.id === preview.routine!.taskId);
-  if (!task || (task.projectId && projectId && task.projectId !== projectId)) return null;
-  const owner = routineOwner(task, bots, state.routineAlerts);
-  if (owner.kind !== "bot" || owner.bot.hidden) return null;
-  return { task, bot: owner.bot };
-}
-
-function terminalInterested(thread: ThreadShell, failed: boolean): boolean {
-  const state = get();
-  const bots = Object.values(state.bots);
-  const bound = boundRoutine(thread.id, bots);
-  if (bound) {
-    const place = routinePlace(bound.task, bound.bot);
-    const alerts = effectiveAlerts(state.routineAlerts[bound.task.id], place);
-    // A run that ends on a T3 card waits on the user: a waiting alert needs the finish looked at too.
-    return failed ? alerts.failed : place === "chat" || alerts.finished || alerts.waiting;
-  }
-  const owner = botByThread(thread);
-  const chatTasks = owner ? state.tasks.filter((task) => task.threadId === owner.mainThreadId) : [];
-  if (chatTasks.some((task) => effectiveAlerts(state.routineAlerts[task.id], "chat")[failed ? "failed" : "finished"])) return true;
-  if (!owner && state.tasks.some((task) => task.threadId === thread.id && taskMode(task) !== "new_thread"
-    && effectiveAlerts(state.routineAlerts[task.id], "own")[failed ? "failed" : "finished"])) return true;
-  if (owner) return !failed;
-  return state.tasks.some((task) => task.projectId === thread.projectId && taskMode(task) === "new_thread"
-    && effectiveAlerts(state.routineAlerts[task.id], "new")[failed ? "failed" : "finished"]);
-}
-
-function notifyIfNeeded(prev: ThreadShell | undefined, next: ThreadShell) {
-  if (!prev) return;
-  if (prev.pendingRuntimeRequest && !next.pendingRuntimeRequest) closeAnsweredNotifications();
-  if (next.archivedAt || isSnoozed(next) || next.lineage.relationshipToParent === "subagent") return;
-  if (!prev.pendingRuntimeRequest && next.pendingRuntimeRequest) {
-    void waitingNotification(next).catch(() => {});
-    return;
-  }
-  const side = isSideChat(next);
-  const terminal = !side && ACTIVE.includes(prev.activityRunStatus ?? prev.status) && (next.status === "completed" || next.status === "failed");
-  if (terminal && terminalInterested(next, next.status === "failed")) void completionNotification(next).catch(() => {});
-}
-
-async function waitingNotification(thread: ThreadShell) {
-  const bots = Object.values(get().bots);
-  const bound = boundRoutine(thread.id, bots);
-  const boundPlace = bound ? routinePlace(bound.task, bound.bot) : null;
-  const newThreadInterest = get().tasks.some((task) => task.projectId === thread.projectId && taskMode(task) === "new_thread"
-    && get().routineAlerts[task.id]?.alerts?.waiting === true);
-  const explicitWaiting = get().tasks.some((task) => task.threadId === thread.id && taskMode(task) !== "new_thread"
-    && typeof get().routineAlerts[task.id]?.alerts?.waiting === "boolean");
-  const preview = boundPlace === "chat" || newThreadInterest || explicitWaiting ? await previewForThread(thread) : undefined;
-  const routine = previewRoutine(preview, bots, thread.projectId);
-  if (routine) {
-    if (routine.bot.notifications === false) return;
-    const alerts = effectiveAlerts(get().routineAlerts[routine.task.id], routinePlace(routine.task, routine.bot));
-    if (!alerts.waiting || watchingThread(routine.bot, thread.id)) return;
-    return notifyRoutine(routine.bot, routine.task, "waiting", thread.id, "Needs attention");
-  }
-  const owner = botByThread(thread);
-  if (!owner || owner.notifications === false || owner.hidden || watchingThread(owner, thread.id)) return;
-  return notify(owner, isSideChat(thread) ? "A side chat is waiting for you" : "Waiting for you", "waiting", thread.id, thread.pendingRuntimeRequest?.id);
-}
-
-// Runs that ended on a T3 card only a one-off preview saw (a thread not open here): their notice stays
-// until that thread runs again, since nothing else here can tell the card was answered.
-const cardWaits = new Map<string, string | null>();
-const waitsOnCard = (id: string) => { const thread = get().threads[id]; return !!thread && cardWaits.has(id) && cardWaits.get(id) === (thread.latestRunId ?? null) && !thread.activeRunId; };
-
-function closeAnsweredNotifications() {
-  const waits = (thread?: ThreadShell) => !!thread?.pendingRuntimeRequest && !thread.archivedAt;
-  void closeNotifications((tag, body) => {
-    const { threads, bots } = get();
-    const id = waitingThread(tag);
-    if (id !== null) return !!threads[id] && !waits(shellWithCard(get(), id)) && !waitsOnCard(id);
-    const bot = Object.values(bots).find((b) => b.slug === tag);
-    if (!bot || !LEGACY_WAITING.has(body)) return false;
-    return !Object.values(threads).some((thread) => waits(thread) && (thread.id === bot.mainThreadId || (isSideChat(thread) && thread.lineage.parentThreadId === bot.mainThreadId)));
-  });
-}
-const LEGACY_WAITING = new Set(["Waiting for you", "A side chat is waiting for you"]);
-
-export async function completionNotification(completed: ThreadShell) {
-  const isMain = Object.values(get().bots).some((bot) => bot.mainThreadId === completed.id);
-  const preview = isMain ? (await refreshPreviews())[completed.id] : await previewForThread(completed);
-  const bots = Object.values(get().bots);
-  const routine = previewRoutine(preview, bots, completed.projectId);
-  const failed = completed.status === "failed";
-  const runStarted = completed.latestRunStartedAt ?? completed.latestRunRequestedAt ?? completed.latestUserMessageAt;
-  const fresh = preview?.role === "assistant" && preview.at && (!runStarted || preview.at >= runStarted);
-  const current = get().threads[completed.id];
-  if (current && current.latestRunId !== completed.latestRunId) return;
-  // The run ended on a T3 move or feedback card: that waits on the user, as an approval would.
-  const card = !failed ? pendingCardFor(get(), completed.id) ?? preview?.pendingCard ?? null : null;
-  if (card && !current?.pendingRuntimeRequest) {
-    cardWaits.set(completed.id, completed.latestRunId ?? null);
-    return waitingNotification(withPendingCard(completed, card));
-  }
-  if (routine) {
-    // Record the quiet run before any alert switch: a muted routine still must not mark the Bot unread.
-    const quiet = !failed && fresh && preview?.pass === true;
-    if (quiet && completed.latestRunId) set((s) => ({ quietRuns: { ...s.quietRuns, [completed.id]: completed.latestRunId! } }));
-    if (routine.bot.notifications === false) return;
-    const alerts = effectiveAlerts(get().routineAlerts[routine.task.id], routinePlace(routine.task, routine.bot));
-    if ((failed && !alerts.failed) || (!failed && !alerts.finished)) return;
-    if (quiet) return;
-    if (watchingThread(routine.bot, completed.id)) return;
-    const body = failed ? "The run failed" : fresh ? preview.text.slice(0, 140) : "Finished";
-    return notifyRoutine(routine.bot, routine.task, failed ? "failed" : "finished", completed.id, body);
-  }
-  const bot = botByThread(completed);
-  if (!bot || failed || bot.notifications === false || bot.hidden || watchingThread(bot, completed.id)) return;
-  return notify(bot, fresh ? preview.text.slice(0, 140) : "Finished", "finished", completed.id);
-}
-
-async function notify(bot: Bot, body: string, kind: "finished" | "waiting", threadId: string, request?: string) {
-  const target = notificationTarget(bot.slug, kind, threadId, request);
-  return showNotice(bot, threadId, kind, bot.name, body, target);
-}
-
-async function notifyRoutine(bot: Bot, task: ScheduledTask, kind: "finished" | "waiting" | "failed", threadId: string, body: string) {
-  const target = kind === "waiting" ? notificationTarget(bot.slug, "waiting", threadId, shellWithCard(get(), threadId)?.pendingRuntimeRequest?.id) : { tag: routineTag(task.id), url: appRouteUrl({ bot: bot.slug, ...threadRoute(threadId) }) };
-  return showNotice(bot, threadId, kind, `${bot.name} · ${task.title}`, body, target);
-}
-
-async function showNotice(bot: Bot, threadId: string, kind: "finished" | "waiting" | "failed", title: string, body: string, target: { tag: string; url: string }) {
-  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  const { title: shownTitle, options } = notificationContent({
-    title, body, tag: target.tag, url: target.url,
-    icon: `/api/bots/${encodeURIComponent(bot.slug)}/avatar.png`,
-    badge: botBadge(bot),
-    timestamp: Date.now(),
-  });
-  const stale = () => {
-    const thread = shellWithCard(get(), threadId);
-    return kind === "waiting" && ((!thread?.pendingRuntimeRequest && !waitsOnCard(threadId)) || !!thread?.archivedAt);
-  };
-  const registration = await navigator.serviceWorker?.getRegistration();
-  if (registration) {
-    await registration.showNotification(shownTitle, options);
-    if (stale()) void closeNotifications((tag) => tag === target.tag);
-    return;
-  }
-  const notification = new Notification(shownTitle, options);
-  pageNotices.get(target.tag)?.close();
-  pageNotices.set(target.tag, notification);
-  notification.onclose = () => { if (pageNotices.get(target.tag) === notification) pageNotices.delete(target.tag); };
-  notification.onclick = () => {
-    window.focus();
-    // The same link a push opens, request card included.
-    if (!openAppLink(target.url)) select(bot.slug);
-    notification.close();
-  };
-  if (stale()) notification.close();
-}
-
-const pageNotices = new Map<string, Notification>();
-async function closeNotifications(match: (tag: string, body: string) => boolean) {
-  try {
-    const registration = typeof navigator === "undefined" ? undefined : await navigator.serviceWorker?.getRegistration();
-    for (const [tag, notification] of pageNotices) if (match(tag, notification.body)) notification.close();
-    if (!registration?.getNotifications) return;
-    for (const notification of await registration.getNotifications()) if (match(notification.tag, notification.body)) notification.close();
-  } catch { /* A closed or unsupported notification is not an error worth showing. */ }
-}
-
-const closeThreadNotices = (threadId: string) => void closeNotifications((tag) => waitingThread(tag) === threadId);
-
-export function requestNotificationPermission() {
-  if (pushTurnedOff()) return;
-  void enablePushNotifications();
+  set((s) => ({ threadMeta: { ...s.threadMeta, [threadId]: normalizeThreadMeta(meta) } }));
 }
 
 // ---------- thread subscriptions & local copy ----------
@@ -425,10 +221,6 @@ const threadSequences = new Map<string, number>();
 const completeThreads = new Set<string>();
 const snapshotGenerations = new Map<string, number>();
 const streamGenerations = new Map<string, number>();
-
-function emptyThread(): ThreadData {
-  return { items: {}, runs: {}, requests: {}, subagents: {}, loaded: false };
-}
 
 // Streaming sends a turn-item.updated per token. They wait in the 1-frame batcher, merged by item id,
 // and land in one store update per animation frame. Anything else that touches a thread flushes first,
@@ -462,12 +254,6 @@ function patchThread(threadId: string, fn: (d: ThreadData) => ThreadData) {
   scheduleCache(threadId);
 }
 
-export function scopedShell(thread: ThreadShell, environmentId?: string): ThreadShell {
-  if (!environmentId) return thread;
-  const key = (id: string) => threadKey({ threadId: id, environmentId });
-  return { ...thread, id: key(thread.id), environmentId, lineage: { ...thread.lineage, parentThreadId: thread.lineage?.parentThreadId ? key(thread.lineage.parentThreadId) : null, rootThreadId: key(thread.lineage?.rootThreadId ?? thread.id) } };
-}
-
 function openThreadStream(threadId: string, bounded = true): StreamHandle {
   const target = threadTarget(threadId);
   const stream = (streamGenerations.get(threadId) ?? 0) + 1;
@@ -482,12 +268,8 @@ function openThreadStream(threadId: string, bounded = true): StreamHandle {
       const p = it.projection;
       if (p.thread) p.thread = scopedShell(p.thread, target.environmentId);
       if (p.thread) set((s) => ({ threads: { ...s.threads, [p.thread.id]: { ...s.threads[p.thread.id], ...p.thread } } }));
-      const items: Record<string, TurnItem> = {};
-      for (const v of p.visibleTurnItems ?? []) items[v.item.id] = v.item;
-      if (!p.visibleTurnItems?.length) for (const i of p.turnItems ?? []) items[i.id] = i;
-      else for (const i of p.turnItems ?? []) if (i.type === "run_interrupt_request" && !items[i.id]) items[i.id] = i;
       patchThread(threadId, () => ({
-        items,
+        items: projectionItems(p),
         runs: Object.fromEntries((p.runs ?? []).map((r: Run) => [r.id, r])),
         requests: Object.fromEntries((p.runtimeRequests ?? []).map((r: RuntimeRequest) => [r.id, r])),
         subagents: Object.fromEntries((p.subagents ?? []).map((agent: Subagent) => [agent.id, agent])),
@@ -798,8 +580,7 @@ export async function sendMessage(slug: string, text: string, attachments: Attac
 }
 
 async function dispatchMessage(threadId: string, text: string, attachments: Attachment[], messageId: string, fresh: boolean) {
-  const effort = get().threads[threadId]?.modelSelection?.options?.find((o) => o.id === "effort")?.value;
-  const body = effort === "ultrathink" && text && !/^ultrathink:/i.test(text) ? `Ultrathink: ${text}` : text;
+  const body = formatOutgoingMessageText(text, get().threads[threadId]);
   await threadClient(threadId).dispatch({
     commandId: messageId, type: "message.dispatch", threadId: threadTarget(threadId).threadId, messageId,
     text: body, attachments: attachments.map(({ previewUrl: _p, environmentId: _environment, ...a }) => a),
@@ -827,97 +608,6 @@ export async function forceStopThread(threadId: string, runId: string) {
   const result = await threadClient(threadId).call<{ outcome?: string; sharedWithThreadIds?: string[] }>("orchestration.forceStopThread", { threadId: threadTarget(threadId).threadId, runId });
   if (result?.outcome === "releasing") toast("Stopped. The agent is still shutting down.");
   else if (result?.outcome === "shared") toast("Stopped. The agent process kept running because other threads share it.");
-}
-
-function liveOnly(threadId: string) {
-  if (get().threadData[threadId]?.stale) throw new Error("This is a saved copy. Try again once the conversation has loaded.");
-}
-
-export async function respondRequest(threadId: string, requestId: string, decision: "accept" | "acceptForSession" | "acceptAlways" | "decline" | "cancel") {
-  liveOnly(threadId);
-  await threadClient(threadId).dispatch({ type: "runtime-request.respond", threadId: threadTarget(threadId).threadId, requestId, decision });
-}
-
-export async function answerQuestion(threadId: string, requestId: string, answers: Record<string, unknown>) {
-  liveOnly(threadId);
-  await threadClient(threadId).dispatch({ type: "runtime-request.respond", threadId: threadTarget(threadId).threadId, requestId, answers });
-}
-
-export async function dismissQuestion(threadId: string, requestId: string) {
-  liveOnly(threadId);
-  await threadClient(threadId).dispatch({ type: "thread.user-input.dismiss", threadId: threadTarget(threadId).threadId, requestId });
-}
-
-/** `secret` answers a card without fields; `values` (field name → value) answers one with fields. */
-export async function answerSecret(threadId: string, turnItemId: string, answer: string | Record<string, string> | null) {
-  liveOnly(threadId);
-  await threadClient(threadId).call("secrets.answerRequest", { threadId: threadTarget(threadId).threadId, turnItemId, answer: answer === null ? { type: "decline" } : typeof answer === "string" ? { type: "save", secret: answer } : { type: "save", values: answer } });
-}
-
-// ---------- T3's link, move and feedback cards: each answered with T3 Code's own RPC ----------
-
-/** The thread environment's links (`peerLinks.list`): machines a link card can answer with as they are. */
-export async function threadPeerLinks(threadId: string): Promise<PeerLink[]> {
-  const result = await threadClient(threadId).call<{ links?: unknown }>("peerLinks.list", {});
-  return Array.isArray(result?.links) ? result.links.flatMap((link: any) => typeof link?.environmentId === "string" && typeof link.label === "string"
-    ? [{ environmentId: link.environmentId, label: link.label, ...(typeof link.status === "string" ? { status: link.status } : {}), ...(typeof link.access === "string" ? { access: link.access } : {}) }] : []) : [];
-}
-
-/** `peerLinks.answerRequest`. The pairing code never leaves this call: errors are reworded before they show. */
-export async function answerLinkRequest(threadId: string, turnItemId: string, answer: LinkAnswer) {
-  liveOnly(threadId);
-  const payload = linkAnswerPayload(threadTarget(threadId).threadId, turnItemId, answer);
-  if (!payload) throw new Error("Enter the machine's address and a pairing code from it.");
-  try { await threadClient(threadId).call("peerLinks.answerRequest", payload); }
-  catch (error) { throw new Error(linkFailureMessage(error)); }
-}
-
-/** `threadHandoff.options`: the linked machines that could take this thread, and why the others can't. */
-export async function threadHandoffOptions(threadId: string): Promise<HandoffOption[]> {
-  return handoffOptions(await threadClient(threadId).call("threadHandoff.options", { threadId: threadTarget(threadId).threadId }));
-}
-
-/** `threadHandoff.start` with the card's id accepts the agent's request and moves the thread. */
-export async function acceptHandoffRequest(threadId: string, turnItemId: string, environmentId: string, projectId?: string | null) {
-  liveOnly(threadId);
-  await threadClient(threadId).call("threadHandoff.start", { threadId: threadTarget(threadId).threadId, environmentId, ...(projectId ? { projectId } : {}), turnItemId });
-}
-
-/** `threadHandoff.cancel` with the card's id declines the request. */
-export async function declineHandoffRequest(threadId: string, turnItemId: string) {
-  liveOnly(threadId);
-  await threadClient(threadId).call("threadHandoff.cancel", { threadId: threadTarget(threadId).threadId, turnItemId });
-}
-
-/** `agentFeedback.answerRequest`: send exactly the shown report, or don't. */
-export async function answerFeedbackRequest(threadId: string, turnItemId: string, answer: "send" | "decline", includeConversation = false) {
-  liveOnly(threadId);
-  await threadClient(threadId).call("agentFeedback.answerRequest", { threadId: threadTarget(threadId).threadId, turnItemId, answer, ...(answer === "send" && includeConversation ? { includeConversation: true } : {}) });
-}
-
-/** Where "Open in T3 Code" goes for a thread: T3's own page for it, through the gateway's thread link. */
-export function t3ThreadHref(threadId: string): string | null {
-  const target = threadTarget(threadId);
-  const environmentId = target.environmentId ?? get().machines?.find((machine) => machine.local)?.environmentId;
-  // T3's own app link, as the Bot's thread list uses: the gateway's thread link only knows linked machines.
-  return environmentId ? t3AppLink(environmentId, target.threadId, typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches) : null;
-}
-
-export async function assetUrl(resource: Record<string, unknown>, environmentId?: string) {
-  const target = typeof resource.threadId === "string" ? threadTarget(resource.threadId) : null;
-  if (environmentId && target?.environmentId && environmentId !== target.environmentId) throw new Error("The file belongs to a different machine");
-  const scope = environmentId ?? target?.environmentId;
-  const { relativeUrl } = await environmentT3(scope).call("assets.createUrl", { resource: target ? { ...resource, threadId: target.threadId } : resource });
-  return `${environmentPrefix(scope)}${relativeUrl}`;
-}
-
-export async function listFiles(cwd: string, directoryPath?: string, environmentId?: string): Promise<{ entries: { path: string; kind: string }[]; truncated: boolean } | null> {
-  return environmentT3(environmentId).call("projects.listEntries", directoryPath ? { cwd, directoryPath } : { cwd }).catch(() => null);
-}
-
-export async function readFile(cwd: string, relativePath: string, environmentId?: string): Promise<string | null> {
-  const r = await environmentT3(environmentId).call("projects.readFile", { cwd, relativePath, allowMissing: true }).catch(() => null);
-  return r?.contents ?? null;
 }
 
 export function selectEnvironmentThread(bot: Bot, target: ThreadTarget) { selectThread(bot, threadKey(target)); }

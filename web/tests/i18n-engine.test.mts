@@ -69,7 +69,11 @@ const bundle = await buildOnce({
     },
   ],
   ssr: { noExternal: true },
-  build: { ssr: "virtual:i18n-tests", write: false },
+  build: {
+    ssr: "virtual:i18n-tests",
+    write: false,
+    rollupOptions: { output: { codeSplitting: true } },
+  },
 });
 
 const entry = entryChunk(bundle);

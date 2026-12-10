@@ -19,7 +19,11 @@ import { navigationFor, pushNavigation, readNavigation, replaceNavigation, resto
 import { useEdgeNavigation } from "./components/useEdgeNavigation";
 import { runBackGuard } from "./lib/backGuard";
 import "./home-avatar.css";
-import { DEFAULT_PALETTE, isDarkMode, PALETTES } from "./lib/themes";
+import { DEFAULT_PALETTE } from "./lib/themes";
+import { loadThemePreferences, THEME_PREFERENCES_STORAGE_KEY, watchThemePreferences } from "./lib/themeEngine";
+import { readStoredLocale, useLocale } from "./i18n";
+import { WhatsNewDialog } from "./components/WhatsNewDialog";
+import type { ReleaseSummary } from "./components/ReleaseNotes";
 
 const BotMap = lazy(() => import("./components/BotMap").then((module) => ({ default: module.BotMap })));
 const ComputerOverlay = lazy(() => import("./components/ComputerOverlay").then((module) => ({ default: module.ComputerOverlay })));
@@ -38,6 +42,7 @@ const RoomView = lazy(() => import("./components/RoomView").then((module) => ({ 
 const WorkPage = lazy(() => import("./components/Work").then((module) => ({ default: module.WorkPage })));
 const SetupExperience = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.SetupExperience })));
 const ProviderSetupDialog = lazy(() => import("./components/SetupGuide").then((module) => ({ default: module.ProviderSetupDialog })));
+const TemplateStore = lazy(() => import("./components/TemplateStore").then((module) => ({ default: module.TemplateStore })));
 
 // Open at startup (the desktop default): fetch the column alongside the chat, not after it.
 if (useApp.getState().detailsOpen) preloadDetails();
@@ -45,19 +50,43 @@ if (useApp.getState().detailsOpen) preloadDetails();
 function useTheme() {
   const theme = useApp((s) => s.settings?.theme ?? "dark");
   const palette = useApp((s) => s.settings?.palette ?? DEFAULT_PALETTE);
+  const activeBotColor = useApp((s) =>
+    s.selected ? (s.bots[s.selected]?.color ?? s.historicalBots[s.selected]?.color ?? null) : null,
+  );
+  const [prefsRev, setPrefsRev] = useState(0);
   useEffect(() => {
-    const mq = matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const dark = isDarkMode(theme, mq.matches);
-      document.documentElement.classList.toggle("dark", dark);
-      // A theme with no light face falls back to our own light palette in light mode.
-      document.documentElement.dataset.palette = dark || PALETTES.find((p) => p.id === palette)?.light ? palette : "midnight";
-      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg-app").trim() || "#000000");
-    };
-    apply();
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
-  }, [theme, palette]);
+    const onChanged = () => setPrefsRev((n) => n + 1);
+    window.addEventListener("threebot:theme-prefs-changed", onChanged);
+    return () => window.removeEventListener("threebot:theme-prefs-changed", onChanged);
+  }, []);
+  useEffect(() => {
+    return watchThemePreferences(
+      () => {
+        const stored = loadThemePreferences();
+        let hasCustom = false;
+        try {
+          hasCustom = typeof localStorage !== "undefined" && localStorage.getItem(THEME_PREFERENCES_STORAGE_KEY) !== null;
+        } catch {
+          hasCustom = false;
+        }
+        return hasCustom
+          ? stored
+          : { ...stored, appearance: theme, activeThemeId: palette };
+      },
+      { activeBotColor },
+    );
+  }, [theme, palette, activeBotColor, prefsRev]);
+}
+
+function useLocaleSync() {
+  const serverLocale = useApp((s) => s.settings?.locale);
+  const { locale, setLocale } = useLocale();
+  useEffect(() => {
+    if (!serverLocale) return;
+    if (readStoredLocale() === null && serverLocale !== locale) {
+      setLocale(serverLocale);
+    }
+  }, [serverLocale, locale, setLocale]);
 }
 
 function useShortcuts() {
@@ -92,6 +121,7 @@ export default function App() {
     if (icon) icon.href = picture ?? "/favicon-32.png";
   }, [picture]);
   useTheme();
+  useLocaleSync();
   useShortcuts();
   useEffect(() => {
     boot();
@@ -308,6 +338,13 @@ function Dialogs() {
       <Suspense fallback={null}>
         {typeof dialog === "object" && dialog?.kind === "computer" && <ComputerOverlay slug={dialog.slug} />}
         {dialog === "new-bot" && <NewBotDialog />}
+        {dialog === "templates" && (
+          <Modal onClose={() => openDialog(null)} title="Browse Templates" className="template-store-modal h-[min(760px,90vh)] w-[min(920px,95vw)]">
+            <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+              <TemplateStore onClose={() => openDialog(null)} />
+            </div>
+          </Modal>
+        )}
         {dialog === "adopt-project" && <AdoptProjectDialog />}
         {dialog === "settings" && <SettingsDialog />}
         {dialog === "setup" && <ProviderSetupDialog />}
@@ -323,9 +360,52 @@ function Dialogs() {
           : <DeleteBotDialog slug={dialog.slug} />)}
         {typeof dialog === "object" && dialog?.kind === "main-bot" && <MainBotDialog intent={dialog.intent} initialSlug={dialog.initialSlug} />}
       </Suspense>
+      <WhatsNewHost />
       <UsageStatsPrompt />
       {toastMsg && <div className="pop-in fixed bottom-6 left-1/2 z-[70] w-max max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-2xl bg-pill px-4 py-2 text-[13px] text-pill-fg shadow-[var(--shadow-pop)]" role="status">{toastMsg}{toastLink && <> <a href={toastLink.href} target="_blank" rel="noopener noreferrer" onClick={toastLink.open && ((e) => { e.preventDefault(); toastLink.open!(); useApp.setState({ toast: null, toastLink: null }); })} className="font-medium underline underline-offset-2">{toastLink.label}</a></>}</div>}
     </>
+  );
+}
+
+function WhatsNewHost() {
+  const [release, setRelease] = useState<{ runningVersion: string; summary: ReleaseSummary } | null>(null);
+  const [open, setOpen] = useState(false);
+  const releaseRef = useRef(release);
+  releaseRef.current = release;
+
+  useEffect(() => {
+    let live = true;
+    api.system().then((info) => {
+      if (!live || !info?.version) return;
+      const summary: ReleaseSummary | null = info.current
+        ? {
+            version: info.current.version || info.version,
+            notes: info.current.notes,
+            url: info.current.url,
+            publishedAt: info.current.publishedAt,
+          }
+        : null;
+      if (summary) setRelease({ runningVersion: info.version, summary });
+    }).catch(() => { /* Offline or mocked gateway without /api/system */ });
+    const onOpen = () => {
+      if (releaseRef.current) setOpen(true);
+      else { useApp.setState({ settingsPane: "updates" }); openDialog("settings"); }
+    };
+    window.addEventListener("threebot:open-whats-new", onOpen);
+    return () => {
+      live = false;
+      window.removeEventListener("threebot:open-whats-new", onOpen);
+    };
+  }, []);
+
+  if (!release) return null;
+  return (
+    <WhatsNewDialog
+      runningVersion={release.runningVersion}
+      release={release.summary}
+      open={open}
+      onOpenChange={setOpen}
+    />
   );
 }
 
@@ -394,9 +474,14 @@ function Welcome() {
         </div>
         <h1 className="mt-6 text-[26px] font-medium tracking-tight">Threebot</h1>
         <p className="mt-2 max-w-[360px] text-[14px] text-muted">Your personal agents.</p>
-        <Pill className="mt-6 h-10 px-5 text-[14px]" onClick={() => openDialog("new-bot")}>
-          Meet your first Bot
-        </Pill>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+          <Pill className="h-10 px-5 text-[14px]" onClick={() => openDialog("new-bot")}>
+            Meet your first Bot
+          </Pill>
+          <Pill variant="soft" className="h-10 px-5 text-[14px]" onClick={() => openDialog("templates")}>
+            Browse Templates
+          </Pill>
+        </div>
         {providersLoaded && (
           <button
             type="button"

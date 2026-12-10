@@ -233,6 +233,7 @@ export type RequestReceiptProps = {
   onExpandedChange?: (expanded: boolean) => void;
   /** Original request details revealed when the user clicks "Show". */
   children?: ReactNode;
+  ariaLabel?: string;
   className?: string;
 };
 
@@ -259,6 +260,7 @@ export function RequestReceipt({
   expanded: controlledExpanded,
   onExpandedChange,
   children,
+  ariaLabel,
   className,
 }: RequestReceiptProps) {
   const [uncontrolledExpanded, setUncontrolledExpanded] = useState(defaultExpanded);
@@ -288,6 +290,7 @@ export function RequestReceipt({
       data-request-receipt=""
       data-request-kind={kind}
       data-receipt-expanded={expanded ? "true" : "false"}
+      aria-label={ariaLabel}
       className={clsx(
         "request-receipt fade-up my-1 w-full max-w-[560px] rounded-[14px] border border-line bg-card text-[12.5px] leading-5",
         className,

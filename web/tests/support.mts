@@ -1,5 +1,8 @@
 // Shared typing for the web tests: they build the app with Vite and drive it through happy-dom.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Window as HappyWindow } from "happy-dom";
 import { build, type InlineConfig } from "vite";
 
@@ -48,4 +51,27 @@ export function entryChunk(bundle: BuildOutput) {
   const entry = bundle.output.find((output) => output.type === "chunk" && output.isEntry);
   assert.ok(entry?.type === "chunk", "the bundle has an entry chunk");
   return entry;
+}
+
+/**
+ * Read a CSS entry file and recursively inline local `@import "./..."` / `"../..."` rules so
+ * PostCSS and regex assertions inspect the same modularized stylesheet tree Vite bundles.
+ */
+export async function readBundledCss(target: string | URL, seen = new Set<string>()): Promise<string> {
+  const filePath = target instanceof URL ? fileURLToPath(target) : resolve(target);
+  if (seen.has(filePath)) return "";
+  seen.add(filePath);
+  const raw = await readFile(filePath, "utf8");
+  const baseDir = dirname(filePath);
+  const parts: string[] = [];
+  const pattern = /@import\s+(?:url\(\s*)?["'](\.[^"']+)["']\s*\)?\s*;/gu;
+  let lastIndex = 0;
+  for (const match of raw.matchAll(pattern)) {
+    const start = match.index ?? 0;
+    parts.push(raw.slice(lastIndex, start));
+    parts.push(await readBundledCss(resolve(baseDir, match[1]!), seen));
+    lastIndex = start + match[0].length;
+  }
+  parts.push(raw.slice(lastIndex));
+  return parts.join("\n");
 }

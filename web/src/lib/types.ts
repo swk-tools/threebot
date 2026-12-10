@@ -86,6 +86,7 @@ export type Settings = {
   theme: "system" | "light" | "dark";
   palette: "amoled" | "graphite" | "midnight" | "t3" | "t3-chat" | "grove" | "ocean" | "ember" | "iris";
   accent: "bot" | "black";
+  locale?: string;
   timezone: string;
   autoReview: boolean;
   /** Requests relayed from the user's other chats and Bots carry their permission. */

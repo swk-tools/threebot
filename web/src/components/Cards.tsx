@@ -6,7 +6,7 @@ import { Avatar } from "./Avatar";
 import { SubagentRow } from "./ThreadFamily";
 import { sameTaskBot } from "../lib/threadFamily";
 import { Pill, Spinner } from "./ui";
-import { answerQuestion, answerSecret, assetUrl, dismissQuestion, openDialog, respondRequest, selectThread, useApp } from "../store";
+import { answerQuestion, answerSecret, assetUrl, dismissQuestion, openDialog, respondRequest, saveSettings, selectThread, toast, useApp } from "../store";
 import { timeAgo } from "../lib/projects";
 import { clockTime, dayLabel, fullDay, fullTime } from "../lib/messageTime";
 import { assetKey, assetSource } from "../lib/assetCopies";
@@ -22,6 +22,15 @@ import "./AutomatedCard.css";
 import "./PageCard.css";
 import { ResourceComposer } from "./WorkspaceResource";
 import { BOT_PAGE_CSP_META, BOT_PAGE_SANDBOX, injectBotPageHead } from "../lib/workspacePage";
+import {
+  approvalReceiptFromItem,
+  questionReceiptFromItem,
+  RequestReceipt,
+  RequestSeal,
+  RuleActionMenu,
+  secretReceiptFromItem,
+  type ApprovalRulePayload,
+} from "./RequestReceipt";
 
 export function DateSep({ at }: { at: string }) {
   const date = new Date(at);
@@ -170,27 +179,68 @@ function ApprovalRequestCard({ entry, threadId }: ApprovalProps) {
   const response = useRequestResponse(pending);
   const decided = approvalDecision(item, request);
   const options = approvalOptions(item.options);
+  const botSlug = useApp((s) => Object.values(s.bots).find((b) => b.mainThreadId === threadId)?.slug);
   const kindLabel: Record<string, string> = { command: "Run a command", "file-change": "Change files", "file-read": "Read files", permission: "Use a tool", "mcp-elicitation": "Use a connected app" };
   const statusLabel = pending ? "Waiting for you" : status === "expired" ? "Expired" : status === "cancelled" || decided === "cancel" ? "Cancelled" : status === "unavailable" ? "Unavailable" : decided === "decline" ? "Denied" : decided ? "Allowed" : "Resolved";
   const act = (decision: ApprovalDecision) => response.send(() => respondRequest(threadId, request?.id ?? item.requestId, decision));
+  const saveRule = async (payload: ApprovalRulePayload) => {
+    const current = useApp.getState().settings?.rules ?? { alwaysAsk: [], allowWithoutAsking: [] };
+    const next = payload.policy === "allow"
+      ? {
+          ...current,
+          allowWithoutAsking: current.allowWithoutAsking.includes(payload.pattern)
+            ? current.allowWithoutAsking
+            : [...current.allowWithoutAsking, payload.pattern],
+        }
+      : {
+          ...current,
+          alwaysAsk: current.alwaysAsk.includes(payload.pattern)
+            ? current.alwaysAsk
+            : [...current.alwaysAsk, payload.pattern],
+        };
+    await saveSettings({ rules: next });
+    toast(payload.policy === "allow" ? "Saved Always allow rule" : "Saved Never allow rule");
+  };
+  const body = (
+    <div className="rounded-[13px] bg-card-inner px-3.5 py-3">
+      <div className="text-[14px]">{item.title || kindLabel[item.requestKind] || "Approve this action?"}</div>
+      {item.reason && <div className="mt-1 text-[13px] text-muted">{item.reason}</div>}
+      {item.prompt && <pre className="mt-2.5 max-h-48 overflow-auto rounded-lg bg-active px-3 py-2 font-mono text-[12px] whitespace-pre-wrap" style={item.requestKind === "command" && item.nativeItemRef?.driver === "antigravity" ? { overflowWrap: "anywhere" } : undefined}>{item.prompt}</pre>}
+    </div>
+  );
+  if (!pending) {
+    const receipt = approvalReceiptFromItem(item, request);
+    const summary = status === "resolved" && !decided
+      ? `Resolved ${item.title || kindLabel[item.requestKind] || "action"}`
+      : undefined;
+    return (
+      <RequestReceipt kind="approval" receipt={receipt} summary={summary} statusLabel={statusLabel}>
+        {body}
+      </RequestReceipt>
+    );
+  }
   return (
     <CardShell>
-      <CardHeader icon={<ShieldAlert size={14} />} title="Review an action" status={statusLabel} />
-      <div className="rounded-[13px] bg-card-inner px-3.5 py-3">
-        <div className="text-[14px]">{item.title || kindLabel[item.requestKind] || "Approve this action?"}</div>
-        {item.reason && <div className="mt-1 text-[13px] text-muted">{item.reason}</div>}
-        {item.prompt && <pre className="mt-2.5 max-h-48 overflow-auto rounded-lg bg-active px-3 py-2 font-mono text-[12px] whitespace-pre-wrap" style={item.requestKind === "command" && item.nativeItemRef?.driver === "antigravity" ? { overflowWrap: "anywhere" } : undefined}>{item.prompt}</pre>}
+      <RequestSeal kind="approval" status={statusLabel} className="mb-1" />
+      <CardHeader icon={<ShieldAlert size={14} />} title="Review an action" />
+      {body}
+      <div className="flex flex-wrap items-start gap-2 px-1.5 pt-2 pb-1" data-approval-actions="">
+        {options.map((option, index) => <div key={option.decision} className={clsx("min-w-0", option.decision === "decline" && "ml-auto")}>
+          <Pill onClick={() => act(option.decision)} disabled={response.disabled} variant={index === 0 ? "primary" : option.decision === "decline" || option.decision === "cancel" ? "ghost" : "soft"}>
+            {option.label}
+          </Pill>
+          {option.warning && <div className="mt-1 max-w-48 text-[12px] text-muted">{option.warning}</div>}
+        </div>)}
+        <RuleActionMenu
+          requestKind={item.requestKind}
+          title={item.title}
+          prompt={item.prompt}
+          requestId={request?.id ?? item.requestId}
+          botSlug={botSlug}
+          disabled={response.disabled}
+          onSaveRule={saveRule}
+        />
       </div>
-      {pending && (
-        <div className="flex flex-wrap gap-2 px-1.5 pt-2 pb-1">
-          {options.map((option, index) => <div key={option.decision} className={clsx("min-w-0", option.decision === "decline" && "ml-auto")}>
-            <Pill onClick={() => act(option.decision)} disabled={response.disabled} variant={index === 0 ? "primary" : option.decision === "decline" || option.decision === "cancel" ? "ghost" : "soft"}>
-              {option.label}
-            </Pill>
-            {option.warning && <div className="mt-1 max-w-48 text-[12px] text-muted">{option.warning}</div>}
-          </div>)}
-        </div>
-      )}
       <ResponseFeedback pending={pending} state={response.state} />
     </CardShell>
   );
@@ -357,8 +407,9 @@ function QuestionRequestCard({ entry, threadId }: QuestionProps) {
   const notes = q.options.map((option) => option.description).filter(Boolean).join(" · ");
   const picked = checklist && Array.isArray(selection) ? selection.map((value) => q.options.find((option) => (option.value ?? option.label) === value)?.label ?? value) : [];
 
-  return (
+  const card = (
     <section className={clsx("question-card fade-up", resolved && "question-card-answered")} aria-label={resolved ? "Answered question" : "Question"} data-question-status={status}>
+      {pending && <RequestSeal kind="question" status={statusLabel} className="mb-2" />}
       <div className="question-card-header">
         <h3 className="question-card-title">{q.question}</h3>
         {pending && request?.responseCapability?.type === "message" && <button type="button" disabled={response.disabled} onClick={() => response.send(() => dismissQuestion(threadId, request.id), true)} className="question-dismiss" aria-label="Dismiss"><X size={18} /></button>}
@@ -402,6 +453,15 @@ function QuestionRequestCard({ entry, threadId }: QuestionProps) {
       <ResponseFeedback pending={pending} state={response.state} />
     </section>
   );
+
+  if (resolved) {
+    return (
+      <RequestReceipt kind="question" receipt={questionReceiptFromItem(item, request)} statusLabel={statusLabel} ariaLabel="Answered question">
+        {card}
+      </RequestReceipt>
+    );
+  }
+  return card;
 }
 
 // ---------- secret ----------
@@ -467,9 +527,27 @@ function SecretRequestCard({ entry, threadId }: SecretProps) {
       </div>
     );
   };
+  if (!pending) {
+    const receipt = secretReceiptFromItem(item);
+    const summary = status === "saved" ? `Saved securely · ${item.label || "Secret"}` : undefined;
+    return (
+      <RequestReceipt kind="secret" receipt={receipt} summary={summary} statusLabel={statusLabel}>
+        <div className="rounded-[13px] bg-card-inner px-3 py-2.5">
+          {item.reason && <div className="mb-2 text-[13px] text-muted">{item.reason}</div>}
+          <div className="flex items-center gap-2 text-[13px] text-muted">
+            {status === "saved" ? <><Check size={14} /> Saved securely and kept private</> : "No secret was shared"}
+          </div>
+        </div>
+        <div className="px-2.5 pt-1.5 pb-0.5 text-[11.5px] text-faint">
+          Stored securely, never shown in the conversation.
+        </div>
+      </RequestReceipt>
+    );
+  }
   return (
     <CardShell>
-      <CardHeader icon={<KeyRound size={14} />} title={item.label || "Secret"} status={statusLabel} />
+      <RequestSeal kind="secret" status={statusLabel} className="mb-1" />
+      <CardHeader icon={<KeyRound size={14} />} title={item.label || "Secret"} />
       <div className="rounded-[13px] bg-card-inner px-3 py-2.5">
         {item.reason && <div className="mb-2 text-[13px] text-muted">{item.reason}</div>}
         {link && (
@@ -481,25 +559,19 @@ function SecretRequestCard({ entry, threadId }: SecretProps) {
             {typeof item.url === "string" && <div className="font-mono text-[11.5px] break-all text-faint">{link.href}</div>}
           </div>
         )}
-        {pending ? (
-          <form onSubmit={(e) => { e.preventDefault(); submit(); }} className={multiple ? "flex flex-col gap-2" : "flex items-center gap-2"}>
-            {multiple ? inputs.map((input) => (
-              <div key={input.key} className="flex min-w-0 flex-col gap-1">
-                <span aria-hidden="true" className="text-[12.5px] text-muted">{input.label}</span>
-                <div className="flex min-w-0 items-center gap-2 rounded-[10px] bg-card px-2.5 py-1.5">{field(input)}</div>
-              </div>
-            )) : field(inputs[0])}
-            <Pill type="submit" className={multiple ? "self-end" : undefined} disabled={!canSave || response.disabled}>Save securely</Pill>
-          </form>
-        ) : (
-          <div className="flex items-center gap-2 text-[13px] text-muted">
-            {status === "saved" ? <><Check size={14} /> Saved securely and kept private</> : "No secret was shared"}
-          </div>
-        )}
+        <form onSubmit={(e) => { e.preventDefault(); submit(); }} className={multiple ? "flex flex-col gap-2" : "flex items-center gap-2"}>
+          {multiple ? inputs.map((input) => (
+            <div key={input.key} className="flex min-w-0 flex-col gap-1">
+              <span aria-hidden="true" className="text-[12.5px] text-muted">{input.label}</span>
+              <div className="flex min-w-0 items-center gap-2 rounded-[10px] bg-card px-2.5 py-1.5">{field(input)}</div>
+            </div>
+          )) : field(inputs[0])}
+          <Pill type="submit" className={multiple ? "self-end" : undefined} disabled={!canSave || response.disabled}>Save securely</Pill>
+        </form>
       </div>
       <div className="px-2.5 pt-1.5 pb-0.5 text-[11.5px] text-faint">
         Stored securely, never shown in the conversation.
-        {pending && <button disabled={response.disabled} onClick={() => save(null)} className="ml-2 underline hover:text-fg disabled:opacity-40">Decline</button>}
+        <button disabled={response.disabled} onClick={() => save(null)} className="ml-2 underline hover:text-fg disabled:opacity-40">Decline</button>
       </div>
       <ResponseFeedback pending={pending} state={response.state} />
     </CardShell>

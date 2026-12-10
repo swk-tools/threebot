@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
-import { buildOnce, domWindow, entryChunk, isModule } from "./support.mts";
+import { buildOnce, domWindow, entryChunk } from "./support.mts";
 
 // Real React DOM, store and section; only HTTP is mocked.
 const channels: MessageChannel[] = [];
@@ -23,8 +23,7 @@ const bundle = await buildOnce({
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
       export { ConnectedAppsSection } from ${JSON.stringify(`${src}components/Details.tsx`)};
-      export { useApp } from ${JSON.stringify(`${src}store.ts`)};` : undefined,
-    transform: (code, id) => isModule(id, `${src}components/Details.tsx`) ? { code: `${code}\nexport { ConnectedAppsSection };`, map: null } : undefined }],
+      export { useApp } from ${JSON.stringify(`${src}store.ts`)};` : undefined }],
   ssr: { noExternal: true }, build: { ssr: "virtual:connected-apps-tests", write: false },
 });
 const testDir = await mkdtemp(join(tmpdir(), "bot-connected-apps-"));

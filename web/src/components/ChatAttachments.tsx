@@ -8,6 +8,7 @@ import { FileCard } from "./FileCard";
 import { workspaceFileKind } from "../lib/workspaceLinks";
 import { WorkspaceResourceViewer } from "./WorkspaceResource";
 import { useOpenImage } from "./ImageViewer";
+import { FannedThumbnails } from "./FannedThumbnails";
 import { Spinner } from "./ui";
 
 type FileKind = ReturnType<typeof workspaceFileKind>;
@@ -143,7 +144,19 @@ export function PendingAttachments({ items, onRemove }: {
   // still carried its top padding and left a blank band over the text field.
   if (items.length === 0) return null;
   return (
-    <div className="composer-pending flex flex-wrap gap-2 px-3 pt-3">
+    <div className="composer-pending flex flex-wrap items-center gap-2 px-3 pt-3">
+      {items.length > 1 && (
+        <FannedThumbnails
+          size="sm"
+          items={items.map(({ attachment: a, state }) => ({
+            id: a.id,
+            name: a.name,
+            mimeType: a.mimeType,
+            previewUrl: a.previewUrl ?? null,
+            status: state === "uploading" ? "uploading" : "completed",
+          }))}
+        />
+      )}
       {items.map(({ attachment: a, state }) => <PendingAttachment key={a.id} attachment={a} state={state} onRemove={onRemove} />)}
     </div>
   );
