@@ -225,20 +225,27 @@ describe("server/i18n runtime", () => {
     assert.equal(tr("en", "gateway.machine.offlineNotice", { machine: "Air M5", count: 1 }), "From Threebot: Air M5 went offline with 1 thread running.");
     assert.equal(tr("en", "gateway.machine.offlineNotice", { machine: "Air M5", count: 3 }), "From Threebot: Air M5 went offline with 3 threads running.");
 
-    // Stub non-English catalogs fall back cleanly to English without throwing or exposing raw keys.
+    // Every supported locale ships a populated, validated catalog and formats without throwing or exposing raw keys.
     for (const locale of SUPPORTED_LOCALES) {
-      assert.ok(getServerCatalog(locale));
-      assert.equal(tr(locale, "push.routine.failed"), "The run failed");
+      const cat = getServerCatalog(locale);
+      assert.ok(cat);
+      const rendered = tr(locale, "push.routine.failed");
+      assert.ok(rendered.length > 0 && rendered !== "push.routine.failed");
+      if (locale !== "en") {
+        assert.notEqual(rendered, en["push.routine.failed"], `expected ${locale} translation for push.routine.failed`);
+      }
+      const check = validateCatalog(locale, cat);
+      assert.equal(check.ok, true, `${locale} catalog invalid: ${check.issues.map((i) => i.message).join("; ")}`);
     }
 
-    // Custom catalog overrides translate covered keys and fall back per-key for any missing ones.
+    // Custom catalog overrides translate covered keys and fall back per-key to en for any missing ones.
     const i18n = createServerI18n({
       es: {
-        "push.routine.failed": "La ejecución falló",
+        "push.routine.failed": "Error personalizado",
         "gateway.machine.offlineNotice": "De Threebot: {machine} se desconectó con {count, plural, one {# hilo} other {# hilos}} en curso.",
       },
     });
-    assert.equal(i18n.tr("es-MX", "push.routine.failed"), "La ejecución falló");
+    assert.equal(i18n.tr("es-MX", "push.routine.failed"), "Error personalizado");
     assert.equal(
       i18n.tr("es", "gateway.machine.offlineNotice", { machine: "Air M5", count: 2 }),
       "De Threebot: Air M5 se desconectó con 2 hilos en curso.",
