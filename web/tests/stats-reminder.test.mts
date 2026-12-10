@@ -99,7 +99,7 @@ test("an unanswered install sees the stats card once a Bot has answered, and nev
     assert.equal(view.star(), null);
     await act(async () => { useApp.setState(answered); await flush(); });
     assert.ok(view.stats(), "shown after a completed reply");
-    assert.match(view.stats()!.textContent ?? "", /Share usage stats\?/);
+    assert.match(view.stats()!.textContent ?? "", /Usage stats\?/);
     assert.equal(view.star(), null, "one quiet card at a time");
   } finally { await view.unmount(); }
 });
