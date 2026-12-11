@@ -147,18 +147,30 @@ export async function loadSessions(botId: string) {
 /** Transcripts being fetched, with the ids of items the stream touched meanwhile. */
 const loadingTranscripts = new Map<string, Set<string>>();
 
-/** A fetched transcript plus whatever streamed in while it was on its way. */
-function mergeLoaded(fetched: HermesItem[], current: HermesItem[], touched: Set<string>): HermesItem[] {
+/** `before` then `after`, without repeating the longest end of `before` that `after` starts with. */
+function joinOverlap(before: string, after: string): string {
+  for (let k = Math.min(before.length, after.length); k > 0; k--) if (before.endsWith(after.slice(0, k))) return before + after.slice(k);
+  return before + after;
+}
+
+const isText = (it: HermesItem): it is Extract<HermesItem, { kind: "assistant" | "reasoning" }> => it.kind === "assistant" || it.kind === "reasoning";
+
+/** A fetched transcript plus whatever streamed in while it was on its way. Exported for tests. */
+export function mergeLoaded(fetched: HermesItem[], current: HermesItem[], touched: Set<string>): HermesItem[] {
   const live = new Map(current.filter((it) => touched.has(it.id)).map((it) => [it.id, it]));
   const out = fetched.map((it) => {
     const newer = live.get(it.id);
     if (!newer) return it;
     live.delete(it.id);
-    // A streamed row may have started before or after the snapshot: keep the fuller text.
-    if ((newer.kind === "assistant" || newer.kind === "reasoning") && (it.kind === "assistant" || it.kind === "reasoning") && it.text.length > newer.text.length) return it;
+    // The snapshot holds the deltas sent before it; the stream may hold some of those and the rest.
+    if (isText(newer) && isText(it) && newer.kind === it.kind) return { ...newer, text: joinOverlap(it.text, newer.text) };
     return newer;
   });
-  return [...out, ...live.values()];
+  // Rows the snapshot already has under its stored id: the optimistic user row, or a reply that
+  // finished and was saved while the transcript loaded.
+  const said = (kind: string, text: string) => fetched.some((it) => it.kind === kind && "text" in it && typeof it.text === "string" && it.text.trim() === text.trim());
+  const extra = [...live.values()].filter((it) => !((it.kind === "user" || (it.kind === "assistant" && !it.streaming)) && said(it.kind, it.text)));
+  return [...out, ...extra];
 }
 
 export async function loadTranscript(botId: string, sessionId: string) {

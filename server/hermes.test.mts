@@ -185,7 +185,8 @@ test("streamed text holds back a split secret, keeps what was sent in the snapsh
   const masker = createSecretMasker();
   const pem = `-----BEGIN PRIVATE KEY-----\n${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(10)}\n-----END PRIVATE KEY-----`;
   const url = `https://admin:${"p4ssw0rd".repeat(25)}@db.internal/app`;
-  for (const secret of [pem, url]) {
+  const bigPem = `-----BEGIN PRIVATE KEY-----\n${"QUJDREVGR0hJSktMTU5PUFFSU1RVVldY".repeat(300)}\n-----END PRIVATE KEY-----`;
+  for (const secret of [pem, url, bigPem]) {
     const leak = new RunTranslator("k", masker.maskText, { hold: 1, stream: () => masker.createStreamMasker() });
     const got: string[] = [];
     const cut = secret.length - 40;
@@ -429,7 +430,13 @@ test("a restarted Threebot picks up a run that was waiting on an approval", asyn
   const sid = (await h.api(`/api/hermes/bots/${id}/sessions/new/messages`, "POST", { text: "please approve the cleanup" })).body.sessionId;
   const card = await h.waitFor(() => h.items(sid).find((i) => i.kind === "approval"), "approval card") as Extract<HermesItem, { kind: "approval" }>;
   await h.manager.stop();
-  const again = createHermesManager({ dir: h.dir, pollMs: 60_000, sendPush: () => {}, locale: () => "en", hasT3: () => false, log: () => {} });
+  // Approvals sent by the restarted Threebot wait until the test lets them through.
+  const held: Array<() => void> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    if (String(input).endsWith("/approval")) await new Promise<void>((resolve) => held.push(resolve));
+    return fetch(input, init);
+  };
+  const again = createHermesManager({ dir: h.dir, pollMs: 60_000, sendPush: () => {}, locale: () => "en", hasT3: () => false, log: () => {}, fetchImpl });
   t.after(() => again.stop());
   await again.start();
   await again.pollNow();
@@ -440,13 +447,19 @@ test("a restarted Threebot picks up a run that was waiting on an approval", asyn
   await again.updateConnection(id, { enabled: true });
   await again.pollNow();
   await h.waitFor(async () => (await again.transcript(id, sid)).find((i) => i.kind === "approval" && i.status === "pending"), "pending card after off and on");
-  // Two answers at once: the first claims the prompt, the second is refused rather than shown.
-  const [first, second] = await Promise.allSettled([
-    again.answer(id, sid, card.requestId, { kind: "approval", choice: "once" }),
-    again.answer(id, sid, card.requestId, { kind: "approval", choice: "deny" }),
-  ]);
-  assert.equal(first.status, "fulfilled");
-  assert.ok(second.status === "rejected" && [409].includes((second.reason as { status: number }).status));
+  // Two answers at once: the first claims the prompt, the second is refused rather than shown,
+  // even when the connection is turned off and on while the first is still on its way.
+  const first = again.answer(id, sid, card.requestId, { kind: "approval", choice: "once" });
+  await h.waitFor(() => held.length === 1, "approval in flight");
+  await again.updateConnection(id, { enabled: false });
+  await again.updateConnection(id, { enabled: true });
+  await again.pollNow();
+  await h.waitFor(async () => (await again.transcript(id, sid)).find((i) => i.kind === "approval"), "card after reconnect");
+  await assert.rejects(again.answer(id, sid, card.requestId, { kind: "approval", choice: "deny" }), (error: { status: number; code: string }) => error.status === 409 && error.code === "answering");
+  held.shift()!();
+  await first;
+  const settled = await h.waitFor(async () => (await again.transcript(id, sid)).find((i) => i.kind === "approval" && i.status === "answered"), "answered card");
+  assert.equal((settled as { answer: string }).answer, "once");
   assert.deepEqual(gateway.state.answers.at(-1), { kind: "approval", body: { request_id: card.requestId, execution_generation: 1, choice: "once" } });
   assert.equal(gateway.state.answers.length, 1);
   await again.stop();

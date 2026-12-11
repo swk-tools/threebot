@@ -92,6 +92,19 @@ type Pending = { requestId: string; kind: "approval" | "clarify"; generation: nu
  * Follows one run's events. Holds what it needs to answer prompts (prompt id and execution
  * generation) and to finish rows when the run ends.
  */
+/** Where an unclosed private key block starts, or the text's length. */
+function openKeyBlock(text: string): number {
+  const begin = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/gi;
+  let last = -1;
+  for (let m = begin.exec(text); m; m = begin.exec(text)) last = m.index;
+  if (last < 0 || /-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/i.test(text.slice(last))) {
+    // A header still arriving ("-----BEGIN PRI") is held too.
+    const partial = /-{1,5}(?:B(?:E(?:G(?:I(?:N(?: [A-Z0-9 -]*)?)?)?)?)?)?$/.exec(text);
+    return partial ? partial.index : text.length;
+  }
+  return last;
+}
+
 export class RunTranslator {
   private segment = 0;
   private text = new Map<number, string>();
@@ -140,7 +153,9 @@ export class RunTranslator {
     }
     const masked = this.mask(source);
     const sent = this.emitted.get(segment) ?? "";
-    const upto = masked.length - this.hold;
+    // Fail closed: a private key block still open stays back however long it runs, even past the
+    // stream masker's buffer, until the segment ends and the whole text is masked.
+    const upto = Math.min(masked.length - this.hold, openKeyBlock(masked));
     // A prefix that masking rewrote waits for the segment's end, which sends the whole text.
     if (upto > sent.length && masked.startsWith(sent)) {
       const next = masked.slice(0, upto);

@@ -38,7 +38,7 @@ const bundle = await buildOnce({
       ? `export { createElement as h, act } from 'react';
          export { createRoot } from 'react-dom/client';
          export { HermesChat } from ${JSON.stringify(`${src}hermes/HermesChat.tsx`)};
-         export { useHermes, applyHermesEvent, transcriptKey, hermesWaiting } from ${JSON.stringify(`${src}hermes/store.ts`)};`
+         export { useHermes, applyHermesEvent, transcriptKey, hermesWaiting, mergeLoaded } from ${JSON.stringify(`${src}hermes/store.ts`)};`
       : undefined),
   }],
   build: {
@@ -219,4 +219,16 @@ test("a new chat stops spinning, and a late transcript load keeps what streamed 
   assert.equal(transcript.loaded, true);
   assert.deepEqual(transcript.items.map((i: { id: string }) => i.id), ["u9", "n:a0"]);
   assert.match(host.textContent ?? "", /Streaming now/);
+});
+
+test("a late transcript joins streamed text at its overlap and drops rows it already stored", () => {
+  const reply = (id: string, text: string, streaming = true) => ({ id, kind: "assistant", text, streaming, at });
+  const ids = (items: Array<{ id: string; text?: string }>) => items.map((i) => `${i.id}:${i.text ?? ""}`);
+  // Deltas sent after the snapshot, and deltas the snapshot already holds.
+  assert.deepEqual(ids(mod.mergeLoaded([reply("r:a0", "Hello ")], [reply("r:a0", "world")], new Set(["r:a0"]))), ["r:a0:Hello world"]);
+  assert.deepEqual(ids(mod.mergeLoaded([reply("r:a0", "Hello wor")], [reply("r:a0", "world")], new Set(["r:a0"]))), ["r:a0:Hello world"]);
+  // The optimistic user row and a reply saved while loading each appear once.
+  const fetched = [{ id: "m1", kind: "user", text: "hi", at }, reply("m2", "Done.", false)];
+  const current = [{ id: "local-1", kind: "user", text: "hi", at }, reply("run:a0", "Done.", false)];
+  assert.deepEqual(ids(mod.mergeLoaded(fetched, current, new Set(["local-1", "run:a0"]))), ["m1:hi", "m2:Done."]);
 });

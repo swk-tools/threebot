@@ -48,7 +48,8 @@ type LiveRun = {
   /** Picked up again after a restart or a key change: its old end is replayed, not news. */
   recovered: boolean;
 };
-type SavedRun = { runId: string; sessionId: string; input: string };
+/** `answered` holds answers still in flight, in memory only (never written to runs.json). */
+type SavedRun = { runId: string; sessionId: string; input: string; answered?: Array<[string, string]> };
 type KeptRun = { input: string; items: HermesItem[] };
 
 type Conn = {
@@ -98,7 +99,8 @@ export function createHermesManager(options: HermesManagerOptions) {
   let saving: Promise<void> = Promise.resolve();
   function saveRuns() {
     // Runs parked while a connection is off stay saved until it comes back on.
-    const data: Record<string, SavedRun[]> = Object.fromEntries(Object.entries(savedRuns).filter(([id, runs]) => conns.has(id) && runs.length));
+    const data: Record<string, SavedRun[]> = Object.fromEntries(Object.entries(savedRuns).filter(([id, runs]) => conns.has(id) && runs.length)
+      .map(([id, runs]) => [id, runs.map(({ runId, sessionId, input }) => ({ runId, sessionId, input }))]));
     for (const [id, c] of conns) {
       const live = [...c.runs.values()].filter((run) => !run.done).map(({ runId, sessionId, input }) => ({ runId, sessionId, input }));
       if (live.length) data[id] = live;
@@ -223,7 +225,7 @@ export function createHermesManager(options: HermesManagerOptions) {
         continue;
       }
       // Live runs move to the new connection, along with any parked while it was off or saved before a restart.
-      const carried: SavedRun[] = [...(existing ? liveRuns(existing).map(({ runId, sessionId, input }) => ({ runId, sessionId, input })) : []), ...(savedRuns[item.id] ?? [])]
+      const carried: SavedRun[] = [...(existing ? liveRuns(existing).map(({ runId, sessionId, input, translator }) => ({ runId, sessionId, input, answered: [...translator.answered] })) : []), ...(savedRuns[item.id] ?? [])]
         .filter((run, i, all) => all.findIndex((other) => other.runId === run.runId) === i);
       delete savedRuns[item.id];
       // Turned off: park its runs, so turning it back on picks up a prompt that is still waiting.
@@ -236,7 +238,10 @@ export function createHermesManager(options: HermesManagerOptions) {
       };
       conns.set(item.id, c);
       if (item.enabled && !stopped) {
-        for (const saved of carried) track(c, saved.runId, saved.sessionId, saved.input, true);
+        for (const saved of carried) {
+          const run = track(c, saved.runId, saved.sessionId, saved.input, true);
+          for (const [requestId, value] of saved.answered ?? []) run.translator.noteAnswer(requestId, value);
+        }
         void loop(c);
       }
     }
@@ -500,30 +505,44 @@ export function createHermesManager(options: HermesManagerOptions) {
       remapSessions(c); emitBots();
       return;
     }
-    const gone = (error: unknown) => {
-      if (error instanceof HermesHttpError && [404, 409, 410].includes(error.status)) {
-        emitUpdates(c, run, [run.translator.expire(requestId)]);
-        remapSessions(c); emitBots();
-        throw httpError(409, "This request is no longer waiting.", "request_gone");
+    // The connection may be replaced (turned off and on, a new key) while Hermes answers:
+    // settle whichever run now follows this one, and carry the claim to it.
+    const current = () => {
+      const now = conns.get(botId);
+      const live = now?.runs.get(run.runId);
+      return now && live && !live.done ? { c: now, run: live } : { c, run };
+    };
+    const release = () => { run.translator.noteAnswer(requestId, null); current().run.translator.noteAnswer(requestId, null); };
+    const settle = (update: (target: LiveRun) => ReturnType<RunTranslator["resolve"]>) => {
+      const target = current();
+      emitUpdates(target.c, target.run, [update(target.run)]);
+      remapSessions(target.c); emitBots();
+    };
+    const deliver = async (value: string, call: () => Promise<unknown>) => {
+      run.translator.noteAnswer(requestId, value);
+      try { await call(); } catch (error) {
+        release();
+        if (error instanceof HermesHttpError && [404, 409, 410].includes(error.status)) {
+          settle((target) => target.translator.expire(requestId));
+          throw httpError(409, "This request is no longer waiting.", "request_gone");
+        }
+        wrap(error);
       }
-      wrap(error);
+      settle((target) => target.translator.resolve(requestId, value));
     };
     // The first answer claims the prompt until Hermes replies; a second one can't overwrite it.
-    if (run.translator.answered.has(requestId)) throw httpError(409, "This request is already being answered.", "answering");
+    if (current().run.translator.answered.has(requestId)) throw httpError(409, "This request is already being answered.", "answering");
     if (item.kind === "approval") {
       if (body?.kind !== "approval" || !item.choices.includes(body.choice)) throw httpError(400, "Pick one of the offered choices.", "bad_choice");
-      run.translator.noteAnswer(requestId, body.choice);
-      try { await c.client.approve(run.runId, requestId, pending.generation, body.choice); } catch (error) { run.translator.noteAnswer(requestId, null); gone(error); }
-      emitUpdates(c, run, [run.translator.resolve(requestId, body.choice)]);
+      const choice = body.choice;
+      await deliver(choice, () => c.client.approve(run.runId, requestId, pending.generation, choice));
     } else if (item.kind === "clarify") {
       if (body?.kind !== "clarify" || typeof body.text !== "string" || body.text.length > 4_000) throw httpError(400, "Answer with text.", "bad_answer");
-      run.translator.noteAnswer(requestId, body.text);
-      try { await c.client.clarify(run.runId, requestId, pending.generation, body.text); } catch (error) { run.translator.noteAnswer(requestId, null); gone(error); }
-      emitUpdates(c, run, [run.translator.resolve(requestId, body.text)]);
+      const text = body.text;
+      await deliver(text, () => c.client.clarify(run.runId, requestId, pending.generation, text));
     } else {
       throw httpError(400, "This prompt can only be dismissed here.", "unsupported");
     }
-    remapSessions(c); emitBots();
   }
 
   async function interrupt(botId: string, sessionId: string) {
