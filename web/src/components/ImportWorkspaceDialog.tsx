@@ -1,18 +1,20 @@
 // "Import from your existing agents": MCP servers your other agents use, their sessions (adopted as Bots
-// with history intact), and OpenClaw / Kinbot workspaces. Everything is previewed first and imported only
-// when picked. Tabs whose T3 feature is missing are left out.
+// with history intact), and OpenClaw / Hermes workspaces (Hermes: `~/.hermes` and each of its profiles).
+// Everything is previewed first and imported only when picked. Tabs whose T3 feature is missing are left out.
 import { useEffect, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { AlertTriangle } from "lucide-react";
 import { Modal, Pill, Spinner } from "./ui";
+import { useT } from "../i18n";
 import {
   t3Extensions, useT3Features,
   type AgentMcpImportPlan, type AgentSession, type WorkspacePreview, type WorkspaceSource,
 } from "../lib/t3Extensions";
 
-type Tab = "mcp" | "sessions" | "openclaw" | "kinbot";
+type Tab = "mcp" | "sessions" | "openclaw" | "hermes";
 const AGENTS: Record<string, string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", grok: "Grok Build", opencode: "OpenCode" };
 const agentName = (agent: string) => AGENTS[agent] ?? agent;
+const PLACEHOLDERS: Record<WorkspaceSource, string> = { openclaw: "~/.openclaw/workspace", hermes: "~/.hermes" };
 const SKIP_REASONS: Record<string, string> = { link: "a link (never followed)", outside: "outside the folder", "too-large": "too large", unsupported: "not a text file", limit: "over the import limit", unreadable: "unreadable" };
 
 function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
@@ -117,6 +119,7 @@ function SessionsTab({ onDone }: { onDone: (message: string) => void }) {
 }
 
 function WorkspaceTab({ source, onDone }: { source: WorkspaceSource; onDone: (message: string) => void }) {
+  const t = useT();
   const [root, setRoot] = useState("");
   const [asked, setAsked] = useState("");
   const { value, error, loading } = useLoad(() => t3Extensions.previewWorkspace(source, asked || undefined), [source, asked]);
@@ -133,8 +136,9 @@ function WorkspaceTab({ source, onDone }: { source: WorkspaceSource; onDone: (me
   };
   return (
     <div className="space-y-2">
+      {source === "hermes" && <p className="text-[12.5px] text-muted">{t("apps.importHermesHint")}</p>}
       <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setAsked(root.trim()); }}>
-        <input aria-label="Folder" value={root} onChange={(event) => setRoot(event.target.value)} placeholder={source === "openclaw" ? "~/.openclaw/workspace" : "~/.kinbot"}
+        <input aria-label="Folder" value={root} onChange={(event) => setRoot(event.target.value)} placeholder={PLACEHOLDERS[source]}
           className="min-w-0 flex-1 rounded-lg border border-line bg-transparent px-2 py-1 text-[13px]" />
         <Pill variant="soft" type="submit">Look</Pill>
       </form>
@@ -150,7 +154,7 @@ function WorkspaceTab({ source, onDone }: { source: WorkspaceSource; onDone: (me
           ))}
           {preview.skipped.length > 0 && (
             <details className="text-[12px] text-muted"><summary>Skipped {preview.skipped.length}</summary>
-              <ul>{preview.skipped.map((skip) => <li key={`${skip.path}-${skip.reason}`}>{skip.path}: {SKIP_REASONS[skip.reason] ?? skip.reason}</li>)}</ul>
+              <ul>{preview.skipped.map((skip) => <li key={`${skip.path}-${skip.reason}`}>{skip.path}: {skip.reason === "secret" ? t("apps.importSkipSecret") : SKIP_REASONS[skip.reason] ?? skip.reason}</li>)}</ul>
             </details>
           )}
           {failure && <p className="text-[13px] text-danger" role="alert">{failure}</p>}
@@ -167,7 +171,7 @@ export function ImportWorkspaceDialog({ onClose, initialTab }: { onClose: () => 
     ...(features.agentMcpServers !== "unsupported" ? [{ id: "mcp" as const, label: "MCP servers" }] : []),
     ...(features.agentSessions !== "unsupported" ? [{ id: "sessions" as const, label: "Sessions" }] : []),
     { id: "openclaw", label: "OpenClaw" },
-    { id: "kinbot", label: "Kinbot" },
+    { id: "hermes", label: "Hermes" },
   ];
   const [tab, setTab] = useState<Tab>(initialTab ?? tabs[0].id);
   const [done, setDone] = useState<string | null>(null);

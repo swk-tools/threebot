@@ -92,6 +92,7 @@ test("docs registry lists, searches, and reads canonical v0.2 docs offline", asy
     "architecture",
     "cloudflare-access",
     "sandbox",
+    "migrate-from-hermes",
   ]) {
     assert.ok(slugs.has(required), `expected canonical doc "${required}" to be indexed`);
   }
@@ -139,6 +140,12 @@ test("docs registry lists, searches, and reads canonical v0.2 docs offline", asy
 
   const catalogSearch = await registry.search("threebot-template-v2 threebot-catalog OpenClaw");
   assert.equal(catalogSearch[0]?.slug, "catalog-templates");
+
+  const hermesSearch = await registry.search("migrate from Hermes SOUL.md profiles");
+  assert.equal(hermesSearch[0]?.slug, "migrate-from-hermes");
+  const hermes = await registry.read("migrate-from-hermes");
+  assert.equal(hermes?.category, "Getting Started");
+  assert.match(hermes?.content ?? "", /request_secret/);
 
   const troubleSearch = await registry.search("zstd PowerShell 5.1 rollback");
   assert.equal(troubleSearch[0]?.slug, "troubleshooting");

@@ -51,8 +51,10 @@ jobs:
           cp -R web/public/welcome/roadmap _site/roadmap
           # The catalog directory: /catalog/ (and /welcome/catalog/), with its bundled index.json and icons.
           cp -R web/public/welcome/catalog _site/catalog
-          # The comparison pages: /vs/grok-bot/, /vs/openclaw/ and /vs/kinbot/.
+          # The comparison pages: /vs/grok-bot/ and /vs/openclaw/.
           cp -R web/public/welcome/vs _site/vs
+          # Moving from Hermes Agent: /hermes/ (and /welcome/hermes/).
+          cp -R web/public/welcome/hermes _site/hermes
           cp web/public/welcome/robots.txt _site/robots.txt
           cp web/public/welcome/sitemap.xml _site/sitemap.xml
           cp web/public/welcome/img/favicon-32.png _site/favicon.ico
@@ -105,7 +107,7 @@ jobs:
             if gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets[].name' 2>/dev/null | grep -qx "Threebot-Setup-$version.exe"; then
               sed -i "s|releases/download/v[0-9.]*/Threebot-Setup-[0-9.]*\.exe|releases/download/v$version/Threebot-Setup-$version.exe|g" _site/index.html _site/welcome/index.html
             fi
-            sed -i "s|\"softwareVersion\": \"[^\"]*\"|\"softwareVersion\": \"$version\"|" _site/index.html _site/welcome/index.html _site/docs/index.html _site/welcome/docs/index.html _site/roadmap/index.html _site/welcome/roadmap/index.html _site/catalog/index.html _site/welcome/catalog/index.html _site/vs/*/index.html _site/welcome/vs/*/index.html
+            sed -i "s|\"softwareVersion\": \"[^\"]*\"|\"softwareVersion\": \"$version\"|" _site/index.html _site/welcome/index.html _site/docs/index.html _site/welcome/docs/index.html _site/roadmap/index.html _site/welcome/roadmap/index.html _site/catalog/index.html _site/welcome/catalog/index.html _site/vs/*/index.html _site/welcome/vs/*/index.html _site/hermes/index.html _site/welcome/hermes/index.html
             # The comparison tables label the Threebot column with the release they describe.
             sed -i "s|<small class=\"ver\">v[0-9.]*</small>|<small class=\"ver\">v$version</small>|g" _site/index.html _site/welcome/index.html _site/vs/*/index.html _site/welcome/vs/*/index.html
             grep -c "Threebot $version</b>" _site/index.html

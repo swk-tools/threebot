@@ -2,7 +2,7 @@
 
 <h1 align="center">Threebot</h1>
 
-<p align="center"><b>Your Bot is a T3 thread.</b><br />Open-source, self-hosted personal AI agents on T3 Code — a Grok Bot, OpenClaw &amp; KinBot alternative on your own subscriptions or local models, with $0 markup.</p>
+<p align="center"><b>Your Bot is a T3 thread.</b><br />Open-source, self-hosted personal AI agents on T3 Code — a Grok Bot &amp; OpenClaw alternative on your own subscriptions or local models, with $0 markup.</p>
 
 <p align="center">
   <a href="https://threebot.dev/"><b>Website</b></a> ·
@@ -80,7 +80,7 @@ npm start
 
 If T3 Code isn't on port 3773, set `T3_URL` in `.env`. A checkout updates with `git pull && npm run setup`.
 
-## Threebot vs Grok Bot, OpenClaw & KinBot
+## Threebot vs Grok Bot & OpenClaw
 
 | | Threebot (`v0.1.43`) | Grok Bot | OpenClaw |
 |---|---|---|---|
@@ -89,12 +89,12 @@ If T3 Code isn't on port 3773, set `T3_URL` in `.env`. A checkout updates with `
 | **Models & pricing** | Bring any T3 Code provider (Claude, Codex, Gemini/Antigravity, Cursor, Grok Build, OpenCode, Muse Code, Pi, fx, Hermes/ACP, Ollama); **$0 markup** | Tied to xAI's hosted offering and billing | Bring your own API keys, supported sign-ins, or local models |
 | **Underlying runtime** | Built directly on [T3 Code](https://t3.codes) — every Bot is a real T3 thread you can inspect or take over anytime | Proprietary hosted backend | Standalone agent runtime |
 | **Visualizations & usage** | Live interactive `html_render` with active-theme bridge, zoom/PNG/HTML export, Mermaid/Table PNG, Image Annotator & weekly Usage Dashboard | Built-in weekly usage card & hosted previews | Basic chat rendering |
-| **Apps, skills & import** | One **Settings → Apps**, public [threebot.dev/catalog](https://threebot.dev/catalog/) (18 brand-logo connectors + Bot templates, community submissions), canonical `.bot/skills/` synced to Claude/Codex/Antigravity/Pi, plus OpenClaw, Kinbot & agent-session importers | Vendor-curated templates & connectors | Local skill & config files |
+| **Apps, skills & import** | One **Settings → Apps**, public [threebot.dev/catalog](https://threebot.dev/catalog/) (18 brand-logo connectors + Bot templates, community submissions), canonical `.bot/skills/` synced to Claude/Codex/Antigravity/Pi, plus OpenClaw, Hermes & agent-session importers | Vendor-curated templates & connectors | Local skill & config files |
 | **Themes & localization** | T3-parity theme engine: Open VSX browser, VS Code JSONC + Shiki import, 100 KB sanitized CSS, per-Bot tint, **8 built-in languages** | Fixed vendor UI | Basic theming |
 | **Security & memory** | Strict CSP HTML/widget sandboxes, streaming secret masking, owner-locked memory (`<!-- yours -->`) & external-taint review queue | Vendor-managed | Local workspace files |
 | **License** | MIT open source | Closed source | MIT open source |
 
-Full side-by-sides: [vs Grok Bot](https://threebot.dev/vs/grok-bot/) · [vs OpenClaw](https://threebot.dev/vs/openclaw/) · [vs KinBot](https://threebot.dev/vs/kinbot/).
+Full side-by-sides: [vs Grok Bot](https://threebot.dev/vs/grok-bot/) · [vs OpenClaw](https://threebot.dev/vs/openclaw/) · Moving from Hermes Agent? [threebot.dev/hermes](https://threebot.dev/hermes/).
 
 ## What's in it (`v0.1.43`)
 
@@ -123,7 +123,7 @@ Everything stays a normal T3 thread, so you can open any of it in T3 Code at any
 
 - **First-Run Wizard & native provider sign-in.** Auto-skips T3 install when T3 already answers, connects Claude, Codex, Gemini, and other providers right in-browser via T3's `provider.install.*` and `provider.auth.*` RPCs (with copy-paste CLI fallback on older T3 versions), configures plain-language autonomy levels, creates a tinted first Bot, and launches with 3 clickable starter prompts. Plus **`+ Add provider`** right in the Model Picker.
 - **Curated Catalog & Bot Templates v2.** Powered by [`swk-tools/threebot-catalog`](https://github.com/swk-tools/threebot-catalog) (with an offline bundled fallback) and browsable at [threebot.dev/catalog](https://threebot.dev/catalog/): install Official Verified HTTP OAuth MCP servers in one click, review Community stdio commands through a mandatory security modal, toggle T3's built-in **MCP Gateway**, browse 14 `threebot-template-v2` starter Bots, or **Share as Template** from any Bot. See [docs/catalog-templates.md](docs/catalog-templates.md).
-- **Import from existing agents.** Bring over MCP servers (`tools.agentMcpServers`), adopt past Claude/Codex/OpenCode sessions as Bots with history intact (`agentSessions`), discover ACP registry agents, or import **OpenClaw** and **Kinbot** workspaces directly.
+- **Import from existing agents.** Bring over MCP servers (`tools.agentMcpServers`), adopt past Claude/Codex/OpenCode sessions as Bots with history intact (`agentSessions`), discover ACP registry agents, or import **OpenClaw** workspaces and **Hermes Agent** homes (`~/.hermes` plus every profile) directly.
 - **T3-parity Visualizations & beyond.** Live interactive inline `html_render` pages & charts that follow your active theme without reloading `srcDoc` (with WCAG 3:1 contrast guarantees and `htmlPreviewTheme` forwarding), expanded modal with 50–200% layout-reflow zoom, Wide toggle, standalone `.html` and PNG export, active-palette Mermaid diagrams with Copy PNG / Download SVG / pinch-zoom, Copy Markdown Table as PNG, sandboxed HTML/SVG/Markdown code previews, and a pre-send Image Annotator.
 - **Grok-Bot–style Usage Dashboard.** Combines T3 provider limits (`providerUsageLimits`) with Threebot's local Bot ledger in one card: switch between **By source** (`You` / `Routines`), **By Bot** (colored with each Bot's real accent), and **By lab** with a segmented progress bar, 7-day stacked area chart, and one-click limit reset credits.
 - **Deep Customizability & Theme Engine.** Browse and install themes from Open VSX, import any VS Code `.json`/`.jsonc` theme with Shiki syntax highlighting, write up to 100 KB of strictly sanitized Custom CSS, tune typography/density, enable per-Bot accent tinting, or **Match T3 Code** automatically. See [docs/themes.md](docs/themes.md).

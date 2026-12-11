@@ -60,7 +60,9 @@ import type { Bot, Provider, Run, ThreadShell, TurnItem } from "../lib/types";
 import { splitBubbles } from "../lib/chatBehavior";
 import { chatDraft } from "../lib/chatDrafts";
 import { replyLabel, replyText, type ReplyQuote } from "../lib/reply";
-import { activeFooterTodoPlan, useRuntimeWork } from "../lib/runtimeApi";
+import { activeFooterTodoPlan, useRuntimeCheckpoints, useRuntimeInstance, useRuntimeWork } from "../lib/runtimeApi";
+import { canRevertConversation, revertTarget, withoutRolledBack, type RevertTarget } from "../lib/messageRevert";
+import { MessageRevertDialog } from "./MessageRevertDialog";
 import { QueuedWork } from "./QueuedWork";
 import { PlanMessage, PlanItemMessage } from "./PlanMessage";
 import { GoalCard } from "./GoalCard";
@@ -214,8 +216,9 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
   }, [threadId]);
 
   const items = useMemo(() => {
+    // Turns a revert rolled back stay in T3's history but are no longer part of the conversation.
     const loaded = Object.values(data?.items ?? {});
-    return supplementSubagents(loaded, Object.values(data?.subagents ?? {}), threadId ?? "", loadedRunFloor(loaded, data?.runs ?? {}, data?.hasMoreHistory === true));
+    return withoutRolledBack(supplementSubagents(loaded, Object.values(data?.subagents ?? {}), threadId ?? "", loadedRunFloor(loaded, data?.runs ?? {}, data?.hasMoreHistory === true)), data?.runs);
   }, [data?.items, data?.subagents, data?.runs, data?.hasMoreHistory, threadId]);
   const providers = useApp((s) => s.providers);
   const sideChat = useApp((s) => s.sideChat);
@@ -268,6 +271,43 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
   const verifiedFiles = useMemo(() => extractVerifiedOutputFiles(runs, items), [runs, items]);
 
   const { scroller, showJump, onScrollCapture, onUserScrollIntent, visibleEntries, hiddenCount, loadEarlier, revealEntry } = useChatScroll({ threadKey: threadId ?? `bot:${bot.slug}`, loaded: data?.loaded === true, entries });
+  // Revert to before one of your messages, T3 Code style: only on a live, idle, local conversation.
+  const remote = !!threadId && !!threadTarget(threadId).environmentId;
+  const checkpoints = useRuntimeCheckpoints(threadId && !remote ? threadId : null);
+  const conversationInstance = useRuntimeInstance(threadId && !remote ? threadId : null);
+  const unsupported = useApp((s) => s.allProviders.find((p) => p.instanceId === conversationInstance)?.supportsConversationRollback === false);
+  const revertOpen = !!threadId && canRevertConversation({ working, offline, readOnly: archived || data?.stale === true || data?.loaded !== true, waiting: !!shell?.pendingRuntimeRequest, remote, unsupported });
+  const revertTargets = useMemo(() => {
+    const targets = new Map<string, RevertTarget>();
+    if (!revertOpen || !checkpoints.length) return targets;
+    for (const entry of entries) {
+      if (entry.kind !== "user") continue;
+      const target = revertTarget(entry, data?.runs ?? {}, checkpoints);
+      if (target) targets.set(entry.id, target);
+    }
+    return targets;
+  }, [revertOpen, entries, data?.runs, checkpoints]);
+  const [reverting, setReverting] = useState<{ threadId: string; entryId: string; text: string; target: RevertTarget } | null>(null);
+  useEffect(() => { setReverting(null); }, [threadId]);
+  const revertTargetsRef = useRef(revertTargets);
+  revertTargetsRef.current = revertTargets;
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const revertThread = useRef(threadId);
+  revertThread.current = threadId;
+  const askRevert = useCallback((entryId: string) => {
+    const target = revertTargetsRef.current.get(entryId);
+    const entry = entriesRef.current.find((candidate) => candidate.id === entryId);
+    const threadId = revertThread.current;
+    if (target && threadId && entry?.kind === "user") setReverting({ threadId, entryId, text: entry.text, target });
+  }, []);
+  const restoreTo = useRef<((text: string) => boolean) | null>(null);
+  const finishRevert = (text: string) => {
+    setReverting(null);
+    // The reverted message goes back in the message box only when that wouldn't overwrite a draft.
+    const restored = restoreTo.current?.(text) ?? false;
+    toast(restored || !text ? t("chat.revert.done") : t("chat.revert.doneKeptDraft"));
+  };
   // Only the latest messages are mounted, so the day they open on can have its divider further up.
   const openDay = visibleEntries[0]?.kind === "date" ? undefined : entries.slice(0, hiddenCount).findLast((e) => e.kind === "date");
   // Older rows of a bounded thread come from T3 page by page; reveal them once they've rendered as hidden entries.
@@ -452,7 +492,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
           {openDay?.kind === "date" && <DateSep at={openDay.at} />}
           {visibleEntries.map((e, i) => (
             <div key={e.id} className="chat-entry" data-chat-entry={e.id} tabIndex={-1}>
-              <EntryView entry={e} prevKind={visibleEntries[i - 1]?.kind} bot={bot} threadId={threadId!} onOpenFile={openWorkspaceFile} onReply={archived ? undefined : reply} onCite={archived ? undefined : cite} onJump={jumpToQuote} accent={settings?.accent ?? "bot"} onAsk={archived ? undefined : askAboutFile} showToolActivity={showToolActivity} />
+              <EntryView entry={e} prevKind={visibleEntries[i - 1]?.kind} bot={bot} threadId={threadId!} onOpenFile={openWorkspaceFile} onReply={archived ? undefined : reply} onCite={archived ? undefined : cite} onJump={jumpToQuote} accent={settings?.accent ?? "bot"} onAsk={archived ? undefined : askAboutFile} showToolActivity={showToolActivity} onRevert={revertTargets.has(e.id) ? askRevert : undefined} />
             </div>
           ))}
           {firstReply && !onPhone() && <HabitHint bot={bot} threadId={threadId} />}
@@ -504,13 +544,14 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
 
       {threadId && !embedded && <SideChatPill parentThreadId={threadId} />}
       {voiceChat && threadId && <VoiceDock bot={identity === bot ? bot : { ...bot, ...identity }} threadId={threadId} observation={voiceObservation} onEnd={() => setVoiceChat(false)} onFail={() => { toast(NEEDS_CONNECTION); setVoiceChat(false); }} />}
-      {archived ? <div className="shrink-0 px-5 py-5 text-center text-[13px] text-muted">{t("chat.archivedReadOnly")}</div> : <ChatComposer key={threadId ?? bot.slug} bot={bot} threadId={threadId} citeTo={citeTo} working={working} embedded={embedded} offline={offline} inVoiceChat={voiceChat} onVoiceChat={async () => {
+      {archived ? <div className="shrink-0 px-5 py-5 text-center text-[13px] text-muted">{t("chat.archivedReadOnly")}</div> : <ChatComposer key={threadId ?? bot.slug} bot={bot} threadId={threadId} citeTo={citeTo} restoreTo={restoreTo} working={working} embedded={embedded} offline={offline} inVoiceChat={voiceChat} onVoiceChat={async () => {
         if (!threadId || !voiceChatSupported()) return;
         // Fetch the dock while the microphone prompt is up.
         void loadVoiceDock().catch(() => {});
         const problem = await requestMicrophone();
         if (problem) toast(problem); else setVoiceChat(true);
       }} />}
+      {reverting && reverting.threadId === threadId && <MessageRevertDialog threadId={reverting.threadId} snippet={reverting.text} target={reverting.target} onClose={() => setReverting(null)} onReverted={() => finishRevert(reverting.text)} />}
       {openFile && <FileViewer bot={bot} threadId={threadId} path={openFile.path} itemId={openFile.itemId} onOpenFile={openWorkspaceFile} onClose={() => setOpenFile(null)} onAsk={archived ? undefined : askAboutFile} />}
       </div>
       {exchangeBot && !embedded && <BotExchange bot={bot} other={exchangeBot} loading={<section className="bot-exchange absolute inset-0 z-30 bg-chat" aria-busy="true" aria-label={`Bot exchange between ${bot.name} and ${exchangeBot.name}`} />} onFail={() => { toast(NEEDS_CONNECTION); openExchange(null); }} />}
@@ -596,7 +637,7 @@ const WorkingLine = memo(function WorkingLine({ threadId, shape, color, picture,
   );
 });
 
-const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOpenFile, onReply, onCite, onJump, accent, onAsk, showToolActivity }: { entry: Entry; prevKind?: Entry["kind"]; bot: Bot; threadId: string; onOpenFile: (p: string) => void; onReply?: (text: string, itemId?: string, partial?: boolean) => void; onCite?: (text: string) => void; onJump?: (quote: ReplyQuote) => void; accent: string; onAsk?: (fileName: string, text: string, path?: string | null) => Promise<void>; showToolActivity: boolean }) {
+const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOpenFile, onReply, onCite, onJump, accent, onAsk, showToolActivity, onRevert }: { entry: Entry; prevKind?: Entry["kind"]; bot: Bot; threadId: string; onOpenFile: (p: string) => void; onReply?: (text: string, itemId?: string, partial?: boolean) => void; onCite?: (text: string) => void; onJump?: (quote: ReplyQuote) => void; accent: string; onAsk?: (fileName: string, text: string, path?: string | null) => Promise<void>; showToolActivity: boolean; onRevert?: (entryId: string) => void }) {
   const tight = prevKind === entry.kind && (entry.kind === "bot" || entry.kind === "user");
   switch (entry.kind) {
     case "date":
@@ -617,7 +658,7 @@ const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOp
       return (
         <MessageImages>
         <div className={clsx("fade-up flex flex-col items-end", tight ? "mt-1" : "mt-3")}>
-        <ChatMessageActions text={entry.text} at={entry.at} threadId={threadId} itemId={entry.id} runId={entry.runId} onReply={onReply} onCite={onCite} side="user" className="flex w-full flex-col items-end">
+        <ChatMessageActions text={entry.text} at={entry.at} threadId={threadId} itemId={entry.id} runId={entry.runId} onReply={onReply} onCite={onCite} onRevert={onRevert ? () => onRevert(entry.id) : undefined} side="user" className="flex w-full flex-col items-end">
           {entry.replyTo && <ReplyChip quote={entry.replyTo} onJump={onJump} />}
           {entry.attachments.length > 0 && <AttachmentList attachments={entry.attachments} onAsk={onAsk} />}
           {entry.text && (

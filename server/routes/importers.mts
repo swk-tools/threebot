@@ -1,5 +1,5 @@
 // Import routes: /api/import/*. MCP servers from your other agents, existing agent sessions adopted as Bots,
-// and OpenClaw / Kinbot workspaces (preview first, then import what the user picked). Values typed for an
+// and OpenClaw / Hermes workspaces (preview first, then import what the user picked). Values typed for an
 // MCP server are secrets: they go to T3 as such and failures here never echo or log them.
 //
 // Not wired yet: the gateway mounts `createImportRoutes(...).handle` next to the other route modules.
@@ -30,7 +30,7 @@ export type ImportRoutesOptions = {
 };
 
 const bad = (message: string, status = 400) => Object.assign(new Error(message), { status });
-const SOURCES = new Set<WorkspaceSource>(["openclaw", "kinbot"]);
+const SOURCES = new Set<WorkspaceSource>(["openclaw", "hermes"]);
 
 export function createImportRoutes(options: ImportRoutesOptions) {
   const { rpc, send, readBody, requireJson } = options;
@@ -50,7 +50,7 @@ export function createImportRoutes(options: ImportRoutesOptions) {
     return value as Record<string, unknown>;
   };
   const source = (value: unknown): WorkspaceSource => {
-    if (!SOURCES.has(value as WorkspaceSource)) throw bad("Choose OpenClaw or Kinbot.");
+    if (!SOURCES.has(value as WorkspaceSource)) throw bad("Choose OpenClaw or Hermes.");
     return value as WorkspaceSource;
   };
   const root = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;

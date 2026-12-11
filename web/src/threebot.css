@@ -206,3 +206,14 @@
   .question-options[data-checklist] .question-option[aria-pressed="true"] { animation: question-pick .18s ease-out; }
 }
 @keyframes question-pick { 50% { transform: scale(1.02); } }
+
+/* Composer model picker: a discrete slider that fills from cool to warm. */
+.step-slider-track { background: var(--bg-active); }
+.step-slider-fill {
+  width: var(--step-fill);
+  background: linear-gradient(90deg, hsl(245 40% 50% / 0.15), hsl(var(--step-hue) 45% 50% / 0.5));
+  transition: width 140ms ease, background 140ms ease;
+}
+.step-slider-thumb { width: 26px; transition: left 140ms ease; }
+.step-slider-input:focus-visible ~ .step-slider-thumb, .step-slider:has(.step-slider-input:focus-visible) .step-slider-thumb { outline: 2px solid var(--fg); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .step-slider-fill, .step-slider-thumb { transition: none; } }

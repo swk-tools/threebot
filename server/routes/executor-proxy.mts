@@ -1,6 +1,6 @@
 // Standalone /mcp/executor gateway proxy route.
 // Bots authenticate with a short-lived per-bot workspace token (e.g. from McpTokenBroker)
-// instead of holding the real Executor secret in .env or workspace MCP configs (Kinbot #174).
+// instead of holding the real Executor secret in .env or workspace MCP configs.
 // The gateway injects the upstream Executor credential, enforces per-bot elicitation_mode
 // from gateway-owned policy, blocks remote/tunneled access, and scrubs the upstream secret
 // from responses so it can never leak back into a bot workspace.

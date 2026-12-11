@@ -9,7 +9,7 @@ Threebot does not sell AI subscriptions or host your data. Everything runs on yo
 ## Key facts
 
 - **Category:** Open-source, self-hosted personal AI agents app (messaging PWA + Node gateway on top of T3 Code)
-- **Latest version:** 0.1.44 (see https://github.com/swk-tools/threebot/releases/latest)
+- **Latest version:** 0.1.46 (see https://github.com/swk-tools/threebot/releases/latest)
 - **License:** MIT (independent project, not affiliated with or endorsed by T3 Tools Inc.)
 - **Price:** Free. No Threebot account or paid tier; you use your existing AI subscriptions or local models
 - **Website:** https://threebot.dev/
@@ -25,7 +25,7 @@ Threebot does not sell AI subscriptions or host your data. Everything runs on yo
 - **Markdown memory + `memory_search`:** Per-Bot `MEMORY.md` plus shared memory, editable in the Memory tab with snapshot budget warnings and read-only `memory_search`.
 - **Routines:** Natural-language schedules, quiet `(pass)` runs, Fallback Model Chains (up to 6 models / 3 provider families), Zero-Token Gate Scripts (`T3_GATE_STATE_FILE`), progress notes, and inline editing.
 - **Themes & customizability:** Open VSX theme browser, VS Code Theme JSON import, up to 100 KB sanitized custom CSS, typography/density, per-Bot accent tinting, and Match T3 Code theme.
-- **Settings → Apps, public catalog & Bot Templates:** One Settings → Apps screen (Connected and Browse) for hosted and MCP apps; Official Verified HTTP OAuth and reviewed Community stdio servers from `swk-tools/threebot-catalog`, browsable at https://threebot.dev/catalog/ with 18 brand logos, shareable card links and community submissions; `threebot-template-v2` sharing (Share as Template → Submit to threebot.dev/catalog); and importers for MCP configs, sessions, OpenClaw, and Kinbot.
+- **Settings → Apps, public catalog & Bot Templates:** One Settings → Apps screen (Connected and Browse) for hosted and MCP apps; Official Verified HTTP OAuth and reviewed Community stdio servers from `swk-tools/threebot-catalog`, browsable at https://threebot.dev/catalog/ with 18 brand logos, shareable card links and community submissions; `threebot-template-v2` sharing (Share as Template → Submit to threebot.dev/catalog); and importers for MCP configs, sessions, OpenClaw, and Hermes Agent (`~/.hermes` plus every profile).
 - **Skills sync across harnesses:** Each Bot keeps skills in a canonical `.bot/skills/` folder projected into Claude, Codex, Antigravity, and Pi.
 - **Mobile PWA (iOS & Android):** Installable Home Screen PWA / Chrome WebAPK with Web Push deep links, camera/photo/file attachments, PWA Share Target, and phone MCP OAuth PKCE flow.
 - **Remote access & security hardening:** One-click Tailscale (`*.ts.net`, `TAILSCALE_SOCKET`, `svc:threebot`), Cloudflare Tunnel, Cloudflare Access with Google sign-in, scoped revocable Bot MCP tokens, optional OS-user/Docker sandboxing, and Stable/Nightly dual-channel updates with automatic rollback.
@@ -53,7 +53,11 @@ Threebot listens on `http://127.0.0.1:3780` by default.
 
 - [Threebot vs Grok Bot](https://threebot.dev/vs/grok-bot/): Self-hosted, open-source Grok Bot alternative. Your machine instead of xAI's cloud, your own subscriptions (including Grok via Grok Build) instead of one vendor's models, MIT instead of closed source.
 - [Threebot vs OpenClaw](https://threebot.dev/vs/openclaw/): Both are open-source and self-hosted. OpenClaw runs its own gateway and agent runtime; Threebot has none of its own, so every Bot is a real T3 Code thread with T3's providers, subagents, browser and linked machines.
-- [Threebot vs KinBot](https://threebot.dev/vs/kinbot/): Both are open-source and self-hosted. KinBot runs its own runtime of persistent Kins that reach you through chat apps; every Threebot Bot is a real T3 Code thread on the subscriptions you already have, with $0 markup and a built-in Kinbot importer.
+
+## Migration
+
+- [Move from Hermes to Threebot](https://threebot.dev/hermes/): Bring a Hermes Agent home (`~/.hermes`) and every `~/.hermes/profiles/<name>` profile over as Bots, keeping `SOUL.md`, memories and skills, with the built-in Hermes importer or by handing the job to your agent. `.env` secrets are never copied; they go to the Vault.
+- [Migrate from Hermes Agent (agent guide)](https://threebot.dev/docs/migrate-from-hermes/): Exact file-by-file mapping and a step-by-step checklist an agent can run end to end, including cron jobs → Routines and `mcp_servers` → Settings → Apps.
 
 ## Documentation & guides
 
@@ -63,11 +67,12 @@ Threebot listens on `http://127.0.0.1:3780` by default.
 - [Roadmap](https://threebot.dev/roadmap/): Upcoming features (Soon™) and chronological release history
 - [Documentation hub](https://threebot.dev/docs/): Overview, install steps, comparisons, FAQ, and all guides
 - [README](https://github.com/swk-tools/threebot/blob/main/README.md): Project overview, screenshots, and quick start
+- [Migrate from Hermes Agent](https://threebot.dev/docs/migrate-from-hermes/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/migrate-from-hermes.md)): Move a Hermes Agent setup (~/.hermes and every ~/.hermes/profiles/<name> profile) into Threebot without losing its soul, memory or skills, and without copying a single secret. Written so a person, a Threebot Bot, your existing Hermes agent, or Claude / Codex can run it end to en…
 - [Mobile Setup — iOS](https://threebot.dev/docs/mobile-ios/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/mobile-ios.md)): Install Threebot on your iPhone or iPad as a Home Screen PWA with iOS 16.4+ Web Push notifications, secure remote access over Tailscale or Cloudflare Access, phone MCP OAuth sign-in, and share workflows.
 - [Mobile Setup — Android](https://threebot.dev/docs/mobile-android/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/mobile-android.md)): Install Threebot as a Chrome WebAPK on Android for native app-drawer integration, rich push notifications with Bot avatars, camera/photo/file attachments, and direct Android Share Sheet support.
 - [Routines](https://threebot.dev/docs/routines/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/routines.md)): Automate recurring Bot work on top of T3 Code's scheduler — with natural-language schedules, quiet (pass) runs, Fallback Model Chains, Zero-Token Gate Scripts, persistent progress notes, and inline editing.
 - [Themes & Customizability](https://threebot.dev/docs/themes/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/themes.md)): Make Threebot feel like your own workspace: install themes from Open VSX, import any VS Code Theme JSON, write up to 100 KB of sanitized custom CSS, tune typography and density, tint chats per Bot, or sync with T3 Code's theme.
-- [MCP Store, Bot Templates & T3 Labs MCP Gateway](https://threebot.dev/docs/catalog-templates/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/catalog-templates.md)): Extend your Bots safely with curated MCP servers from swk-tools/threebot-catalog, sign in once through T3 Labs MCP Gateway, package and share Bots as threebot-template-v2 templates, and import existing MCP configs, T3 sessions, OpenClaw, or Kinbot setups.
+- [MCP Store, Bot Templates & T3 Labs MCP Gateway](https://threebot.dev/docs/catalog-templates/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/catalog-templates.md)): Extend your Bots safely with curated MCP servers from swk-tools/threebot-catalog, sign in once through T3 Labs MCP Gateway, package and share Bots as threebot-template-v2 templates, and import existing MCP configs, T3 sessions, OpenClaw workspaces, or Hermes Agent homes.
 - [MCP servers: the T3 Code contract](https://threebot.dev/docs/mcp/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/mcp.md)): Threebot manages the MCP servers T3 Code gives its agents. It reads and writes T3's own settings and never keeps a copy. This note covers what Threebot relies on, checked against pingdotgg/t3code main (packages/contracts/src/agentTools.ts, settings.ts, provider.ts, apps/server/s…
 - [Harnesses](https://threebot.dev/docs/harnesses/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/harnesses.md)): Threebot runs each Bot as a T3 thread, so the provider decides how tools reach the model. Codex and Claude Code read a project MCP file directly. Pi reads one too. Antigravity needs one host-level stdio bridge because its ACP session only gets T3's own t3-code server.
 - [Self-hosting](https://threebot.dev/docs/self-hosting/) ([source](https://github.com/swk-tools/threebot/blob/main/docs/self-hosting.md)): Threebot is one Node process next to a T3 Code server. It keeps everything in THREEBOT_HOME (default ~/.threebot).

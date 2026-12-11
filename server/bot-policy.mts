@@ -2,7 +2,7 @@
 // Stores security-sensitive fields (`executorApproval`, `accessLevel`, `trustedModel`,
 // `alwaysRules`, `neverRules`) outside bots' writable workspaces (e.g. ~/.threebot/bot-policies.json),
 // with one-time fallback migration from `.bot/bot.json`, so a bot editing its own `.bot/bot.json`
-// can never escalate permissions or strip guardrails (Kinbot #197).
+// can never escalate permissions or strip guardrails.
 import { createHmac, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";

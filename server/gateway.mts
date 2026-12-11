@@ -13,7 +13,7 @@ import { busyBotThreads } from "./auto-update.mts";
 import { createBotEnvironments } from "./bot-environments.mts";
 import { botBadgePng, botFace } from "./bot-icons.mts";
 import { archivedBotIdentities } from "./bot-identities.mts";
-import { inspectBotSkillsSync, skillsLock, syncBotSkills } from "./bot-skills-sync.mts";
+import { inspectBotSkillsSync, isSkillSlug, skillsLock, syncBotSkills } from "./bot-skills-sync.mts";
 import { createBotWorkspace } from "./bot-workspace.mts";
 import type { Bot } from "./main-bot.mts";
 import { createCatalogService } from "./catalog.mts";
@@ -533,7 +533,7 @@ const importRoutes = createImportRoutes({
     createBot: async ({ name, instructions, color, source }) => {
       const trimmed = sanitizeInstructions(instructions).trim();
       const validColor = isAvatarColor(color) ? color : undefined;
-      const label = source === "openclaw" ? "Imported from OpenClaw" : "Imported from Kinbot";
+      const label = source === "openclaw" ? "Imported from OpenClaw" : "Imported from Hermes";
       const inlineInstructions = trimmed && trimmed.length <= INSTRUCTION_LIMITS.customChars ? trimmed : "";
       let created;
       if (inlineInstructions) {
@@ -570,7 +570,22 @@ const importRoutes = createImportRoutes({
       const bot = await botWorkspace.getBot(slug);
       if (!bot) throw Object.assign(new Error("Bot not found"), { status: 404 });
       const safeName = safeFileName(skill.name, "");
-      await writeInside(bot.workspaceRoot, `.agents/skills/${safeName}/SKILL.md`, skill.text);
+      // The canonical folder, projected into every harness's own (Claude included); a name that can't be a
+      // canonical slug keeps the old place, where Codex, Pi and Antigravity still read it.
+      const canonical = safeName.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63);
+      if (isSkillSlug(canonical)) {
+        await withFileLock(skillsLock(bot.workspaceRoot), async () => {
+          // `foo_bar` and `foo-bar` both become `foo-bar`: the second gets a free name instead of overwriting.
+          let free = canonical;
+          for (let n = 2; await fs.lstat(path.join(bot.workspaceRoot, ".bot", "skills", free)).then(() => true, () => false); n++) {
+            free = `${canonical.slice(0, 62 - String(n).length).replace(/-+$/, "")}-${n}`;
+          }
+          await writeInside(bot.workspaceRoot, `.bot/skills/${free}/SKILL.md`, skill.text);
+        });
+        await projectBotSkills(bot).catch((error) => console.error(`skills: projecting ${bot.slug}'s imported skills failed`, error));
+      } else {
+        await writeInside(bot.workspaceRoot, `.agents/skills/${safeName}/SKILL.md`, skill.text);
+      }
       nodeSync.scheduleSync();
     },
   },

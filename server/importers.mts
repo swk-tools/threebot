@@ -4,11 +4,13 @@
 //   `tools.agentMcpServers`. Each becomes a plan: a free name, the values the user must type, the `${ENV}`
 //   names it reads, and a warning for the deprecated SSE transport.
 // - OpenClaw workspaces (`SOUL.md` → instructions, `MEMORY.md` and `memory/` → memory, `skills/` → skills) and
-//   Kinbot (`~/.kinbot`: bots with their instructions and memory), read from disk with a preview first.
+//   Hermes Agent homes (`~/.hermes` plus every `~/.hermes/profiles/<name>`: `SOUL.md`, memories and skills),
+//   read from disk with a preview first.
 //
 // The filesystem readers are careful: the folder must sit under an allowed root (the home folder by default),
 // every link is skipped (a link can point anywhere), each file is re-checked to be inside the folder after
-// resolving, and sizes and counts are capped. Nothing is written until the user picks what to import.
+// resolving, and sizes and counts are capped. Files that usually hold secrets (`.env`, `auth.json`, `*.db`,
+// `credentials*`, keys) are never read, wherever they sit. Nothing is written until the user picks what to import.
 
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import os from "node:os";
@@ -97,9 +99,9 @@ export function planToServerInput(plan: AgentMcpImportPlan, values: Record<strin
   return { enabled: true, url: plan.url ?? "", headers: entered };
 }
 
-// ---------- OpenClaw & Kinbot workspaces ----------
+// ---------- OpenClaw & Hermes workspaces ----------
 
-export type WorkspaceSource = "openclaw" | "kinbot";
+export type WorkspaceSource = "openclaw" | "hermes";
 export type ImportedFile = { name: string; text: string };
 export type ImportedBotDraft = {
   /** Stable within one preview: the bot's folder relative to the root. */
@@ -110,14 +112,17 @@ export type ImportedBotDraft = {
   skills: ImportedFile[];
   color: string | null;
 };
-export type ImportSkip = { path: string; reason: "link" | "outside" | "too-large" | "unsupported" | "limit" | "unreadable" };
+export type ImportSkip = { path: string; reason: "link" | "outside" | "too-large" | "unsupported" | "limit" | "unreadable" | "secret" };
 export type WorkspacePreview = { source: WorkspaceSource; root: string; bots: ImportedBotDraft[]; skipped: ImportSkip[] };
 
 export const IMPORT_LIMITS = { fileBytes: 256 * 1024, totalBytes: 4 * 1024 * 1024, files: 400, bots: 50 } as const;
 const TEXT_FILE = /\.(md|markdown|txt|json)$/i;
+/** Names that usually hold keys, tokens or databases: never read, only reported, so they can go to the Vault. */
+const SECRET_FILE = /^(?:\.env(?:\..*)?|.*\.env|auth\.json|state\.db.*|credentials.*|.*\.(?:db|db-wal|db-shm|sqlite\d?|sqlite\d?-.*|key|pem|p12|pfx|crt|keystore))$/i;
+export const isSecretFileName = (name: string) => SECRET_FILE.test(name);
 
 export function defaultWorkspaceRoot(source: WorkspaceSource, home = os.homedir()) {
-  return source === "openclaw" ? path.join(home, ".openclaw", "workspace") : path.join(home, ".kinbot");
+  return source === "openclaw" ? path.join(home, ".openclaw", "workspace") : path.join(home, ".hermes");
 }
 
 const failure = (message: string, status = 400) => Object.assign(new Error(message), { status });
@@ -148,6 +153,7 @@ async function openRoot(rawRoot: string, allowedRoots: readonly string[]) {
     if (!inside(root, real)) { skipped.push({ path: rel(target), reason: "outside" }); return false; }
     if (kind === "dir") return stats.isDirectory();
     if (!stats.isFile()) return false;
+    if (isSecretFileName(path.basename(target))) { skipped.push({ path: rel(target), reason: "secret" }); return false; }
     if (!TEXT_FILE.test(target)) { skipped.push({ path: rel(target), reason: "unsupported" }); return false; }
     if (stats.size > IMPORT_LIMITS.fileBytes) { skipped.push({ path: rel(target), reason: "too-large" }); return false; }
     if (files >= IMPORT_LIMITS.files || bytes + stats.size > IMPORT_LIMITS.totalBytes) { skipped.push({ path: rel(target), reason: "limit" }); return false; }
@@ -183,6 +189,7 @@ async function openRoot(rawRoot: string, allowedRoots: readonly string[]) {
     const { files: names } = await entries(dir);
     const out: ImportedFile[] = [];
     for (const name of names) {
+      if (isSecretFileName(name)) { skipped.push({ path: rel(path.join(dir, name)), reason: "secret" }); continue; }
       if (!/\.(md|markdown|txt)$/i.test(name)) { skipped.push({ path: rel(path.join(dir, name)), reason: "unsupported" }); continue; }
       const value = await text(path.join(dir, name));
       if (value !== null) out.push({ name, text: value });
@@ -205,7 +212,37 @@ async function openRoot(rawRoot: string, allowedRoots: readonly string[]) {
     return out;
   }
 
-  return { root, skipped, text, entries, markdownIn, skillsIn, rel };
+  /**
+   * Hermes skills: `skills/<name>/SKILL.md` and loose `skills/<name>.md` as above, plus the category folders
+   * Hermes groups them in, `skills/<category>/<name>/SKILL.md` (one level). A name seen twice gets its category.
+   */
+  async function nestedSkillsIn(dir: string): Promise<ImportedFile[]> {
+    const { files: loose, dirs } = await entries(dir);
+    const out: ImportedFile[] = [];
+    const taken = new Set<string>();
+    const add = (name: string, value: string, category?: string) => {
+      let unique = name;
+      if (taken.has(unique.toLowerCase()) && category) unique = `${category}-${name}`;
+      for (let n = 2; taken.has(unique.toLowerCase()); n++) unique = `${name}-${n}`;
+      taken.add(unique.toLowerCase());
+      out.push({ name: unique, text: value });
+    };
+    for (const name of dirs) {
+      const own = await text(path.join(dir, name, "SKILL.md"));
+      if (own !== null) { add(name, own); continue; }
+      for (const inner of (await entries(path.join(dir, name))).dirs) {
+        const value = await text(path.join(dir, name, inner, "SKILL.md"));
+        if (value !== null) add(inner, value, name);
+      }
+    }
+    for (const name of loose.filter((n) => /\.md$/i.test(n))) {
+      const value = await text(path.join(dir, name));
+      if (value !== null) add(name.replace(/\.md$/i, ""), value);
+    }
+    return out;
+  }
+
+  return { root, skipped, text, entries, markdownIn, skillsIn, nestedSkillsIn, rel };
 }
 
 /** A name from `IDENTITY.md` (`Name: …` or a `# heading`), else the fallback. */
@@ -241,47 +278,71 @@ export async function previewOpenClaw(rawRoot: string, allowedRoots: readonly st
 }
 
 /**
- * Kinbot keeps one folder per Bot under `bots/` (or straight under the root): `bot.json` / `kin.json` for its
- * name and color, `instructions.md` / `INSTRUCTIONS.md` / `SOUL.md` for what it does, and `memory/` or `MEMORY.md`.
+ * Hermes Agent keeps one agent per home: `~/.hermes` itself, and each profile under `~/.hermes/profiles/<name>/`
+ * (same layout). Each one with something to bring becomes a Bot: `SOUL.md` (plus `IDENTITY.md` / `PERSONA.md`)
+ * is its instructions; `memories/` (current Hermes), a root `MEMORY.md` / `USER.md` (older Hermes) and `memory/`
+ * are its memory, each file once; `skills/` (with Hermes' category folders) are its skills. The folder picked can
+ * also be one profile. `.env`, `auth.json`, `config.yaml`, `state.db` and the like are never read.
  */
-export async function previewKinbot(rawRoot: string, allowedRoots: readonly string[] = [os.homedir()]): Promise<WorkspacePreview> {
+export async function previewHermes(rawRoot: string, allowedRoots: readonly string[] = [os.homedir()]): Promise<WorkspacePreview> {
   const fs = await openRoot(rawRoot, allowedRoots);
-  const botsDir = (await fs.entries(path.join(fs.root, "bots"))).dirs.length ? path.join(fs.root, "bots") : fs.root;
-  const { dirs } = await fs.entries(botsDir);
   const bots: ImportedBotDraft[] = [];
-  for (const dirName of dirs) {
-    if (bots.length >= IMPORT_LIMITS.bots) { fs.skipped.push({ path: fs.rel(path.join(botsDir, dirName)), reason: "limit" }); continue; }
-    if (botsDir === fs.root && (dirName === "memory" || dirName === "skills")) continue;
-    const dir = path.join(botsDir, dirName);
-    let meta: Record<string, unknown> = {};
-    for (const file of ["bot.json", "kin.json"]) {
-      const raw = await fs.text(path.join(dir, file));
-      if (raw === null) continue;
-      try { const parsed: unknown = JSON.parse(raw); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) meta = parsed as Record<string, unknown>; } catch { /* not JSON */ }
-      break;
+
+  async function hermesBot(dir: string, fallbackName: string): Promise<ImportedBotDraft | null> {
+    const at = (...parts: string[]) => path.join(dir, ...parts);
+    const soul = await fs.text(at("SOUL.md"));
+    const identity = await fs.text(at("IDENTITY.md"));
+    const persona = await fs.text(at("PERSONA.md"));
+    const memory: ImportedFile[] = [];
+    const texts = new Map<string, Set<string>>();
+    const names = new Set<string>();
+    const addMemory = (file: ImportedFile, from: string) => {
+      // The same file kept in two places (Hermes moved MEMORY.md / USER.md into memories/): each text once,
+      // and a different copy is kept beside it under a free name instead of overwriting it.
+      const seen = texts.get(file.name.toLowerCase()) ?? new Set<string>();
+      texts.set(file.name.toLowerCase(), seen);
+      if (seen.has(file.text.trim())) return;
+      seen.add(file.text.trim());
+      let name = file.name;
+      for (let n = 1; names.has(name.toLowerCase()); n++) name = file.name.replace(/(\.[^.]+)?$/, (ext) => `-${from}${n > 1 ? `-${n}` : ""}${ext}`);
+      names.add(name.toLowerCase());
+      memory.push({ name, text: file.text });
+    };
+    for (const file of await fs.markdownIn(at("memories"))) addMemory(file, "memories");
+    for (const name of ["MEMORY.md", "USER.md"]) {
+      const value = await fs.text(at(name));
+      if (value !== null) addMemory({ name, text: value }, "root");
     }
-    let instructions = "";
-    for (const file of ["instructions.md", "INSTRUCTIONS.md", "SOUL.md", "AGENTS.md"]) {
-      const value = await fs.text(path.join(dir, file));
-      if (value !== null) { instructions = join(instructions, value); break; }
-    }
-    if (!instructions && typeof meta.instructions === "string") instructions = meta.instructions.slice(0, IMPORT_LIMITS.fileBytes);
-    const memoryFile = await fs.text(path.join(dir, "MEMORY.md"));
-    const memory = [...(memoryFile !== null ? [{ name: "MEMORY.md", text: memoryFile }] : []), ...(await fs.markdownIn(path.join(dir, "memory")))];
-    const skills = await fs.skillsIn(path.join(dir, "skills"));
-    if (!instructions && !memory.length && !skills.length && !Object.keys(meta).length) continue;
-    const name = typeof meta.name === "string" && meta.name.trim() ? meta.name.trim().slice(0, 60) : dirName.slice(0, 60);
-    const color = typeof meta.color === "string" && /^(#[0-9a-f]{6}|[a-z]{3,20})$/i.test(meta.color) ? meta.color : null;
-    bots.push({ key: fs.rel(dir), name, instructions, memory, skills, color });
+    for (const file of await fs.markdownIn(at("memory"))) addMemory(file, "memory");
+    const skills = await fs.nestedSkillsIn(at("skills"));
+    const instructions = join(soul, identity ? `## Identity\n\n${identity}` : null, persona ? `## Persona\n\n${persona}` : null);
+    if (!instructions && !memory.length && !skills.length) return null;
+    const name = nameFromIdentity(identity, fallbackName.slice(0, 60));
+    return { key: fs.rel(dir), name, instructions, memory, skills, color: null };
   }
-  return { source: "kinbot", root: fs.root, bots, skipped: uniqueSkips(fs.skipped) };
+
+  // The home itself: "Hermes", or the profile's name when the folder picked is one profile. Picking the
+  // `profiles` folder itself imports each profile in it.
+  const pickedProfiles = path.basename(fs.root) === "profiles";
+  if (!pickedProfiles) {
+    const inProfiles = path.basename(path.dirname(fs.root)) === "profiles";
+    const home = await hermesBot(fs.root, inProfiles ? path.basename(fs.root) : "Hermes");
+    if (home) bots.push(home);
+  }
+  const profiles = pickedProfiles ? fs.root : path.join(fs.root, "profiles");
+  for (const name of (await fs.entries(profiles)).dirs) {
+    if (bots.length >= IMPORT_LIMITS.bots) { fs.skipped.push({ path: fs.rel(path.join(profiles, name)), reason: "limit" }); continue; }
+    const bot = await hermesBot(path.join(profiles, name), name);
+    if (bot) bots.push(bot);
+  }
+  return { source: "hermes", root: fs.root, bots, skipped: uniqueSkips(fs.skipped) };
 }
 
 export function previewWorkspace(source: WorkspaceSource, root?: string, allowedRoots?: readonly string[]) {
   const typed = root?.trim();
   // `~/…` as people type it: the gateway's home folder.
   const target = !typed ? defaultWorkspaceRoot(source) : typed === "~" || /^~[\\/]/.test(typed) ? path.join(os.homedir(), typed.slice(1)) : typed;
-  return source === "openclaw" ? previewOpenClaw(target, allowedRoots) : previewKinbot(target, allowedRoots);
+  return source === "openclaw" ? previewOpenClaw(target, allowedRoots) : previewHermes(target, allowedRoots);
 }
 
 /** What the gateway does with each picked Bot. Injected, so this module never knows the Bot store. */

@@ -292,6 +292,8 @@ export type Provider = {
   auth?: ProviderAuth;
   message?: string;
   models: ProviderModel[];
+  /** False when the provider can't roll a conversation back (T3 Code hides Revert for it). */
+  supportsConversationRollback?: boolean;
 };
 
 /** Per provider instance, from T3's `server.getConfig().settings.providerModelPreferences`. */

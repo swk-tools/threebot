@@ -13,7 +13,7 @@ import {
   stripBotPolicyFields,
 } from "./bot-policy.mts";
 
-test("gateway-owned bot policy blocks privilege escalation from bot-edited .bot/bot.json (Kinbot #197)", async () => {
+test("gateway-owned bot policy blocks privilege escalation from bot-edited .bot/bot.json", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "threebot-bot-policy-"));
   const botsRoot = path.join(dir, "bots");
   const policyFile = path.join(dir, "bot-policies.json");

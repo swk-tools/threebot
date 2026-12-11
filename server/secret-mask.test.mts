@@ -64,7 +64,7 @@ test("built-in patterns redact common token formats while preserving safe prefix
   assert.ok(out.includes("https://alice:[REDACTED]@db.example.com/app"));
 });
 
-test("streaming ring-buffer masker never leaks a secret split across any chunk boundary (Kinbot #179)", () => {
+test("streaming ring-buffer masker never leaks a secret split across any chunk boundary", () => {
   const secret = "TOP_SECRET_VALUE_987654321";
   const full = `Before ${secret} middle ${secret} after.`;
 
@@ -131,7 +131,7 @@ test("streaming masker redacts split pattern secrets (GitHub, JWT, PEM) and stay
   assert.equal(bounded.bufferedLength, 0);
 });
 
-test("maskObject redacts across chat deltas, rooms, routine history, search results, push payloads, and cycles (Kinbot #180)", () => {
+test("maskObject redacts across chat deltas, rooms, routine history, search results, push payloads, and cycles", () => {
   const secret = "vault-super-secret-2026";
   const created = new Date("2026-12-01T00:00:00Z");
   const rawBytes = new Uint8Array([1, 2, 3]);

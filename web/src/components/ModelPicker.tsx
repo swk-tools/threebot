@@ -14,7 +14,7 @@ import {
   replaceDescriptorCurrentValue,
   selectionForModel,
 } from "../lib/modelTraits";
-import type { ModelSelection, Provider, ProviderModel } from "../lib/types";
+import type { ModelSelection, Provider, ProviderModel, ProviderModelPreferences } from "../lib/types";
 import { refreshProviders, useApp } from "../store";
 import { AddProviderButton } from "./AddProviderButton";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -22,7 +22,7 @@ import { Modal, Pill, Switch } from "./ui";
 
 const FAVORITES_KEY = "threebot:favorite-models";
 
-function readFavoriteKeys(): Set<string> {
+export function readFavoriteKeys(): Set<string> {
   try {
     const raw = localStorage.getItem(FAVORITES_KEY);
     if (!raw) return new Set();
@@ -33,7 +33,7 @@ function readFavoriteKeys(): Set<string> {
   }
 }
 
-function writeFavoriteKeys(keys: Set<string>) {
+export function writeFavoriteKeys(keys: Set<string>) {
   try {
     localStorage.setItem(FAVORITES_KEY, JSON.stringify(Array.from(keys)));
   } catch {}
@@ -72,9 +72,11 @@ export type ModelConfirmStep = {
   onConfirm: (selection: ModelSelection) => Promise<void>;
 };
 
-export function ModelPicker({ value, onChange, trigger, triggerRef, triggerClassName, describedBy, title = "Model", note, confirmStep }: {
+export function ModelPicker({ value, onChange, onClose, trigger, triggerRef, triggerClassName, describedBy, title = "Model", note, confirmStep }: {
   value: ModelSelection | null;
   onChange: (selection: ModelSelection) => void;
+  /** Runs when the sheet closes (favorites may have changed). */
+  onClose?: () => void;
   /** Replaces the default trigger. Call `open` to show the sheet. */
   trigger?: (open: () => void) => ReactNode;
   triggerRef?: Ref<HTMLButtonElement>;
@@ -95,16 +97,51 @@ export function ModelPicker({ value, onChange, trigger, triggerRef, triggerClass
         <ChevronRight size={15} className="go" />
       </button>
     )}
-    {open && <ModelSheet providers={providers} value={value} onChange={onChange} onClose={() => setOpen(false)} title={title} note={note} confirmStep={confirmStep} />}
+    {open && <ModelSheet providers={providers} value={value} onChange={onChange} onClose={() => { setOpen(false); onClose?.(); }} title={title} note={note} confirmStep={confirmStep} />}
   </>;
 }
 
-type ListedItem = {
+export type ListedItem = {
   model: ProviderModel;
   instanceId: string;
   driver: string;
   displayName: string;
 };
+
+/** The models a provider tab (or the Favorites tab) lists, ranked by the search when there is one. */
+export function listModelItems(providers: Provider[], preferences: ProviderModelPreferences, activeTab: string, query: string, favorites: Set<string>): ListedItem[] {
+  const isFavorite = (instId: string, slug: string) => favorites.has(`${instId}:${slug}`);
+  if (activeTab === "favorites") {
+    const items: ListedItem[] = [];
+    for (const p of providers) {
+      for (const m of applyModelPreferences(p.models, preferences[p.instanceId])) {
+        if (isFavorite(p.instanceId, m.slug)) items.push({ model: m, instanceId: p.instanceId, driver: p.driver, displayName: p.displayName });
+      }
+    }
+    if (!query.trim()) return items;
+    return rankModelPickerSearch(items, query, (it) => ({
+      driver: it.driver,
+      providerDisplayName: it.displayName,
+      name: it.model.name,
+      shortName: it.model.shortName,
+      subProvider: it.model.subProvider,
+      isFavorite: true,
+    }));
+  }
+  const provider = providers.find((p) => p.instanceId === activeTab) ?? providers[0];
+  const listed = provider ? applyModelPreferences(provider.models, preferences[provider.instanceId]) : [];
+  const ranked = query.trim()
+    ? rankModelPickerSearch(listed, query, (m) => ({
+        driver: provider?.driver ?? "",
+        providerDisplayName: provider?.displayName ?? "",
+        name: m.name,
+        shortName: m.shortName,
+        subProvider: m.subProvider,
+        isFavorite: isFavorite(provider?.instanceId ?? "", m.slug),
+      }))
+    : listed;
+  return ranked.map((m) => ({ model: m, instanceId: provider?.instanceId ?? "", driver: provider?.driver ?? "", displayName: provider?.displayName ?? "" }));
+}
 
 function ModelSheet({ providers, value, onChange, onClose, title, note, confirmStep }: { providers: Provider[]; value: ModelSelection | null; onChange: (selection: ModelSelection) => void; onClose: () => void; title: string; note?: string; confirmStep?: ModelConfirmStep }) {
   const preferences = useApp((s) => s.providerModelPreferences);
@@ -134,46 +171,7 @@ function ModelSheet({ providers, value, onChange, onClose, title, note, confirmS
 
   const isFavorite = (instId: string, slug: string) => favorites.has(`${instId}:${slug}`);
 
-  // Determine items to display
-  let items: ListedItem[] = [];
-  if (activeTab === "favorites") {
-    for (const p of providers) {
-      for (const m of applyModelPreferences(p.models, preferences[p.instanceId])) {
-        if (isFavorite(p.instanceId, m.slug)) {
-          items.push({ model: m, instanceId: p.instanceId, driver: p.driver, displayName: p.displayName });
-        }
-      }
-    }
-    if (query.trim()) {
-      items = rankModelPickerSearch(items, query, (it) => ({
-        driver: it.driver,
-        providerDisplayName: it.displayName,
-        name: it.model.name,
-        shortName: it.model.shortName,
-        subProvider: it.model.subProvider,
-        isFavorite: true,
-      }));
-    }
-  } else {
-    const provider = providers.find((p) => p.instanceId === activeTab) ?? providers[0];
-    const listed = provider ? applyModelPreferences(provider.models, preferences[provider.instanceId]) : [];
-    const ranked = query.trim()
-      ? rankModelPickerSearch(listed, query, (m) => ({
-          driver: provider?.driver ?? "",
-          providerDisplayName: provider?.displayName ?? "",
-          name: m.name,
-          shortName: m.shortName,
-          subProvider: m.subProvider,
-          isFavorite: isFavorite(provider?.instanceId ?? "", m.slug),
-        }))
-      : listed;
-    items = ranked.map((m) => ({
-      model: m,
-      instanceId: provider?.instanceId ?? "",
-      driver: provider?.driver ?? "",
-      displayName: provider?.displayName ?? "",
-    }));
-  }
+  const items = listModelItems(providers, preferences, activeTab, query, favorites);
 
   // Active/selected model for traits
   const currentProvider = providers.find((p) => p.instanceId === value?.instanceId);

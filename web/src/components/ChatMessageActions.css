@@ -11,6 +11,18 @@
 .chat-message-actions:focus-within > .chat-message-action-trigger,
 .chat-message-actions[data-actions-open="true"] > .chat-message-action-trigger { opacity: 1; pointer-events: auto; }
 .chat-message-action-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Revert sits beside the actions trigger on your own messages; on touch it lives in the actions menu. */
+.chat-message-revert-trigger {
+  position: absolute; z-index: 2; top: -20px; right: 36px;
+  display: grid; width: 28px; height: 28px; place-items: center;
+  border: 1px solid var(--border); border-radius: 999px;
+  color: var(--fg-muted); background: var(--bg-elevated);
+  opacity: 0; pointer-events: none;
+}
+.chat-message-revert-trigger:hover { color: var(--fg); }
+.chat-message-actions:hover > .chat-message-revert-trigger,
+.chat-message-actions:focus-within > .chat-message-revert-trigger { opacity: 1; pointer-events: auto; }
+.chat-message-revert-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chat-message-action-menu {
   position: fixed; z-index: 80; width: 224px; max-width: calc(100vw - 16px);
   padding: 4px; border: 1px solid var(--border); border-radius: 14px;
@@ -24,7 +36,7 @@
 .chat-message-action-menu button[role="menuitem"]:focus-visible { background: var(--bg-hover); outline: none; }
 .chat-message-action-menu button:disabled { opacity: .55; }
 .chat-message-action-backdrop, .chat-message-sheet-dismiss { display: none; }
-.chat-message-action-menu, .chat-message-action-trigger,
+.chat-message-action-menu, .chat-message-action-trigger, .chat-message-revert-trigger,
 .chat-message-actions [data-message-body] .code-copy-button,
 .chat-message-actions [data-message-body] .mermaid-toolbar,
 .chat-message-actions [data-message-body] [role="status"],
@@ -40,6 +52,7 @@
 .chat-message-actions[data-side="user"] > .chat-message-copy-feedback { left: auto; right: 4px; }
 @media (hover: none) {
   .chat-message-actions:hover > .chat-message-action-trigger { opacity: 0; pointer-events: none; }
+  .chat-message-revert-trigger { display: none; }
   .chat-message-actions:focus-within > .chat-message-action-trigger,
   .chat-message-actions[data-actions-open="true"] > .chat-message-action-trigger { opacity: 1; pointer-events: auto; }
 }

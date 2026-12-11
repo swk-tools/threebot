@@ -19,7 +19,7 @@ export type { ToolCallSummary };
 
 export type Entry =
   | { kind: "date"; id: string; at: string }
-  | { kind: "user"; id: string; text: string; attachments: any[]; at: string; replyTo: ReplyQuote | null; runId: string | null }
+  | { kind: "user"; id: string; text: string; attachments: any[]; at: string; replyTo: ReplyQuote | null; runId: string | null; messageId?: string }
   | { kind: "thread-report"; id: string; at: string; title: string; summary: string; text: string; sender: ReportSender | null }
   | { kind: "bot"; id: string; text: string; at: string; streaming: boolean; attachments: any[]; runId: string | null }
   | { kind: "voice-call"; id: string; seconds: number; at: string }
@@ -256,7 +256,7 @@ export function buildEntries(items: TurnItem[], ctx: Ctx): Entry[] {
           .replace(/!\[[^\]]*\]\(t3-context:\/\/[^)]*\)/g, "")
           .replace(/^Ultrathink:\s*/i, "")
           .trim());
-        out.push({ kind: "user", id: i.id, text, attachments: i.attachments ?? [], at, replyTo: quote, runId: i.runId });
+        out.push({ kind: "user", id: i.id, text, attachments: i.attachments ?? [], at, replyTo: quote, runId: i.runId, ...(typeof i.messageId === "string" && i.messageId ? { messageId: i.messageId } : {}) });
         break;
       }
       case "assistant_message": {

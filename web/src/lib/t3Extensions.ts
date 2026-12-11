@@ -103,7 +103,7 @@ export type AgentSession = { id: string; agent: string; title: string; workspace
 export type AcpRegistryProvider = { id: string; name: string; description: string; enabled: boolean; installed: boolean };
 export type ImportedFile = { name: string; text: string };
 export type ImportedBotDraft = { key: string; name: string; instructions: string; memory: ImportedFile[]; skills: ImportedFile[]; color: string | null };
-export type WorkspaceSource = "openclaw" | "kinbot";
+export type WorkspaceSource = "openclaw" | "hermes";
 export type WorkspacePreview = { source: WorkspaceSource; root: string; bots: ImportedBotDraft[]; skipped: Array<{ path: string; reason: string }> };
 type Maybe<K extends string, T> = { supported: boolean } & { [key in K]: T | null };
 

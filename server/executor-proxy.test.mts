@@ -72,7 +72,7 @@ test("executorProxyMcpDefinition never exposes the real Executor secret", () => 
   assert.doesNotMatch(JSON.stringify(def), new RegExp(REAL_SECRET));
 });
 
-test("/mcp/executor proxies MCP JSON-RPC with short-lived workspace token, injects real secret, and enforces gateway elicitation_mode (Kinbot #174)", async (t) => {
+test("/mcp/executor proxies MCP JSON-RPC with short-lived workspace token, injects real secret, and enforces gateway elicitation_mode", async (t) => {
   const upstream = await startFakeUpstream(t, (_req, res) => {
     res.writeHead(200, {
       "content-type": "application/json",

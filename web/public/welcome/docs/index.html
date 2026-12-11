@@ -31,7 +31,7 @@
       "operatingSystem": "macOS, Linux, Windows, iOS (PWA), Android (PWA)",
       "url": "https://threebot.dev/",
       "downloadUrl": "https://github.com/swk-tools/threebot/releases/latest",
-      "softwareVersion": "0.1.44",
+      "softwareVersion": "0.1.46",
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -207,7 +207,7 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
       <a href="/docs/" aria-current="page">Docs</a>
       <a href="/vs/grok-bot/" class="opt">vs Grok Bot</a>
       <a href="/vs/openclaw/" class="opt">vs OpenClaw</a>
-      <a href="/vs/kinbot/" class="opt">vs KinBot</a>
+      <a href="/hermes/" class="opt">From Hermes</a>
       <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a>
     </div>
     <a class="btn sm" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener">Download</a>
@@ -228,6 +228,7 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
     <a href="#faq">FAQ</a>
     <div class="toc-sep"></div>
     <div class="toc-title">Guides</div>
+    <a href="/docs/migrate-from-hermes/">Migrate from Hermes Agent</a>
     <a href="/docs/mobile-ios/">Mobile Setup — iOS</a>
     <a href="/docs/mobile-android/">Mobile Setup — Android</a>
     <a href="/docs/routines/">Routines</a>
@@ -247,7 +248,7 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
     <a href="/roadmap/">Roadmap</a>
     <a href="/vs/grok-bot/">Threebot vs Grok Bot (full)</a>
     <a href="/vs/openclaw/">Threebot vs OpenClaw (full)</a>
-    <a href="/vs/kinbot/">Threebot vs KinBot (full)</a>
+    <a href="/hermes/">Move from Hermes</a>
     <a href="/llms.txt">llms.txt summary</a>
     <a href="/llms-full.txt">llms-full.txt</a>
     <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub repository</a>
@@ -267,6 +268,16 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
     <section id="guides">
       <h2>All Guides</h2>
       <p>Every guide below is bundled offline with your running Threebot gateway (<code>GET /api/docs</code>) and searchable by your Bots through the read-only <code>threebot_docs</code> MCP tool.</p>
+      <div class="guide-group">
+        <div class="guide-group-title">Getting Started</div>
+        <div class="guide-grid">
+          <a class="guide-card" href="/docs/migrate-from-hermes/">
+            <span class="guide-card-title">Migrate from Hermes Agent</span>
+            <span class="guide-card-summary">Move a Hermes Agent setup (~/.hermes and every ~/.hermes/profiles/&lt;name&gt; profile) into Threebot without losing its soul, memory or skills, and without copying a single secret. Written so a person, a Threebot Bot, your existing Hermes agent, or Claude / Codex can run it end to en…</span>
+            <span class="guide-card-slug">/docs/migrate-from-hermes/</span>
+          </a>
+        </div>
+      </div>
       <div class="guide-group">
         <div class="guide-group-title">Mobile</div>
         <div class="guide-grid">
@@ -307,7 +318,7 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
         <div class="guide-grid">
           <a class="guide-card" href="/docs/catalog-templates/">
             <span class="guide-card-title">MCP Store, Bot Templates &amp; T3 Labs MCP Gateway</span>
-            <span class="guide-card-summary">Extend your Bots safely with curated MCP servers from swk-tools/threebot-catalog, sign in once through T3 Labs MCP Gateway, package and share Bots as threebot-template-v2 templates, and import existing MCP configs, T3 sessions, OpenClaw, or Kinbot setups.</span>
+            <span class="guide-card-summary">Extend your Bots safely with curated MCP servers from swk-tools/threebot-catalog, sign in once through T3 Labs MCP Gateway, package and share Bots as threebot-template-v2 templates, and import existing MCP configs, T3 sessions, OpenClaw workspaces, or Hermes Agent homes.</span>
             <span class="guide-card-slug">/docs/catalog-templates/</span>
           </a>
           <a class="guide-card" href="/docs/mcp/">
@@ -424,8 +435,8 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
       <h3>Threebot vs OpenClaw</h3>
       <p>Both Threebot and OpenClaw are open-source, self-hosted personal AI agent apps. The key architectural difference is that Threebot does not build a separate agent runtime from scratch — it builds directly on <strong>T3 Code</strong>. That gives Threebot immediate access to T3's multi-provider harnesses, delegated worktree threads, headless browser, encrypted secret requests, scheduled tasks, and multi-machine environments, while keeping the Threebot codebase small and focused on the personal-agent experience. Read the full <a href="/vs/openclaw/">Threebot vs OpenClaw</a> comparison.</p>
 
-      <h3>Threebot vs KinBot</h3>
-      <p>KinBot is another open-source, self-hosted agent platform: its own runtime of persistent "Kins" that reach you through chat apps like Telegram, Discord and Signal. Threebot instead runs every Bot as a real T3 Code thread on the subscriptions you already have, and ships a built-in Kinbot importer so your agents' instructions, memory and skills come along. Read the full <a href="/vs/kinbot/">Threebot vs KinBot</a> comparison.</p>
+      <h3>Moving from Hermes Agent</h3>
+      <p>Already running <a href="https://github.com/NousResearch/hermes-agent" rel="noopener">Hermes Agent</a>? The built-in Hermes importer brings your default agent and every <code>~/.hermes/profiles/&lt;name&gt;</code> profile over as Bots, with their <code>SOUL.md</code>, memories and skills, and never reads <code>.env</code> secrets. See <a href="/hermes/">Move from Hermes</a>, or hand <a href="/docs/migrate-from-hermes/">the agent migration guide</a> to your agent.</p>
     </section>
 
     <section id="install">
@@ -474,7 +485,7 @@ npm start</code></pre>
         <li><strong>Persistent Markdown memory &amp; <code>memory_search</code>:</strong> Per-Bot <code>memory/MEMORY.md</code>, topic notes, and shared memory with snapshot budget warnings and ranked search.</li>
         <li><strong>Routines:</strong> Natural-language schedules, quiet <code>(pass)</code> runs, Fallback Model Chains (up to 6 models / 3 provider families), Zero-Token Gate Scripts (<code>T3_GATE_STATE_FILE</code>), progress notes, and inline editing. See <a href="/docs/routines/">Routines</a>.</li>
         <li><strong>Themes &amp; customizability:</strong> Open VSX theme browser, VS Code Theme JSON import, 100 KB sanitized custom CSS, typography/density, per-Bot accent tinting, and Match T3 Code theme. See <a href="/docs/themes/">Themes</a>.</li>
-        <li><strong>MCP Store, T3 Labs MCP Gateway &amp; Templates:</strong> Curated catalog (<code>swk-tools/threebot-catalog</code>), <code>threebot-template-v2</code> sharing, and importers for MCP configs, sessions, OpenClaw, and Kinbot. See <a href="/docs/catalog-templates/">MCP Store &amp; Templates</a>.</li>
+        <li><strong>MCP Store, T3 Labs MCP Gateway &amp; Templates:</strong> Curated catalog (<code>swk-tools/threebot-catalog</code>), <code>threebot-template-v2</code> sharing, and importers for MCP configs, sessions, OpenClaw, and Hermes Agent. See <a href="/docs/catalog-templates/">MCP Store &amp; Templates</a>.</li>
         <li><strong>Encrypted Vault &amp; Connected Apps:</strong> AES-256-GCM Vault filled through T3 secure requests, plus Gmail, Calendar, GitHub, Linear, Slack, Notion, and Stripe via <a href="https://executor.sh/" rel="noopener">Executor</a>.</li>
       </ul>
     </section>
@@ -531,7 +542,7 @@ npm start</code></pre>
 
 <footer class="wrap">
   <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
-  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/vs/kinbot/">vs KinBot</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/hermes/">From Hermes</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
 </footer>
 </body>
 </html>

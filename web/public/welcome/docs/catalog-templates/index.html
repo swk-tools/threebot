@@ -5,14 +5,14 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>MCP Store, Bot Templates &amp; T3 Labs MCP Gateway — Threebot Docs</title>
-<meta name="description" content="Extend your Bots safely with curated MCP servers from swk-tools/threebot-catalog, sign in once through T3 Labs MCP Gateway, package and share Bots as threebot-template-v2 templates, and import existing MCP configs, T3 sessions, OpenClaw, or Kinbot setups." />
+<meta name="description" content="Extend your Bots safely with curated MCP servers from swk-tools/threebot-catalog, sign in once through T3 Labs MCP Gateway, package and share Bots as threebot-template-v2 templates, and import existing MCP configs, T3 sessions, OpenClaw workspaces, or Hermes Agent homes." />
 <meta name="theme-color" content="#0b0a12" />
 <meta name="color-scheme" content="dark" />
 <link rel="canonical" href="https://threebot.dev/docs/catalog-templates/" />
 <link rel="alternate" type="text/plain" title="LLM summary" href="https://threebot.dev/llms.txt" />
 <link rel="alternate" type="text/plain" title="LLM full text" href="https://threebot.dev/llms-full.txt" />
 <meta property="og:title" content="MCP Store, Bot Templates &amp; T3 Labs MCP Gateway — Threebot Docs" />
-<meta property="og:description" content="Extend your Bots safely with curated MCP servers from swk-tools/threebot-catalog, sign in once through T3 Labs MCP Gateway, package and share Bots as threebot-template-v2 templates, and import existing MCP configs, T3 sessions, OpenClaw, or Kinbot setups." />
+<meta property="og:description" content="Extend your Bots safely with curated MCP servers from swk-tools/threebot-catalog, sign in once through T3 Labs MCP Gateway, package and share Bots as threebot-template-v2 templates, and import existing MCP configs, T3 sessions, OpenClaw workspaces, or Hermes Agent homes." />
 <meta property="og:type" content="article" />
 <meta property="og:url" content="https://threebot.dev/docs/catalog-templates/" />
 <meta property="og:image" content="https://threebot.dev/welcome/img/og.png" />
@@ -142,7 +142,7 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
       <a href="/docs/" aria-current="page">Docs</a>
       <a href="/vs/grok-bot/" class="opt">vs Grok Bot</a>
       <a href="/vs/openclaw/" class="opt">vs OpenClaw</a>
-      <a href="/vs/kinbot/" class="opt">vs KinBot</a>
+      <a href="/hermes/" class="opt">From Hermes</a>
       <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a>
     </div>
     <a class="btn sm" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener">Download</a>
@@ -160,10 +160,11 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
     <a class="sub" href="#what-is-never-exported">What Is Never Exported</a>
     <a class="sub" href="#share-as-template">Share as Template</a>
     <a class="sub" href="#create-a-bot-from-a-template">Create a Bot from a Template</a>
-    <a href="#4-importing-mcp-servers-sessions-openclaw-kinbot">4. Importing MCP Servers, Sessions, OpenClaw &amp; Kinbot</a>
+    <a href="#4-importing-mcp-servers-sessions-openclaw-hermes">4. Importing MCP Servers, Sessions, OpenClaw &amp; Hermes</a>
     <div class="toc-sep"></div>
     <div class="toc-title">All guides</div>
     <a href="/docs/">Documentation Hub</a>
+    <a href="/docs/migrate-from-hermes/">Migrate from Hermes Agent</a>
     <a href="/docs/mobile-ios/">Mobile Setup — iOS</a>
     <a href="/docs/mobile-android/">Mobile Setup — Android</a>
     <a href="/docs/routines/">Routines</a>
@@ -183,7 +184,7 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
   <article id="top">
     <div class="eyebrow">Extensions · Threebot Docs</div>
     <h1>MCP Store, Bot Templates &amp; T3 Labs MCP Gateway</h1>
-    <p class="lede">Extend your Bots safely with curated MCP servers from <code>swk-tools/threebot-catalog</code>, sign in once through T3 Labs MCP Gateway, package and share Bots as <code>threebot-template-v2</code> templates, and import existing MCP configs, T3 sessions, OpenClaw, or Kinbot setups.</p>
+    <p class="lede">Extend your Bots safely with curated MCP servers from <code>swk-tools/threebot-catalog</code>, sign in once through T3 Labs MCP Gateway, package and share Bots as <code>threebot-template-v2</code> templates, and import existing MCP configs, T3 sessions, OpenClaw workspaces, or Hermes Agent homes.</p>
     <div class="meta-links">
       <a class="btn" href="https://threebot.dev/catalog/">Browse the Catalog</a>
       <a class="btn soft" href="/docs/">All docs</a>
@@ -212,16 +213,16 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
 <ol><li>Open <strong>Bot Details → Share as Template</strong> (or export as a portable archive).</li><li>Review the sanitized <code>threebot-template-v2</code> preview to verify no personal details appear in the standing instructions or routine prompts.</li><li>Export the <code>.json</code> / <code>.zip</code> template to share with teammates, store in git, or submit a PR to <code>swk-tools/threebot-catalog</code>.</li></ol>
 <h3 id="create-a-bot-from-a-template">Create a Bot from a Template</h3>
 <ol><li>Click <strong>New Bot → From Template</strong> (choose a curated Starter Bot or import a <code>threebot-template-v2</code> file).</li><li>Review the instructions, requested MCP servers, skills, and routines before confirming.</li><li>Threebot creates the Bot folder, writes its standing instructions, registers any selected skills/routines, and links its T3 project automatically.</li></ol>
-<h2 id="4-importing-mcp-servers-sessions-openclaw-kinbot">4. Importing MCP Servers, Sessions, OpenClaw &amp; Kinbot</h2>
+<h2 id="4-importing-mcp-servers-sessions-openclaw-hermes">4. Importing MCP Servers, Sessions, OpenClaw &amp; Hermes</h2>
 <p>Open <strong>Settings → Import</strong> (or the onboarding wizard) to bring existing setups into Threebot without starting from scratch:</p>
-<ul><li><strong>Import MCP servers:</strong> Scan and import server entries from Claude Code (<code>.mcp.json</code>, <code>~/.claude.json</code>), Codex (<code>~/.codex/config.toml</code>), Cursor, or pasted MCP JSON into T3 Code&#39;s managed MCP settings. Credential-like environment variables and headers are automatically flagged sensitive so T3 moves them into its write-only secret store.</li><li><strong>Import existing T3 projects &amp; sessions:</strong> Choose <strong>Make a Bot from an existing project</strong> to adopt any local or remote T3 Code project. Your repository stays clean — Threebot stores Bot metadata, instructions, and memory inside <code>.bot/</code> and hides them via <code>.git/info/exclude</code> without touching <code>.gitignore</code>.</li><li><strong>Import from OpenClaw:</strong> Bring an OpenClaw agent into Threebot by importing its workspace persona (<code>SOUL.md</code> / <code>AGENTS.md</code>), Markdown memory files, and skills into a new Bot folder under <code>~/.threebot/bots/&lt;slug&gt;</code>. Your Bot keeps its knowledge while running natively as a T3 Code thread with T3&#39;s providers, browser, Vault, and linked machines.</li><li><strong>Import from Kinbot:</strong> Import Kinbot agent definitions, standing instructions, and Markdown notes through the importer wizard directly into Threebot&#39;s folder layout (<code>bot.json</code>, <code>AGENTS.md</code> standing instructions, and <code>memory/MEMORY.md</code>).</li></ul>
+<ul><li><strong>Import MCP servers:</strong> Scan and import server entries from Claude Code (<code>.mcp.json</code>, <code>~/.claude.json</code>), Codex (<code>~/.codex/config.toml</code>), Cursor, or pasted MCP JSON into T3 Code&#39;s managed MCP settings. Credential-like environment variables and headers are automatically flagged sensitive so T3 moves them into its write-only secret store.</li><li><strong>Import existing T3 projects &amp; sessions:</strong> Choose <strong>Make a Bot from an existing project</strong> to adopt any local or remote T3 Code project. Your repository stays clean — Threebot stores Bot metadata, instructions, and memory inside <code>.bot/</code> and hides them via <code>.git/info/exclude</code> without touching <code>.gitignore</code>.</li><li><strong>Import from OpenClaw:</strong> Bring an OpenClaw agent into Threebot by importing its workspace persona (<code>SOUL.md</code> / <code>AGENTS.md</code>), Markdown memory files, and skills into a new Bot folder under <code>~/.threebot/bots/&lt;slug&gt;</code>. Your Bot keeps its knowledge while running natively as a T3 Code thread with T3&#39;s providers, browser, Vault, and linked machines.</li><li><strong>Import from Hermes Agent:</strong> Point the <strong>Hermes</strong> tab at <code>~/.hermes</code> to bring your default Hermes agent and every <code>~/.hermes/profiles/&lt;name&gt;</code> profile over as Bots: <code>SOUL.md</code> becomes standing instructions, <code>memories/MEMORY.md</code> and <code>USER.md</code> become memory, and <code>skills/</code> (including category folders) become skills. <code>.env</code>, <code>auth.json</code> and other secrets are never read. For cron jobs, MCP servers and secrets, follow <a href="/docs/migrate-from-hermes/">Migrate from Hermes Agent</a>.</li></ul>
     </div>
   </article>
 </main>
 
 <footer class="wrap">
   <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
-  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/vs/kinbot/">vs KinBot</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/hermes/">From Hermes</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
 </footer>
 </body>
 </html>

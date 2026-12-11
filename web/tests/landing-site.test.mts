@@ -23,9 +23,9 @@ const PAGES: Record<string, string> = {
   'https://threebot.dev/catalog/': 'catalog/index.html',
   'https://threebot.dev/vs/grok-bot/': 'vs/grok-bot/index.html',
   'https://threebot.dev/vs/openclaw/': 'vs/openclaw/index.html',
-  'https://threebot.dev/vs/kinbot/': 'vs/kinbot/index.html',
+  'https://threebot.dev/hermes/': 'hermes/index.html',
 };
-const VS_PAGES = ['vs/grok-bot/index.html', 'vs/openclaw/index.html', 'vs/kinbot/index.html'];
+const VS_PAGES = ['vs/grok-bot/index.html', 'vs/openclaw/index.html'];
 const RELEASES = 'https://github.com/swk-tools/threebot/releases/latest';
 const SOURCE = 'https://github.com/swk-tools/threebot';
 
@@ -84,18 +84,19 @@ test('the comparison pages carry an app and an FAQ, and are linked from the land
     has(read(page), /href="(https:\/\/threebot\.dev)?\/catalog\/"/, page);
     has(read(page), /href="(https:\/\/threebot\.dev)?\/vs\/grok-bot\/"/, page);
     has(read(page), /href="(https:\/\/threebot\.dev)?\/vs\/openclaw\/"/, page);
-    has(read(page), /href="(https:\/\/threebot\.dev)?\/vs\/kinbot\/"/, page);
+    has(read(page), /href="(https:\/\/threebot\.dev)?\/hermes\/"/, page);
     has(read(page), /href="(https:\/\/threebot\.dev)?\/roadmap\/"/, page);
   }
   // The landing page's #compare section links every comparison page from its .vs-links bar.
   const vsLinks = read('index.html').match(/<p class="vs-links[^"]*">([\s\S]*?)<\/p>/)?.[1] ?? '';
-  for (const slug of ['grok-bot', 'openclaw', 'kinbot']) has(vsLinks, new RegExp(`href="https://threebot\\.dev/vs/${slug}/"`), `.vs-links ${slug}`);
+  for (const slug of ['grok-bot', 'openclaw']) has(vsLinks, new RegExp(`href="https://threebot\\.dev/vs/${slug}/"`), `.vs-links ${slug}`);
   // Each comparison page links the other two, in its footer and its closing "See also".
   for (const page of VS_PAGES) {
     const html = read(page);
     const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? '';
     const see = html.match(/<p class="see">([\s\S]*?)<\/p>/)?.[1] ?? '';
-    for (const slug of ['grok-bot', 'openclaw', 'kinbot']) {
+    has(footer, /href="\/hermes\/"/, `${page} footer links /hermes/`);
+    for (const slug of ['grok-bot', 'openclaw']) {
       if (page === `vs/${slug}/index.html`) continue;
       has(footer, new RegExp(`href="/vs/${slug}/"`), `${page} footer links /vs/${slug}/`);
       has(see, new RegExp(`href="/vs/${slug}/"`), `${page} see-also links /vs/${slug}/`);
@@ -123,15 +124,26 @@ test('the comparison tables describe Threebot v0.1.43 and stay honest', () => {
     lacks(html, /install\.sh \| sh &amp;&amp; threebot up|install\.ps1 \| iex; threebot up/, `${page} one-command install`);
     lacks(html, /trash|terrible|worse than/i, `${page} stays neutral`);
   }
-  const kinbot = read('vs/kinbot/index.html');
-  has(kinbot, /Kinbot importer/, 'the KinBot page names the built-in importer');
-  has(kinbot, /Import from existing agents/, 'and where to find it');
-  has(kinbot, /AGPL-3\.0/, 'KinBot license');
-  has(kinbot, /Telegram, Discord, Slack, WhatsApp, Signal and Matrix/, 'KinBot channels');
-  has(kinbot, /archived[\s\S]{0,120}Hivekeep/, 'notes that KinBot continues as Hivekeep');
-  has(kinbot, /\$0 markup/, '$0 markup');
-  has(kinbot, /Claude, Codex, Gemini, Cursor, Grok, Pi or local models through Ollama/, 'runs on T3 Code providers');
-  has(kinbot, /<link rel="stylesheet" href="\/vs\/vs\.css" \/>/, 'shares the comparison pages\' design system');
+});
+
+test('the Hermes page is a short migration guide: install, import, hand it to your agent, and what moves over', () => {
+  const html = read('hermes/index.html');
+  has(html, /<link rel="stylesheet" href="\/vs\/vs\.css" \/>/, 'shares the comparison pages\' design system');
+  has(html, /<h1>Move from Hermes to Threebot\./, 'hero title');
+  const hero = html.match(/<div class="cta">([\s\S]*?)<\/div>/)?.[1] ?? '';
+  has(hero, /href="#install"[^>]*>[\s\S]*?Install Threebot/, 'hero Install CTA');
+  has(hero, /href="\/docs\/migrate-from-hermes\/"[^>]*>[\s\S]*?Agent migration guide/, 'hero agent guide CTA');
+  has(html, /<code>curl -fsSL https:\/\/threebot\.dev\/install\.sh \| sh<\/code>/, 'one-line install');
+  has(html, new RegExp(`href="${RELEASES}"[^>]*>Threebot-Setup\\.exe`), 'Windows installer link');
+  has(html, /Import from agents<\/b> and pick the <b>Hermes<\/b> tab/, 'where the importer lives');
+  // The copy-prompt box: one click, and the prompt points the agent at the guide and keeps secrets out.
+  has(html, /data-copy-prompt hidden>Copy prompt for your Hermes agent<\/button>/, 'copy prompt button');
+  const prompt = html.match(/<code id="hermes-prompt">([\s\S]*?)<\/code>/)?.[1] ?? '';
+  for (const part of [/https:\/\/threebot\.dev\/docs\/migrate-from-hermes\//, /llms-full\.txt/, /profiles/, /cron jobs -&gt; Threebot Routines/, /mcp_servers/, /Never print, copy or summarize \.env/, /Vault/]) has(prompt, part, 'prompt');
+  const rows = [...(html.match(/<table>([\s\S]*?)<\/table>/)?.[1] ?? '').matchAll(/<tr><th scope="row">([\s\S]*?)<\/th>/g)].map((m) => m[1]);
+  assert.ok(rows.length >= 6 && rows.length <= 7, `${rows.length} rows in What moves over`);
+  for (const item of ['SOUL.md', 'MEMORY.md', 'USER.md', 'skills/', 'profiles/', 'cron/jobs.json', 'mcp_servers', '.env']) assert.ok(rows.join(' ').includes(item), `What moves over names ${item}`);
+  has(html, /"@type": "HowTo"/, 'HowTo structured data');
 });
 
 test('the landing page ships an interactive Model Picker with latest Claude, Codex, Gemini and Meta models', () => {
@@ -276,7 +288,7 @@ test('the catalog page browses connectors and templates and submits through GitH
 // Pages whose nav must surface Catalog, Roadmap and Docs on phones, with the CSS that styles their nav.
 const NAV_PAGES: Record<string, string> = {
   'index.html': 'index.html', 'roadmap/index.html': 'roadmap/index.html', 'catalog/index.html': 'catalog/index.html',
-  'vs/grok-bot/index.html': 'vs/vs.css', 'vs/openclaw/index.html': 'vs/vs.css', 'vs/kinbot/index.html': 'vs/vs.css',
+  'vs/grok-bot/index.html': 'vs/vs.css', 'vs/openclaw/index.html': 'vs/vs.css', 'hermes/index.html': 'vs/vs.css',
   'docs/index.html': 'docs/index.html', 'docs/catalog-templates/index.html': 'docs/catalog-templates/index.html',
 };
 test('every page links Catalog, Roadmap and Docs in its nav and keeps them on phones (no hidden nav at 760px)', () => {
@@ -305,10 +317,16 @@ test('llms.txt and llms-full.txt document the catalog directory, its source repo
   for (const file of ['llms.txt', 'llms-full.txt']) {
     has(read(file), /https:\/\/threebot\.dev\/catalog\//, file);
     has(read(file), /swk-tools\/threebot-catalog/, file);
-    for (const slug of ['grok-bot', 'openclaw', 'kinbot']) has(read(file), new RegExp(`https://threebot\\.dev/vs/${slug}/`), `${file} ${slug}`);
+    for (const slug of ['grok-bot', 'openclaw']) has(read(file), new RegExp(`https://threebot\\.dev/vs/${slug}/`), `${file} ${slug}`);
   }
-  has(read('llms-full.txt'), /### Threebot vs KinBot[\s\S]*?\| License \| MIT \| Open source \(AGPL-3\.0\) \|/, 'llms-full.txt KinBot table');
-  has(read('llms-full.txt'), /\*\*Is Threebot a KinBot alternative\?\*\*/, 'llms-full.txt KinBot FAQ');
+  for (const file of ['llms.txt', 'llms-full.txt']) {
+    has(read(file), /https:\/\/threebot\.dev\/hermes\//, `${file} links the Hermes page`);
+    has(read(file), /https:\/\/threebot\.dev\/docs\/migrate-from-hermes\//, `${file} links the Hermes agent guide`);
+  }
+  has(read('llms.txt'), /## Migration\r?\n\r?\n- \[Move from Hermes to Threebot\]/, 'llms.txt Migration section');
+  has(read('llms-full.txt'), /### Moving from Hermes Agent[\s\S]*?never read/, 'llms-full.txt Hermes section');
+  has(read('llms-full.txt'), /\*\*Can I move from Hermes Agent to Threebot\?\*\*/, 'llms-full.txt Hermes FAQ');
+  has(read('llms-full.txt'), /# Migrate from Hermes Agent[\s\S]*?request_secret/, 'llms-full.txt carries the whole agent guide');
 });
 
 test('catalog cards deep-link and copy a shareable link, and ?submit= lands in the Submit form with a paste box', () => {
@@ -344,6 +362,7 @@ test('the deploy workflow publishes the pages, the llms files and both installer
   const workflow = readFileSync(repo + '.github/workflows/landing.yml', 'utf8');
   for (const line of [
     'cp -R web/public/welcome/vs _site/vs',
+    'cp -R web/public/welcome/hermes _site/hermes',
     'cp -R web/public/welcome/docs _site/docs',
     'cp -R web/public/welcome/roadmap _site/roadmap',
     'cp -R web/public/welcome/catalog _site/catalog',
@@ -355,6 +374,7 @@ test('the deploy workflow publishes the pages, the llms files and both installer
   ]) assert.ok(workflow.includes(line), line);
   assert.match(workflow, /_site\/vs\/\*\/index\.html/, 'the release version is written into the comparison pages too');
   assert.match(workflow, /<small class=\\"ver\\">v\$version<\/small>[^\n]*_site\/vs\/\*\/index\.html/, 'the comparison tables carry the latest release label');
+  assert.match(workflow, /softwareVersion[^\n]*_site\/hermes\/index\.html _site\/welcome\/hermes\/index\.html/, 'the release version is written into the Hermes page too');
   assert.match(workflow, /_site\/roadmap\/index\.html/, 'the release version and stars are written into the roadmap page too');
   assert.match(workflow, /data-star-count/, 'the live star count is written into the landing page on deploy');
   assert.match(workflow, /sed -i "s\|\\"softwareVersion\\"[^\n]*_site\/catalog\/index\.html _site\/welcome\/catalog\/index\.html/, 'the release version is written into the catalog page');

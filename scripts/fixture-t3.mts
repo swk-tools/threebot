@@ -229,6 +229,25 @@ export async function startFakeT3(root: string, port = 0, { scenario = 'basic', 
   const work = scenario === 'work' ? seedWork({ threads, items, runs, model: MODEL, routineDelegated: links?.some((link) => link.tasks?.some((task) => task.parentThreadId === 'thread-work-routine')) }) : null;
   const mcp = scenario === 'mcp' ? seedMcp({ projects, items, stamp: STAMP }) : null;
   const interactions: FixtureInteractions | null = scenario === 'interactions' ? seedInteractions({ threads, items, stamp: STAMP }) : landing ? landingInteractions! : latest ?? avatars ?? work ?? mcp;
+  // Revert: one Bot conversation as three finished turns with T3 checkpoints after each, so a
+  // message can be reverted. Rollback runs as T3 Code's does; restoring files in a Bot's shared
+  // workspace fails the way T3 refuses it.
+  const checkpoints = new Map<string, { id: string; scopeId: string; ordinalWithinScope: number; appRunOrdinal: number | null; status: string; files: { path: string; additions: number; deletions: number }[] }[]>();
+  if (scenario === 'revert') {
+    const id = 'thread-alpha';
+    const turns = [
+      ['Draft a short welcome note for the team.', 'Here is a short welcome note: "Welcome aboard! We are glad you are here."'],
+      ['Make it frendlier and add an emoji.', 'Done: "Welcome aboard! 👋 We are so glad you are here."'],
+      ['Now translate it to Spanish.', '"¡Bienvenido a bordo! 👋 Nos alegra mucho que estés aquí."'],
+    ];
+    items.set(id, turns.flatMap(([ask, answer], index) => [
+      item(id, index * 2 + 1, 'user_message', { messageId: `${id}-message-${index + 1}`, text: ask, runId: `${id}-run-${index + 1}`, createdBy: 'user', creationSource: 'web', inputIntent: 'turn_start', attachments: [] }),
+      item(id, index * 2 + 2, 'assistant_message', { text: answer, runId: `${id}-run-${index + 1}` }),
+    ]));
+    runs.set(id, turns.map((_, index) => ({ id: `${id}-run-${index + 1}`, userMessageId: `${id}-message-${index + 1}`, ordinal: index + 1, status: 'completed', requestedAt: STAMP, startedAt: STAMP, completedAt: STAMP, modelSelection: MODEL })));
+    checkpoints.set(id, [null, 1, 2, 3].map((appRunOrdinal, index) => ({ id: `${id}-checkpoint-${index}`, scopeId: `${id}-scope`, ordinalWithinScope: index, appRunOrdinal, status: 'ready',
+      files: appRunOrdinal ? [{ path: `notes/welcome-v${appRunOrdinal}.md`, additions: 3, deletions: 1 }, { path: 'memory/MEMORY.md', additions: 1, deletions: 0 }] : [] })));
+  }
   const receipts = new Map<string, { sequence: number }>();
   // Labs → Thread groups: undefined is a T3 Code from before it (no setting, no command).
   const threadGroupsEnabled = groupPeer ? groupPeer.threadGroupsEnabled : latest ? true : undefined;
@@ -247,7 +266,7 @@ export async function startFakeT3(root: string, port = 0, { scenario = 'basic', 
   const subagents = (threadId: string) => [...remoteTasks(threadId), ...(work?.subagents.get(threadId) ?? [])];
   const shellSnapshot = (omitIdleSubagents?: boolean) => ({ projects, threads: threads.filter((thread) =>
     !thread.archivedAt && !(work && omitIdleSubagents && thread.lineage.relationshipToParent === 'subagent' && thread.status === 'idle')) });
-  const projection = (threadId: string) => ({ ...(subagents(threadId).length ? { subagents: subagents(threadId) } : {}), thread: threads.find((thread) => thread.id === threadId), turnItems: items.get(threadId) ?? [], messages: (items.get(threadId) ?? []).filter((item) => item.type === 'user_message').map((item) => ({ id: item.messageId ?? item.id, threadId, role: 'user', text: item.text, attachments: item.attachments ?? [], createdBy: item.createdBy, creationSource: item.creationSource, runId: item.runId, scheduledTaskId: item.scheduledTaskId })), runs: runs.get(threadId) ?? [], runtimeRequests: interactions?.requests.get(threadId) ?? [], ...(latest?.usage.get(threadId) ?? {}) });
+  const projection = (threadId: string) => ({ ...(subagents(threadId).length ? { subagents: subagents(threadId) } : {}), thread: threads.find((thread) => thread.id === threadId), turnItems: items.get(threadId) ?? [], messages: (items.get(threadId) ?? []).filter((item) => item.type === 'user_message').map((item) => ({ id: item.messageId ?? item.id, threadId, role: 'user', text: item.text, attachments: item.attachments ?? [], createdBy: item.createdBy, creationSource: item.creationSource, runId: item.runId, scheduledTaskId: item.scheduledTaskId })), runs: runs.get(threadId) ?? [], runtimeRequests: interactions?.requests.get(threadId) ?? [], ...(checkpoints.has(threadId) ? { checkpoints: checkpoints.get(threadId) } : {}), ...(latest?.usage.get(threadId) ?? {}) });
   const chunk = (ws: FixtureSocket, id: string, value: unknown) => ws.send(JSON.stringify({ _tag: 'Chunk', requestId: id, values: [value] }));
   const exit = (ws: FixtureSocket, id: string, value: unknown) => ws.send(JSON.stringify({ _tag: 'Exit', requestId: id, exit: { _tag: 'Success', value } }));
   const fail = (ws: FixtureSocket, id: string, message: string) => ws.send(JSON.stringify({ _tag: 'Exit', requestId: id,
@@ -495,6 +514,27 @@ export async function startFakeT3(root: string, port = 0, { scenario = 'basic', 
           if (typeof payload.archived === 'boolean') project.archivedAt = payload.archived ? (project.archivedAt ?? new Date().toISOString()) : null;
           publish();
           return exit(ws, id, { sequence: ++sequence });
+        }
+        if (tag === 'orchestration.getTurnDiff' && checkpoints.has(payload.threadId)) {
+          const changed = checkpoints.get(payload.threadId)!.filter((cp) => (cp.appRunOrdinal ?? 0) > payload.fromTurnCount && (cp.appRunOrdinal ?? 0) <= payload.toTurnCount).flatMap((cp) => cp.files.map((file) => file.path));
+          return exit(ws, id, { diff: [...new Set(changed)].map((file) => `diff --git a/${file} b/${file}\n+fixture\n`).join('') });
+        }
+        if (tag === 'orchestration.dispatchCommand' && payload.type === 'checkpoint.rollback' && checkpoints.has(payload.threadId)) {
+          const thread = threads.find((t) => t.id === payload.threadId) as FixtureThread & { rollbackFailure?: unknown };
+          const target = checkpoints.get(payload.threadId)!.find((cp) => cp.id === payload.checkpointId && cp.scopeId === payload.scopeId && cp.status === 'ready');
+          if (!thread || !target) return fail(ws, id, 'Unknown fixture checkpoint');
+          exit(ws, id, { sequence: ++sequence });
+          setTimeout(() => {
+            if (payload.restoreFiles !== false) thread.rollbackFailure = { requestId: payload.commandId, message: "Files can't be restored here: this workspace is shared with other threads." };
+            else {
+              delete thread.rollbackFailure;
+              const now = new Date().toISOString();
+              for (const run of runs.get(thread.id) ?? []) if (run.ordinal > (target.appRunOrdinal ?? 0) && run.status !== 'rolled_back') Object.assign(run, { status: 'rolled_back', completedAt: now });
+              for (const cp of checkpoints.get(thread.id)!) if ((cp.appRunOrdinal ?? 0) > (target.appRunOrdinal ?? 0)) cp.status = 'stale';
+            }
+            publish();
+          }, 400);
+          return;
         }
         // Scripted ACK and running/Stop lifecycle only. Never starts a provider.
         if (tag === 'orchestration.dispatchCommand' && ['message.dispatch', 'thread.stop'].includes(payload.type)) {

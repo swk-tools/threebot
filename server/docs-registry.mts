@@ -57,6 +57,7 @@ type IndexedDoc = DocDocument & {
 type DocMeta = { category: string; order: number };
 
 const KNOWN_DOCS: Readonly<Record<string, DocMeta>> = {
+  "migrate-from-hermes": { category: "Getting Started", order: 5 },
   "mobile-ios": { category: "Mobile", order: 10 },
   "mobile-android": { category: "Mobile", order: 11 },
   routines: { category: "Core Features", order: 20 },
