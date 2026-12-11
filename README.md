@@ -94,7 +94,7 @@ If T3 Code isn't on port 3773, set `T3_URL` in `.env`. A checkout updates with `
 | **Security & memory** | Strict CSP HTML/widget sandboxes, streaming secret masking, owner-locked memory (`<!-- yours -->`) & external-taint review queue | Vendor-managed | Local workspace files |
 | **License** | MIT open source | Closed source | MIT open source |
 
-Full side-by-sides: [vs Grok Bot](https://threebot.dev/vs/grok-bot/) · [vs OpenClaw](https://threebot.dev/vs/openclaw/) · Moving from Hermes Agent? [threebot.dev/hermes](https://threebot.dev/hermes/).
+Full side-by-sides: [vs Grok Bot](https://threebot.dev/vs/grok-bot/) · [vs OpenClaw](https://threebot.dev/vs/openclaw/) · Running Hermes Agent? [threebot.dev/hermes](https://threebot.dev/hermes/) (standalone GUI) · [migration guide](https://threebot.dev/docs/migrate-from-hermes/).
 
 ## What's in it (`v0.1.43`)
 

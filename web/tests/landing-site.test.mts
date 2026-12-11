@@ -126,23 +126,33 @@ test('the comparison tables describe Threebot v0.1.43 and stay honest', () => {
   }
 });
 
-test('the Hermes page is a short migration guide: install, import, hand it to your agent, and what moves over', () => {
+test('the Hermes page leads with the standalone Hermes gateway GUI (zero T3 Code) and keeps migration separate', () => {
   const html = read('hermes/index.html');
   has(html, /<link rel="stylesheet" href="\/vs\/vs\.css" \/>/, 'shares the comparison pages\' design system');
-  has(html, /<h1>Move from Hermes to Threebot\./, 'hero title');
+  has(html, /<meta property="og:image" content="https:\/\/threebot\.dev\/welcome\/img\/og\.png\?v=2" \/>/, 'uses updated v2 social card');
+  has(html, /<h1>A GUI for your Hermes gateways\. <span class="dim">Zero T3 Code required\.<\/span><\/h1>/, 'hero title');
   const hero = html.match(/<div class="cta">([\s\S]*?)<\/div>/)?.[1] ?? '';
-  has(hero, /href="#install"[^>]*>[\s\S]*?Install Threebot/, 'hero Install CTA');
-  has(hero, /href="\/docs\/migrate-from-hermes\/"[^>]*>[\s\S]*?Agent migration guide/, 'hero agent guide CTA');
-  has(html, /<code>curl -fsSL https:\/\/threebot\.dev\/install\.sh \| sh<\/code>/, 'one-line install');
-  has(html, new RegExp(`href="${RELEASES}"[^>]*>Threebot-Setup\\.exe`), 'Windows installer link');
-  has(html, /Import from agents<\/b> and pick the <b>Hermes<\/b> tab/, 'where the importer lives');
-  // The copy-prompt box: one click, and the prompt points the agent at the guide and keeps secrets out.
-  has(html, /data-copy-prompt hidden>Copy prompt for your Hermes agent<\/button>/, 'copy prompt button');
-  const prompt = html.match(/<code id="hermes-prompt">([\s\S]*?)<\/code>/)?.[1] ?? '';
-  for (const part of [/https:\/\/threebot\.dev\/docs\/migrate-from-hermes\//, /llms-full\.txt/, /profiles/, /cron jobs -&gt; Threebot Routines/, /mcp_servers/, /Never print, copy or summarize \.env/, /Vault/]) has(prompt, part, 'prompt');
-  const rows = [...(html.match(/<table>([\s\S]*?)<\/table>/)?.[1] ?? '').matchAll(/<tr><th scope="row">([\s\S]*?)<\/th>/g)].map((m) => m[1]);
-  assert.ok(rows.length >= 6 && rows.length <= 7, `${rows.length} rows in What moves over`);
-  for (const item of ['SOUL.md', 'MEMORY.md', 'USER.md', 'skills/', 'profiles/', 'cron/jobs.json', 'mcp_servers', '.env']) assert.ok(rows.join(' ').includes(item), `What moves over names ${item}`);
+  has(hero, /href="#connect"[^>]*>[\s\S]*?Connect a Hermes gateway/, 'hero Connect CTA');
+  has(hero, /href="\/docs\/migrate-from-hermes\/"[^>]*>[\s\S]*?Migrate into T3-backed Threebot/, 'hero migration secondary CTA');
+  // Standalone branch install & zero T3 Code workflow (#316 / feat/hermes-client).
+  has(html, /https:\/\/github\.com\/swk-tools\/threebot\/pull\/316/, 'tracks #316');
+  has(html, /git clone -b feat\/hermes-client https:\/\/github\.com\/swk-tools\/threebot\r?\ncd threebot\r?\nnpm run setup\r?\nnpm start/, 'verified standalone clone/setup/start commands');
+  has(html, /API_SERVER_KEY=&lt;16\+ random chars&gt;/, 'Hermes API key setup');
+  has(html, /API_SERVER_HOST=0\.0\.0\.0/, 'remote API_SERVER_HOST option');
+  has(html, /127\.0\.0\.1:8642/, 'default Hermes gateway address');
+  has(html, /<code>node scripts\/hermes-mock\.mts<\/code>/, 'local mock gateway option');
+  has(html, /http:\/\/127\.0\.0\.1:3780/, 'Threebot local URL');
+  has(html, /Connect a Hermes gateway<\/b> \(or open <b>Settings &rarr; Hermes<\/b>\)/, 'UI connect path');
+  has(html, /\/p\/&lt;profile&gt;/, 'multiplexed profile support');
+  has(html, /approval &amp; clarify cards/, 'interactive approval and clarify cards');
+  has(html, /fallback card/, 'fallback cards');
+  has(html, /model picker/, 'model picker');
+  has(html, /state\.db/, 'read-only discovery never opens state.db');
+  // Must not advertise the T3 Code installer scripts on the standalone Hermes GUI page.
+  lacks(html, /threebot\.dev\/install\.sh|threebot\.dev\/install\.ps1/, 'no T3 Code installer commands on /hermes/');
+  // Separate migration section linking to /docs/migrate-from-hermes/.
+  has(html, /Want to migrate from Hermes into T3 Code-backed Threebot instead\?/, 'dedicated migration section');
+  has(html, /href="\/docs\/migrate-from-hermes\/"[^>]*>[\s\S]*?Read the Hermes migration guide/, 'migration guide CTA');
   has(html, /"@type": "HowTo"/, 'HowTo structured data');
 });
 
@@ -323,9 +333,9 @@ test('llms.txt and llms-full.txt document the catalog directory, its source repo
     has(read(file), /https:\/\/threebot\.dev\/hermes\//, `${file} links the Hermes page`);
     has(read(file), /https:\/\/threebot\.dev\/docs\/migrate-from-hermes\//, `${file} links the Hermes agent guide`);
   }
-  has(read('llms.txt'), /## Migration\r?\n\r?\n- \[Move from Hermes to Threebot\]/, 'llms.txt Migration section');
-  has(read('llms-full.txt'), /### Moving from Hermes Agent[\s\S]*?never read/, 'llms-full.txt Hermes section');
-  has(read('llms-full.txt'), /\*\*Can I move from Hermes Agent to Threebot\?\*\*/, 'llms-full.txt Hermes FAQ');
+  has(read('llms.txt'), /## Hermes Agent\r?\n\r?\n- \[Threebot for Hermes \(standalone GUI\)\]/, 'llms.txt Hermes Agent section');
+  has(read('llms-full.txt'), /### Threebot for Hermes \(standalone GUI & migration\)[\s\S]*?zero T3 Code[\s\S]*?never read/, 'llms-full.txt Hermes section');
+  has(read('llms-full.txt'), /\*\*Can I use Threebot with Hermes Agent \(standalone GUI or migration\)\?\*\*/, 'llms-full.txt Hermes FAQ');
   has(read('llms-full.txt'), /# Migrate from Hermes Agent[\s\S]*?request_secret/, 'llms-full.txt carries the whole agent guide');
 });
 

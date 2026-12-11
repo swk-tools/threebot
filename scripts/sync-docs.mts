@@ -379,10 +379,10 @@ Threebot listens on \`http://127.0.0.1:3780\` by default.
 - [Threebot vs Grok Bot](${SITE_ORIGIN}/vs/grok-bot/): Self-hosted, open-source Grok Bot alternative. Your machine instead of xAI's cloud, your own subscriptions (including Grok via Grok Build) instead of one vendor's models, MIT instead of closed source.
 - [Threebot vs OpenClaw](${SITE_ORIGIN}/vs/openclaw/): Both are open-source and self-hosted. OpenClaw runs its own gateway and agent runtime; Threebot has none of its own, so every Bot is a real T3 Code thread with T3's providers, subagents, browser and linked machines.
 
-## Migration
+## Hermes Agent
 
-- [Move from Hermes to Threebot](${SITE_ORIGIN}/hermes/): Bring a Hermes Agent home (\`~/.hermes\`) and every \`~/.hermes/profiles/<name>\` profile over as Bots, keeping \`SOUL.md\`, memories and skills, with the built-in Hermes importer or by handing the job to your agent. \`.env\` secrets are never copied; they go to the Vault.
-- [Migrate from Hermes Agent (agent guide)](${SITE_ORIGIN}/docs/migrate-from-hermes/): Exact file-by-file mapping and a step-by-step checklist an agent can run end to end, including cron jobs → Routines and \`mcp_servers\` → Settings → Apps.
+- [Threebot for Hermes (standalone GUI)](${SITE_ORIGIN}/hermes/): Connect 1..N existing \`hermes gateway\` instances (including \`/p/<profile>\` profiles) to Threebot with zero T3 Code dependencies (currently on the \`feat/hermes-client\` branch, tracked in #316): live streaming, interactive approval & clarify cards, fallback cards, model picker, phone PWA + push, and local read-only discovery (\`~/.hermes\` / \`~/.hermes/profiles/*\`, never opening \`state.db\`).
+- [Migrate from Hermes Agent (agent guide)](${SITE_ORIGIN}/docs/migrate-from-hermes/): Prefer moving from Hermes into T3 Code-backed Threebot instead? Exact file-by-file mapping and a step-by-step checklist an agent can run end to end, including \`SOUL.md\`, memories, skills, profiles, cron jobs → Routines, and \`mcp_servers\` → Settings → Apps without copying \`.env\` secrets.
 
 ## Documentation & guides
 
@@ -498,11 +498,13 @@ Full page: ${SITE_ORIGIN}/vs/openclaw/
 | Multi-machine | Any machine linked in T3 Code | Devices paired to its gateway |
 | License | MIT | Open source (MIT) |
 
-### Moving from Hermes Agent
+### Threebot for Hermes (standalone GUI & migration)
 
-Full page: ${SITE_ORIGIN}/hermes/ · Agent guide: ${SITE_ORIGIN}/docs/migrate-from-hermes/
+Standalone GUI: ${SITE_ORIGIN}/hermes/ · Migration guide: ${SITE_ORIGIN}/docs/migrate-from-hermes/
 
-**Short answer:** Threebot's Import from existing agents dialog has a Hermes tab. Point it at \`~/.hermes\` and it previews your default Hermes agent and every \`~/.hermes/profiles/<name>\` profile as Bots: \`SOUL.md\` becomes the Bot's instructions, \`memories/MEMORY.md\` and \`USER.md\` come over as memory, and \`skills/\` (including Hermes' category folders) come over as skills. \`.env\`, \`auth.json\`, \`config.yaml\` and \`state.db\` are never read; add the keys you still need to the Vault. Cron jobs become Routines and \`mcp_servers\` go to Settings → Apps (the agent guide has the exact steps).
+**Standalone Hermes GUI (zero T3 Code required):** Tracked in #316 (\`feat/hermes-client\`), Threebot connects to 1..N existing \`hermes gateway\` instances (including multiplexed \`/p/<profile>\` profiles) with zero T3 Code dependencies: live streaming, interactive approval & clarify cards, fallback cards, model picker, phone PWA + push, and local read-only discovery (\`~/.hermes\` / \`~/.hermes/profiles/*\`, never opening \`state.db\`).
+
+**Migrating into T3 Code-backed Threebot:** Prefer migrating instead? Threebot's Import from existing agents dialog has a Hermes tab. Point it at \`~/.hermes\` and it previews your default Hermes agent and every \`~/.hermes/profiles/<name>\` profile as Bots: \`SOUL.md\` becomes the Bot's instructions, \`memories/MEMORY.md\` and \`USER.md\` come over as memory, and \`skills/\` (including Hermes' category folders) come over as skills. \`.env\`, \`auth.json\`, \`config.yaml\` and \`state.db\` are never read; add the keys you still need to the Vault. Cron jobs become Routines and \`mcp_servers\` go to Settings → Apps (the agent guide has the exact steps).
 
 ---
 
@@ -539,8 +541,8 @@ Yes. It is a free, open-source, self-hosted alternative to Grok Bot that runs on
 **Is Threebot an OpenClaw alternative?**
 Yes, especially if you use T3 Code: every Threebot Bot is a real T3 Code thread rather than a session in a separate runtime. You can also import existing OpenClaw workspaces directly into Threebot. See ${SITE_ORIGIN}/vs/openclaw/.
 
-**Can I move from Hermes Agent to Threebot?**
-Yes. The Import from existing agents dialog has a Hermes tab that previews and imports your default Hermes agent and every profile in \`~/.hermes/profiles\` (\`SOUL.md\`, memories and skills) as Bots, without reading \`.env\` or other secrets. To have an agent do the whole migration, including cron jobs and MCP servers, point it at ${SITE_ORIGIN}/docs/migrate-from-hermes/. See ${SITE_ORIGIN}/hermes/.
+**Can I use Threebot with Hermes Agent (standalone GUI or migration)?**
+Yes, two ways. To connect 1..N existing \`hermes gateway\` instances to Threebot as a standalone GUI with zero T3 Code required, follow ${SITE_ORIGIN}/hermes/ (currently on \`feat/hermes-client\`, tracked in #316). To migrate a Hermes Agent home (\`~/.hermes\` and every profile in \`~/.hermes/profiles\`) into T3 Code-backed Threebot Bots without reading \`.env\` or other secrets, use the built-in Hermes importer or point your agent at ${SITE_ORIGIN}/docs/migrate-from-hermes/.
 
 **Do I need another AI subscription?**
 No. Bots run on the providers you already use with T3 Code, or on local models. Threebot has no account of its own.
@@ -806,7 +808,7 @@ ${SHARED_DOCS_CSS}
       <a href="/docs/" aria-current="page">Docs</a>
       <a href="/vs/grok-bot/" class="opt">vs Grok Bot</a>
       <a href="/vs/openclaw/" class="opt">vs OpenClaw</a>
-      <a href="/hermes/" class="opt">From Hermes</a>
+      <a href="/hermes/" class="opt">For Hermes</a>
       <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a>
     </div>
     <a class="btn sm" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener">Download</a>
@@ -833,7 +835,7 @@ ${tocGuides}
     <a href="/roadmap/">Roadmap</a>
     <a href="/vs/grok-bot/">Threebot vs Grok Bot (full)</a>
     <a href="/vs/openclaw/">Threebot vs OpenClaw (full)</a>
-    <a href="/hermes/">Move from Hermes</a>
+    <a href="/hermes/">For Hermes</a>
     <a href="/llms.txt">llms.txt summary</a>
     <a href="/llms-full.txt">llms-full.txt</a>
     <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub repository</a>
@@ -901,8 +903,8 @@ ${guidesMarkup}
       <h3>Threebot vs OpenClaw</h3>
       <p>Both Threebot and OpenClaw are open-source, self-hosted personal AI agent apps. The key architectural difference is that Threebot does not build a separate agent runtime from scratch — it builds directly on <strong>T3 Code</strong>. That gives Threebot immediate access to T3's multi-provider harnesses, delegated worktree threads, headless browser, encrypted secret requests, scheduled tasks, and multi-machine environments, while keeping the Threebot codebase small and focused on the personal-agent experience. Read the full <a href="/vs/openclaw/">Threebot vs OpenClaw</a> comparison.</p>
 
-      <h3>Moving from Hermes Agent</h3>
-      <p>Already running <a href="https://github.com/NousResearch/hermes-agent" rel="noopener">Hermes Agent</a>? The built-in Hermes importer brings your default agent and every <code>~/.hermes/profiles/&lt;name&gt;</code> profile over as Bots, with their <code>SOUL.md</code>, memories and skills, and never reads <code>.env</code> secrets. See <a href="/hermes/">Move from Hermes</a>, or hand <a href="/docs/migrate-from-hermes/">the agent migration guide</a> to your agent.</p>
+      <h3>Using or moving from Hermes Agent</h3>
+      <p>Already running <a href="https://github.com/NousResearch/hermes-agent" rel="noopener">Hermes Agent</a>? Connect 1..N existing <code>hermes gateway</code> instances to Threebot as a standalone GUI with zero T3 Code dependencies at <a href="/hermes/">Threebot for Hermes</a> (tracked in <a href="https://github.com/swk-tools/threebot/pull/316" rel="noopener">#316</a>). Want to migrate into T3 Code-backed Threebot instead? Use the built-in Hermes importer or hand <a href="/docs/migrate-from-hermes/">the agent migration guide</a> to your agent.</p>
     </section>
 
     <section id="install">
@@ -1008,7 +1010,7 @@ npm start</code></pre>
 
 <footer class="wrap">
   <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
-  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/hermes/">From Hermes</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/hermes/">For Hermes</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
 </footer>
 </body>
 </html>
@@ -1070,7 +1072,7 @@ ${SHARED_DOCS_CSS}
       <a href="/docs/" aria-current="page">Docs</a>
       <a href="/vs/grok-bot/" class="opt">vs Grok Bot</a>
       <a href="/vs/openclaw/" class="opt">vs OpenClaw</a>
-      <a href="/hermes/" class="opt">From Hermes</a>
+      <a href="/hermes/" class="opt">For Hermes</a>
       <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a>
     </div>
     <a class="btn sm" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener">Download</a>
@@ -1105,7 +1107,7 @@ ${html}
 
 <footer class="wrap">
   <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
-  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/hermes/">From Hermes</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/hermes/">For Hermes</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
 </footer>
 </body>
 </html>

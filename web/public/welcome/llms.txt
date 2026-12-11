@@ -54,10 +54,10 @@ Threebot listens on `http://127.0.0.1:3780` by default.
 - [Threebot vs Grok Bot](https://threebot.dev/vs/grok-bot/): Self-hosted, open-source Grok Bot alternative. Your machine instead of xAI's cloud, your own subscriptions (including Grok via Grok Build) instead of one vendor's models, MIT instead of closed source.
 - [Threebot vs OpenClaw](https://threebot.dev/vs/openclaw/): Both are open-source and self-hosted. OpenClaw runs its own gateway and agent runtime; Threebot has none of its own, so every Bot is a real T3 Code thread with T3's providers, subagents, browser and linked machines.
 
-## Migration
+## Hermes Agent
 
-- [Move from Hermes to Threebot](https://threebot.dev/hermes/): Bring a Hermes Agent home (`~/.hermes`) and every `~/.hermes/profiles/<name>` profile over as Bots, keeping `SOUL.md`, memories and skills, with the built-in Hermes importer or by handing the job to your agent. `.env` secrets are never copied; they go to the Vault.
-- [Migrate from Hermes Agent (agent guide)](https://threebot.dev/docs/migrate-from-hermes/): Exact file-by-file mapping and a step-by-step checklist an agent can run end to end, including cron jobs → Routines and `mcp_servers` → Settings → Apps.
+- [Threebot for Hermes (standalone GUI)](https://threebot.dev/hermes/): Connect 1..N existing `hermes gateway` instances (including `/p/<profile>` profiles) to Threebot with zero T3 Code dependencies (currently on the `feat/hermes-client` branch, tracked in #316): live streaming, interactive approval & clarify cards, fallback cards, model picker, phone PWA + push, and local read-only discovery (`~/.hermes` / `~/.hermes/profiles/*`, never opening `state.db`).
+- [Migrate from Hermes Agent (agent guide)](https://threebot.dev/docs/migrate-from-hermes/): Prefer moving from Hermes into T3 Code-backed Threebot instead? Exact file-by-file mapping and a step-by-step checklist an agent can run end to end, including `SOUL.md`, memories, skills, profiles, cron jobs → Routines, and `mcp_servers` → Settings → Apps without copying `.env` secrets.
 
 ## Documentation & guides
 
