@@ -11,6 +11,8 @@ import {
   validateBotArchive,
 } from "../bot-archive.mts";
 import type { ManagedSkillPath } from "../bot-skills-sync.mts";
+import { sharedSkillsForExport } from "../bot-skills-sync.mts";
+import { sanitizeSharedSkills } from "../main-bot.mts";
 import {
   evaluateBotSpendBudget,
   monthKeyIn,
@@ -276,7 +278,7 @@ export function createBotRoutes({
     });
   }
 
-  router.get(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/export$/, async ({ res, match }) => {
+  router.get(/^\/api\/bots\/([a-z0-9][a-z0-9-]{0,62})\/export$/, async ({ res, match, url }) => {
     const bot = await getBot(match![1]);
     if (!bot) return send(res, 404, { error: "Bot not found" });
     // A Bot hosted on another machine keeps its files there; a copy from here would be stale.
@@ -287,7 +289,11 @@ export function createBotRoutes({
     }
     // A copy Threebot projected is the canonical skill again, so it is not exported twice.
     const managed = managedSkillPaths ? await managedSkillPaths(bot).catch(() => []) : [];
-    const archive = await exportBotArchive(bot, { managed });
+    // Opt-in only: enabled, available, non-overridden shared skills ride along as canonical copies.
+    const sharedSkills = url.searchParams.get("includeSharedSkills") === "1" && appDir
+      ? await sharedSkillsForExport({ appDir, workspaceRoot: bot.workspaceRoot, sharedSlugs: sanitizeSharedSkills(bot.sharedSkills) }).catch(() => [])
+      : [];
+    const archive = await exportBotArchive(bot, { managed, sharedSkills });
     return send(res, 200, archive.bytes, {
       "content-type": "application/zip",
       "content-disposition": `attachment; filename="${bot.slug}.zip"`,

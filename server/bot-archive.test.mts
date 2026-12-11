@@ -174,3 +174,30 @@ test('import refuses anything under .bot/skills that is not one skill folder and
   const ok = await validateBotArchive(await valid({ '.bot/skills/demo/references/notes.md': 'Notes.\n' }));
   assert.deepEqual(ok.preview.skills, ['.bot/skills/demo']);
 });
+
+test('shared skills ride along only when the caller includes them, as canonical copies', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'bot-archive-shared-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const put = async (rel: string, text: string) => {
+    await mkdir(path.join(root, ...rel.split('/').slice(0, -1)), { recursive: true });
+    await writeFile(path.join(root, ...rel.split('/')), text);
+  };
+  await put('.bot/skills/demo/SKILL.md', '---\nname: Demo\n---\n');
+  const shared = [{ slug: 'handbook', files: [{ rel: 'SKILL.md', bytes: Buffer.from('---\nname: Handbook\n---\n') }, { rel: 'references/rules.md', bytes: Buffer.from('Rules.\n') }] }];
+
+  const without = await exportBotArchive(botFor(root));
+  assert.equal([...(await readBotArchive(without.bytes)).keys()].some((name) => name.includes('handbook')), false, 'not included by default');
+
+  const withShared = await exportBotArchive(botFor(root), { sharedSkills: shared });
+  const names = [...(await readBotArchive(withShared.bytes)).keys()].sort();
+  assert.ok(names.includes('.bot/skills/handbook/SKILL.md'), 'travels as a canonical copy');
+  assert.ok(names.includes('.bot/skills/handbook/references/rules.md'));
+  assert.equal(names.includes('.bot/skills/.manifest.json'), false, 'the manifest never travels');
+  const { preview } = await validateBotArchive(withShared.bytes);
+  assert.ok(preview.skills.includes('.bot/skills/handbook'));
+
+  // A slug the Bot already exports (its own canonical skill) is never written twice.
+  const duplicate = await exportBotArchive(botFor(root), { sharedSkills: [{ slug: 'demo', files: [{ rel: 'SKILL.md', bytes: Buffer.from('---\nname: Other\n---\n') }] }] });
+  const dupNames = [...(await readBotArchive(duplicate.bytes)).keys()].filter((name) => name === '.bot/skills/demo/SKILL.md');
+  assert.equal(dupNames.length, 1);
+});

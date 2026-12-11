@@ -36,6 +36,12 @@ export const SYNC_MAX_FILES = 500;
 export const SYNC_MAX_FILE_BYTES = 512 * 1024;
 export const SYNC_MAX_SKILL_BYTES = 2 * 1024 * 1024;
 export const SKILL_MANIFEST_VERSION = 1;
+export const SKILL_MANIFEST_V2 = 2;
+/** Where the shared library lives inside the app dir (`.botapp/skills/<slug>/`). */
+export const SHARED_SKILL_FOLDER = "skills";
+export const sharedSkillsRoot = (appDir: string) => path.join(appDir, SHARED_SKILL_FOLDER);
+/** Lock for the shared library: acquired before any Bot's `skillsLock` whenever `.botapp/skills/` is read. */
+export const sharedSkillsLock = (appDir: string) => path.join(appDir, SHARED_SKILL_FOLDER);
 /** A manifest holds one line per projected copy: far below this, so a bigger one is not a manifest at all. */
 const MANIFEST_MAX_BYTES = 512 * 1024;
 
@@ -127,8 +133,8 @@ function createdDirProblem(dir: string): boolean {
  * One file of the canonical folder, and the hash it was last seen with. `createdByThreebot` is false for a file
  * the user already had (a skill folder they shared): Threebot tracks it, but it is never its to delete.
  */
-export type SkillProjection = { slug: string; targetRoot: ProjectionRoot; sha256: string; createdByThreebot: boolean };
-export type SkillManifest = { version: typeof SKILL_MANIFEST_VERSION; projections: Record<string, SkillProjection>; createdDirs: string[] };
+export type SkillProjection = { slug: string; targetRoot: ProjectionRoot; sha256: string; createdByThreebot: boolean; source: "bot" | "shared" };
+export type SkillManifest = { version: 1 | 2; projections: Record<string, SkillProjection>; createdDirs: string[] };
 
 export const emptyManifest = (): SkillManifest => ({ version: SKILL_MANIFEST_VERSION, projections: {}, createdDirs: [] });
 export const manifestFile = (workspaceRoot: string) => path.join(workspaceRoot, ...SKILLS_MANIFEST_PATH.split("/"));
@@ -141,7 +147,8 @@ const SHA256 = /^[0-9a-f]{64}$/;
 export function validateManifest(value: unknown): SkillManifest | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as { version?: unknown; projections?: unknown; createdDirs?: unknown };
-  if (raw.version !== SKILL_MANIFEST_VERSION) return null;
+  if (raw.version !== 1 && raw.version !== 2) return null;
+  const version = raw.version as 1 | 2;
   if (!raw.projections || typeof raw.projections !== "object" || Array.isArray(raw.projections)) return null;
   const projections: Record<string, SkillProjection> = {};
   for (const [dest, entry] of Object.entries(raw.projections as Record<string, unknown>)) {
@@ -152,7 +159,14 @@ export function validateManifest(value: unknown): SkillManifest | null {
     if (projection.slug !== parsed.slug || projection.targetRoot !== parsed.root) return null;
     if (typeof projection.createdByThreebot !== "boolean") return null;
     if (typeof projection.sha256 !== "string" || !SHA256.test(projection.sha256)) return null;
-    projections[dest] = { slug: parsed.slug, targetRoot: parsed.root, sha256: projection.sha256, createdByThreebot: projection.createdByThreebot };
+    // v1 defaults the source to the Bot's own skill; v2 requires an explicit, valid one. Unknown sources fail closed.
+    let source: "bot" | "shared";
+    if (projection.source === undefined) {
+      if (version === 2) return null;
+      source = "bot";
+    } else if (projection.source === "bot" || projection.source === "shared") source = projection.source;
+    else return null;
+    projections[dest] = { slug: parsed.slug, targetRoot: parsed.root, sha256: projection.sha256, createdByThreebot: projection.createdByThreebot, source };
   }
   const createdDirs: string[] = [];
   if (raw.createdDirs !== undefined) {
@@ -163,7 +177,7 @@ export function validateManifest(value: unknown): SkillManifest | null {
       if (!createdDirs.includes(dir)) createdDirs.push(dir);
     }
   }
-  return { version: SKILL_MANIFEST_VERSION, projections, createdDirs };
+  return { version, projections, createdDirs };
 }
 
 async function readManifest(workspaceRoot: string): Promise<{ manifest: SkillManifest; error: boolean }> {
@@ -210,7 +224,9 @@ async function writeFileAtomic(file: string, bytes: Buffer | string, mode = 0o64
 function serializeManifest(manifest: SkillManifest): string {
   const projections = Object.fromEntries(Object.entries(manifest.projections).sort(([a], [b]) => a.localeCompare(b)));
   const createdDirs = [...new Set(manifest.createdDirs)].sort();
-  return `${JSON.stringify({ version: SKILL_MANIFEST_VERSION, projections, createdDirs }, null, 2)}\n`;
+  // Downgrade-safe: v1 while every copy is the Bot's own, v2 as soon as a shared copy is recorded.
+  const version = Object.values(projections).some((entry) => entry.source === "shared") ? 2 : 1;
+  return `${JSON.stringify({ version, projections, createdDirs }, null, 2)}\n`;
 }
 
 async function writeManifest(workspaceRoot: string, manifest: SkillManifest) {
@@ -344,6 +360,8 @@ async function readSkillFolder(workspaceRoot: string, folder: string, slug: stri
   return { skill: { slug, title: declared.name ?? slug, description: declared.description ?? "", files } };
 }
 
+type EffectiveSkill = CanonicalSkill & { source: "bot" | "shared" };
+
 type CanonicalRead = {
   workspaceRoot: string;
   skills: CanonicalSkill[];
@@ -352,28 +370,103 @@ type CanonicalRead = {
   manifest: SkillManifest;
   manifestError: boolean;
   incomplete: boolean;
+  sharedSkills: CanonicalSkill[];
+  sharedProblems: Set<string>;
+  /** Every valid slug folder seen in the library, readable or not. */
+  sharedPresent: Set<string>;
+  sharedIncomplete: boolean;
+  /** Slugs this Bot enables from the library (sanitized: valid, deduplicated). */
+  enabledShared: Set<string>;
+  appDir: string | null;
 };
 
-async function readCanonical(workspaceRoot: string): Promise<CanonicalRead> {
-  const { manifest, error: manifestError } = await readManifest(workspaceRoot);
-  const read: CanonicalRead = { workspaceRoot, skills: [], problems: new Set(), manifest, manifestError, incomplete: false };
+const sanitizeSlugs = (values: readonly string[] | undefined): Set<string> => new Set((values ?? []).filter((value) => typeof value === "string" && isSkillSlug(value)));
+const BOT_METADATA_PATH = ".bot/bot.json";
+
+/**
+ * Reads the Bot's persisted `sharedSkills` directly from `.bot/bot.json` under the projection locks
+ * without re-entering the `mainBots` registry lock. Returns null when no readable `.bot/bot.json`
+ * exists (e.g. direct unit tests), so callers fall back to the `sharedSlugs` argument.
+ */
+async function readPersistedSharedSlugs(workspaceRoot: string): Promise<Set<string> | null> {
+  let state: PathState;
+  try { state = await inspectPath(workspaceRoot, BOT_METADATA_PATH); }
+  catch { return null; }
+  if (state.kind !== "file") return null;
+  const bytes = await readRegularFile(state.abs, MANIFEST_MAX_BYTES).catch(() => null);
+  if (!bytes) return null;
+  try {
+    const parsed = JSON.parse(bytes.toString("utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const rawShared = (parsed as { sharedSkills?: unknown }).sharedSkills;
+    return sanitizeSlugs(Array.isArray(rawShared) ? rawShared : undefined);
+  } catch {
+    return null;
+  }
+}
+
+export type SharedLibraryRead = { skills: CanonicalSkill[]; problems: Set<string>; present: Set<string>; incomplete: boolean };
+
+/** Every readable skill in `.botapp/skills/`, by the exact rules a Bot's own folder is read with. */
+export async function readSharedLibrary(appDir: string): Promise<SharedLibraryRead> {
+  const read: SharedLibraryRead = { skills: [], problems: new Set(), present: new Set(), incomplete: false };
   let dirState: PathState;
-  try { dirState = await inspectPath(workspaceRoot, CANONICAL_SKILL_ROOT); }
+  try { dirState = await inspectPath(appDir, SHARED_SKILL_FOLDER); }
   catch { read.incomplete = true; return read; }
-  // No `.bot/skills` folder is a Bot whose skills were never projected; anything else in its place is a failure
-  // and is never read through (a link there could point at any folder on this machine).
   if (dirState.kind === "missing") return read;
   if (dirState.kind !== "dir") { read.incomplete = true; return read; }
-  const skillsDir = path.join(workspaceRoot, ...CANONICAL_SKILL_ROOT.split("/"));
   let entries;
-  try { entries = await fs.readdir(skillsDir, { withFileTypes: true }); }
+  try { entries = await fs.readdir(path.join(appDir, SHARED_SKILL_FOLDER), { withFileTypes: true }); }
   catch { read.incomplete = true; return read; }
   let total = 0;
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    // The manifest and a temporary file left by an interrupted write are not skills, and not a failure.
+    if (entry.name.startsWith(".") || entry.name.endsWith(".tmp")) continue;
+    if (!isSkillSlug(entry.name)) { read.incomplete = true; continue; }
+    read.present.add(entry.name);
+    if (entry.isSymbolicLink() || !entry.isDirectory()) { read.incomplete = true; read.problems.add(entry.name); continue; }
+    if (total >= SYNC_MAX_FILES) { read.incomplete = true; break; }
+    const result = await readSkillFolder(appDir, SHARED_SKILL_FOLDER, entry.name);
+    if ("problem" in result) { read.incomplete = true; read.problems.add(entry.name); continue; }
+    total += result.skill.files.length;
+    if (total > SYNC_MAX_FILES) { read.incomplete = true; read.problems.add(entry.name); break; }
+    read.skills.push(result.skill);
+  }
+  return read;
+}
+
+async function readCanonical(workspaceRoot: string, appDir?: string | null, sharedSlugs?: readonly string[]): Promise<CanonicalRead> {
+  const [{ manifest, error: manifestError }, persistedShared] = await Promise.all([
+    readManifest(workspaceRoot),
+    readPersistedSharedSlugs(workspaceRoot),
+  ]);
+  const read: CanonicalRead = {
+    workspaceRoot, skills: [], problems: new Set(), manifest, manifestError, incomplete: false,
+    sharedSkills: [], sharedProblems: new Set(), sharedPresent: new Set(), sharedIncomplete: false,
+    enabledShared: persistedShared ?? sanitizeSlugs(sharedSlugs), appDir: appDir ?? null,
+  };
+  const finish = async (value: CanonicalRead) => {
+    if (appDir) {
+      const shared = await readSharedLibrary(appDir);
+      value.sharedSkills = shared.skills;
+      value.sharedProblems = shared.problems;
+      value.sharedPresent = shared.present;
+      value.sharedIncomplete = shared.incomplete;
+    }
+    return value;
+  };
+  let dirState: PathState;
+  try { dirState = await inspectPath(workspaceRoot, CANONICAL_SKILL_ROOT); }
+  catch { read.incomplete = true; return finish(read); }
+  if (dirState.kind === "missing") return finish(read);
+  if (dirState.kind !== "dir") { read.incomplete = true; return finish(read); }
+  const skillsDir = path.join(workspaceRoot, ...CANONICAL_SKILL_ROOT.split("/"));
+  let entries;
+  try { entries = await fs.readdir(skillsDir, { withFileTypes: true }); }
+  catch { read.incomplete = true; return finish(read); }
+  let total = 0;
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.name === path.basename(SKILLS_MANIFEST_PATH) || entry.name.startsWith(".") || entry.name.endsWith(".tmp")) continue;
     if (!isSkillSlug(entry.name)) { read.incomplete = true; continue; }
-    // A skill folder that is a link, or a plain file: nothing is read from it, and nothing it projected is removed.
     if (entry.isSymbolicLink() || !entry.isDirectory()) { read.incomplete = true; read.problems.add(entry.name); continue; }
     if (total >= SYNC_MAX_FILES) { read.incomplete = true; break; }
     const result = await readSkillFolder(workspaceRoot, CANONICAL_SKILL_ROOT, entry.name);
@@ -382,7 +475,16 @@ async function readCanonical(workspaceRoot: string): Promise<CanonicalRead> {
     if (total > SYNC_MAX_FILES) { read.incomplete = true; read.problems.add(entry.name); break; }
     read.skills.push(result.skill);
   }
-  return read;
+  return finish(read);
+}
+
+/** The Bot's own readable skills plus the enabled, readable, non-overridden shared ones. */
+function effectiveSkills(read: CanonicalRead): EffectiveSkill[] {
+  const own = new Set([...read.skills.map((skill) => skill.slug), ...read.problems]);
+  const shared = read.sharedSkills
+    .filter((skill) => read.enabledShared.has(skill.slug) && !own.has(skill.slug))
+    .map((skill) => ({ ...skill, source: "shared" as const }));
+  return [...read.skills.map((skill) => ({ ...skill, source: "bot" as const })), ...shared];
 }
 
 async function canonicalWorkspace(workspaceRoot: string): Promise<string | null> {
@@ -394,14 +496,24 @@ async function canonicalWorkspace(workspaceRoot: string): Promise<string | null>
 
 // ---------- status ----------
 
-export type SkillTargetState = { root: ProjectionRoot; destination: string; status: SkillTargetStatus };
-export type CanonicalSkillState = { slug: string; title: string; description: string; targets: SkillTargetState[] };
+export type SkillTargetState = { root: ProjectionRoot; destination: string; status: SkillTargetStatus; replaceableSymlink?: boolean };
+export type CanonicalSkillState = { slug: string; title: string; description: string; targets: SkillTargetState[]; source?: "bot" | "shared" };
+export type SharedSkillAvailability = "available" | "missing" | "unreadable";
+export type SharedSkillState = {
+  slug: string; title: string; description: string; enabled: boolean;
+  availability: SharedSkillAvailability; overriddenByBot: boolean; targets: SkillTargetState[];
+  /** Filled in by the routes, which know every Bot; the sync layer alone cannot name other Bots. */
+  usedBy?: { slug: string; name: string }[];
+};
+export type SharedLibrarySkill = { slug: string; title: string; description: string; usedBy: { slug: string; name: string }[]; usageCount: number };
 export type ManagedSkillPath = { path: string; sha256: string };
 export type BotSkillsSyncState = {
   canonical: CanonicalSkillState[];
   manifestError: boolean;
   /** Some skill folder could not be read at all, so an empty answer may not be the whole story. */
   incomplete: boolean;
+  shared: SharedSkillState[];
+  sharedIncomplete: boolean;
   /** Copies Threebot still verifies as its own: the archive uses them to avoid exporting them twice. */
   managedPaths: ManagedSkillPath[];
 };
@@ -411,7 +523,7 @@ export type BotSkillsSyncResult = BotSkillsSyncState & { summary: SyncSummary };
 type Tracked = (relative: string) => boolean;
 
 /** `managedSha256` is set whenever the on-disk copy still matches the manifest (synced or awaiting an update). */
-type FileCheck = { status: SkillTargetStatus; destination: string; managedSha256?: string };
+type FileCheck = { status: SkillTargetStatus; destination: string; managedSha256?: string; replaceable?: boolean };
 const SYNCED: FileCheck = { status: "synced", destination: "" };
 
 /** Where one canonical file stands in one harness folder, deciding with the manifest and git's own answer. */
@@ -425,11 +537,16 @@ async function checkProjection(
 ): Promise<FileCheck> {
   const dest = `${root}/${slug}/${file.rel}`;
   const state = await inspectPath(workspaceRoot, dest);
-  // The exact path that is a link, which may be a folder above the file itself.
-  if (state.kind === "symlink") return { status: "symlink", destination: state.at };
-  // Something else occupies a folder this copy needs, or a folder sits where the file goes: not ours to move.
   if (state.kind === "blocked" || state.kind === "dir") return { status: "unmanaged", destination: `${root}/${slug}` };
+  // Git first: a tracked symlink is reported as git-tracked and never offered for replacement.
   if (tracked(dest)) return { status: "git-tracked", destination: dest };
+  // The exact path that is a link, which may be a folder above the file itself. Only a link at the exact
+  // skill folder (`<root>/<slug>`) is replaceable; a parent link, a link inside the skill, or a folder
+  // with any git-tracked path under it is not.
+  if (state.kind === "symlink") {
+    if (state.at === `${root}/${slug}` && tracked(state.at)) return { status: "git-tracked", destination: state.at };
+    return { status: "symlink", destination: state.at, replaceable: state.at === `${root}/${slug}` };
+  }
   if (state.kind !== "file") return { status: "pending", destination: `${root}/${slug}` };
   const managed = manifest.projections[dest];
   // A file Threebot never wrote belongs to the user, even when its name matches.
@@ -460,8 +577,11 @@ async function skillState(skill: CanonicalSkill, workspaceRoot: string, manifest
   const synced: ManagedSkillPath[] = [];
   for (const root of PROJECTION_ROOTS) {
     const checks = await Promise.all(skill.files.map((file) => checkProjection(workspaceRoot, root, skill.slug, file, manifest, tracked)));
-    const found = worst(checks);
-    targets.push({ root, destination: found.status === "synced" ? `${root}/${skill.slug}` : found.destination, status: found.status });
+    let found = worst(checks);
+    // A tracked file under a symlink reports as git-tracked, never as a replaceable symlink.
+    if (found.status === "symlink" && checks.some((check) => check.status === "git-tracked")) found = checks.find((check) => check.status === "git-tracked") ?? found;
+    const replaceable = Boolean(found.replaceable) && !checks.some((check) => check.status === "git-tracked");
+    targets.push({ root, destination: found.status === "synced" ? `${root}/${skill.slug}` : found.destination, status: found.status, ...(replaceable ? { replaceableSymlink: true } : {}) });
     // Verified once, while checking: a copy Threebot wrote whose bytes still match the manifest.
     for (const [index, check] of checks.entries()) {
       if (check.managedSha256) synced.push({ path: `${root}/${skill.slug}/${skill.files[index].rel}`, sha256: check.managedSha256 });
@@ -520,34 +640,67 @@ async function collectState(read: CanonicalRead, tracked: Tracked): Promise<BotS
   }
   for (const slug of [...read.problems].sort()) canonical.push(problemState({ slug, title: slug, description: "" }));
   canonical.sort((a, b) => a.slug.localeCompare(b.slug));
+  // Managed copies of enabled shared skills count for export too, but only when they are the effective copy.
+  const ownSlugs = new Set([...read.skills.map((skill) => skill.slug), ...read.problems]);
+  for (const skill of effectiveSkills(read).filter((entry) => entry.source === "shared")) {
+    const checked = await skillState(skill, read.workspaceRoot, read.manifest, tracked);
+    managedPaths.push(...checked.synced);
+  }
+  const shared: SharedSkillState[] = [];
+  const sharedSlugs = [...new Set([...read.sharedPresent, ...read.enabledShared])].sort();
+  for (const slug of sharedSlugs) {
+    const readable = read.sharedSkills.find((skill) => skill.slug === slug);
+    const overriddenByBot = ownSlugs.has(slug);
+    const enabled = read.enabledShared.has(slug);
+    const availability: SharedSkillAvailability = readable ? "available" : read.sharedProblems.has(slug) ? "unreadable" : "missing";
+    let targets: SkillTargetState[];
+    if (enabled && readable && !overriddenByBot) {
+      targets = (await skillState(readable, read.workspaceRoot, read.manifest, tracked)).state.targets;
+    } else {
+      targets = PROJECTION_ROOTS.map((root) => ({ root, destination: `${root}/${slug}`, status: "pending" as const }));
+    }
+    shared.push({ slug, title: readable?.title ?? slug, description: readable?.description ?? "", enabled, availability, overriddenByBot, targets });
+  }
   return {
     canonical,
     manifestError: read.manifestError,
     incomplete: read.incomplete,
+    shared,
+    sharedIncomplete: read.sharedIncomplete,
     managedPaths: read.manifestError ? [] : managedPaths.sort((a, b) => a.path.localeCompare(b.path)),
   };
+}
+
+/** Lock order (strict DAG): shared library before the Bot's own skills lock, never the reverse. */
+async function withSharedThenSkills<T>(appDir: string | null | undefined, workspace: string, work: () => Promise<T>): Promise<T> {
+  if (!appDir) return withFileLock(skillsLock(workspace), work);
+  return withFileLock(sharedSkillsLock(appDir), () => withFileLock(skillsLock(workspace), work));
 }
 
 /**
  * What the Bot's canonical skills look like right now, in the canonical folder and in both harness folders.
  * Reads only: opening the Skills page never writes to the disk.
  */
-export async function inspectBotSkillsSync({ workspaceRoot, adopted, git }: {
+export async function inspectBotSkillsSync({ workspaceRoot, adopted, git, appDir, sharedSlugs }: {
   workspaceRoot: string;
   adopted?: AdoptedBot | null;
   git?: Git;
+  appDir?: string | null;
+  sharedSlugs?: readonly string[];
 }): Promise<BotSkillsSyncState> {
   const workspace = await canonicalWorkspace(workspaceRoot);
-  if (!workspace) return { canonical: [], manifestError: false, incomplete: true, managedPaths: [] };
-  const read = await readCanonical(workspace);
-  // A manifest this gateway can't read is never used to decide anything, including git lookups.
-  if (read.manifestError) {
-    const state = await collectState({ ...read, manifest: emptyManifest() }, () => false);
-    return { ...state, manifestError: true, managedPaths: [] };
-  }
-  const hasPaths = read.skills.length > 0 || Object.keys(read.manifest.projections).length > 0;
-  const tracked = await trackedLookup(workspace, adopted, hasPaths, git);
-  return collectState(read, tracked);
+  if (!workspace) return { canonical: [], manifestError: false, incomplete: true, shared: [], sharedIncomplete: Boolean(appDir), managedPaths: [] };
+  const run = async () => {
+    const read = await readCanonical(workspace, appDir, sharedSlugs);
+    if (read.manifestError) {
+      const state = await collectState({ ...read, manifest: emptyManifest() }, () => false);
+      return { ...state, manifestError: true, managedPaths: [] };
+    }
+    const hasPaths = read.skills.length > 0 || effectiveSkills(read).length > 0 || Object.keys(read.manifest.projections).length > 0;
+    const tracked = await trackedLookup(workspace, adopted, hasPaths, git);
+    return collectState(read, tracked);
+  };
+  return appDir ? withFileLock(sharedSkillsLock(appDir), run) : run();
 }
 
 // ---------- syncing ----------
@@ -592,11 +745,11 @@ async function pruneCreatedDirs(workspaceRoot: string, dirs: Iterable<string>): 
   return kept.sort();
 }
 
-type RunOptions = { workspaceRoot: string; adopted?: AdoptedBot | null; git?: Git };
+type RunOptions = { workspaceRoot: string; adopted?: AdoptedBot | null; git?: Git; appDir?: string | null; sharedSlugs?: readonly string[] };
 
-/** The sync itself, called with the Bot's skills lock already held. */
-async function runSync({ workspaceRoot, adopted, git }: RunOptions): Promise<BotSkillsSyncResult> {
-  const read = await readCanonical(workspaceRoot);
+/** The sync itself, called with the Bot's skills lock already held (and the shared lock before it, when appDir is given). */
+async function runSync({ workspaceRoot, adopted, git, appDir, sharedSlugs }: RunOptions): Promise<BotSkillsSyncResult> {
+  const read = await readCanonical(workspaceRoot, appDir, sharedSlugs);
   const summary: SyncSummary = { written: 0, unchanged: 0, deleted: 0, conflicts: 0 };
   // A manifest that can't be read is never rewritten: the copies on disk are left exactly as they are.
   if (read.manifestError) {
@@ -604,13 +757,14 @@ async function runSync({ workspaceRoot, adopted, git }: RunOptions): Promise<Bot
     return { ...state, manifestError: true, managedPaths: [], summary };
   }
   const manifest = read.manifest;
-  const tracked = await trackedLookup(workspaceRoot, adopted, read.skills.length > 0 || Object.keys(manifest.projections).length > 0, git);
+  const tracked = await trackedLookup(workspaceRoot, adopted, effectiveSkills(read).length > 0 || Object.keys(manifest.projections).length > 0, git);
   const createdDirs = new Set(manifest.createdDirs);
   // Every destination a readable skill still wants: a copy that is not written here is never treated as obsolete.
   const live = new Set<string>();
   let persisted = serializeManifest(manifest);
 
-  for (const skill of read.skills) {
+  const effective = effectiveSkills(read);
+  for (const skill of effective) {
     const plans: Plan[] = [];
     for (const root of PROJECTION_ROOTS) {
       for (const file of skill.files) {
@@ -618,7 +772,13 @@ async function runSync({ workspaceRoot, adopted, git }: RunOptions): Promise<Bot
         const check = await checkProjection(workspaceRoot, root, skill.slug, file, manifest, tracked);
         live.add(dest);
         // A copy that is already right, or one the user edited, is not written again.
-        if (check.status === "synced") { summary.unchanged++; continue; }
+        if (check.status === "synced") {
+          summary.unchanged++;
+          const managed = manifest.projections[dest];
+          // The Bot's own skill now overrides a shared copy (or the reverse): the bytes are right, the source flips.
+          if (managed && managed.source !== skill.source) manifest.projections[dest] = { ...managed, source: skill.source };
+          continue;
+        }
         if (check.status !== "pending") { summary.conflicts++; continue; }
         plans.push({ file, root, dest, expectedSha256: check.managedSha256 ?? null });
       }
@@ -641,6 +801,7 @@ async function runSync({ workspaceRoot, adopted, git }: RunOptions): Promise<Bot
         slug: skill.slug,
         targetRoot: plan.root,
         sha256: plan.file.sha256,
+        source: skill.source,
         // A file Threebot creates is its own; one it only updates keeps the ownership it already had.
         createdByThreebot: plan.expectedSha256 === null ? true : previous?.createdByThreebot ?? true,
       };
@@ -654,8 +815,9 @@ async function runSync({ workspaceRoot, adopted, git }: RunOptions): Promise<Bot
   // Obsolete copies: the canonical file or the whole skill is gone. Only what Threebot wrote and nothing
   // changed since is deleted; a skill that couldn't be read is left alone with everything it projected, and
   // an inventory this sync couldn't read whole (`incomplete`) removes nothing at all.
-  const unreadable = read.problems;
-  for (const dest of read.incomplete ? [] : Object.keys(manifest.projections).sort()) {
+  const unreadable = new Set([...read.problems, ...read.sharedProblems]);
+  const inventoryIncomplete = read.incomplete || read.sharedIncomplete;
+  for (const dest of inventoryIncomplete ? [] : Object.keys(manifest.projections).sort()) {
     const projection = manifest.projections[dest];
     if (live.has(dest) || unreadable.has(projection.slug)) continue;
     // A file the user already had: Threebot stops tracking it, and leaves it exactly where it is.
@@ -694,8 +856,8 @@ async function writeSkillExcludes(entry: AdoptedBot, manifest: SkillManifest) {
 /** Projects the Bot's canonical skills into both harness folders, and removes the copies it still owns. */
 export async function syncBotSkills(options: RunOptions): Promise<BotSkillsSyncResult> {
   const workspace = await canonicalWorkspace(options.workspaceRoot);
-  if (!workspace) return { canonical: [], manifestError: false, incomplete: true, managedPaths: [], summary: { written: 0, unchanged: 0, deleted: 0, conflicts: 0 } };
-  return withFileLock(skillsLock(workspace), () => runSync({ ...options, workspaceRoot: workspace }));
+  if (!workspace) return { canonical: [], manifestError: false, incomplete: true, shared: [], sharedIncomplete: Boolean(options.appDir), managedPaths: [], summary: { written: 0, unchanged: 0, deleted: 0, conflicts: 0 } };
+  return withSharedThenSkills(options.appDir, workspace, () => runSync({ ...options, workspaceRoot: workspace }));
 }
 
 // ---------- sharing one harness skill with the others ----------
@@ -712,12 +874,12 @@ export type AdoptedSkill = { slug: string; sourceFolder: string; targets: SkillT
  * copied from is then seen as a managed copy instead of an unmanaged duplicate. Nothing there is rewritten,
  * and a file in the other folder that Threebot doesn't own is left untouched and reported.
  */
-export async function adoptSkillToCanonical({ workspaceRoot, sourceFolder, slug, adopted, git }: RunOptions & { sourceFolder: string; slug: string }): Promise<BotSkillsSyncResult & { adopted: AdoptedSkill }> {
+export async function adoptSkillToCanonical({ workspaceRoot, sourceFolder, slug, adopted, git, appDir, sharedSlugs }: RunOptions & { sourceFolder: string; slug: string }): Promise<BotSkillsSyncResult & { adopted: AdoptedSkill }> {
   const workspace = await canonicalWorkspace(workspaceRoot);
   if (!workspace) throw failure("This Bot's folder is not available on this machine.", 409);
   if (!(SKILL_ROOTS as readonly string[]).includes(sourceFolder)) throw failure("Choose a skill folder Threebot can read.");
   if (!isSkillSlug(slug)) throw failure("Choose a skill name of lowercase letters, numbers and dashes.");
-  return withFileLock(skillsLock(workspace), async () => {
+  return withSharedThenSkills(appDir, workspace, async () => {
     const existing = await inspectPath(workspace, `${CANONICAL_SKILL_ROOT}/${slug}`);
     if (existing.kind !== "missing") throw failure(`This Bot already has its own skill named ${slug}.`, 409);
     const { manifest, error: manifestError } = await readManifest(workspace);
@@ -753,6 +915,7 @@ export async function adoptSkillToCanonical({ workspaceRoot, sourceFolder, slug,
             slug,
             targetRoot: sourceFolder as ProjectionRoot,
             sha256: file.sha256,
+            source: "bot",
             // They were here before Threebot: kept up to date, but never deleted on its behalf.
             createdByThreebot: false,
           };
@@ -761,7 +924,7 @@ export async function adoptSkillToCanonical({ workspaceRoot, sourceFolder, slug,
       }
     }
 
-    const result = await runSync({ workspaceRoot: workspace, adopted, git });
+    const result = await runSync({ workspaceRoot: workspace, adopted, git, appDir, sharedSlugs });
     const state = result.canonical.find((skill) => skill.slug === slug);
     return {
       ...result,
@@ -775,6 +938,133 @@ export async function adoptSkillToCanonical({ workspaceRoot, sourceFolder, slug,
   });
 }
 
+// ---------- replacing a blocking symlink at the exact skill folder ----------
+
+/**
+ * Replaces the symlink sitting exactly at `<root>/<slug>` with the managed copy Threebot projects there.
+ * Only that link is removed (`unlink`, never a recursive remove, never resolving its target): the folder it
+ * pointed at is untouched. Parent folders must be real folders, the destination must not be tracked by Git,
+ * and the skill must be a readable canonical skill or an enabled, available, non-overridden shared one.
+ */
+export async function replaceSkillSymlink({ workspaceRoot, appDir, root, slug, sharedSlugs, adopted, git }: RunOptions & { root: string; slug: string }): Promise<BotSkillsSyncResult> {
+  if (!(PROJECTION_ROOTS as readonly string[]).includes(root)) throw failure("Choose a skill folder Threebot projects into.", 400);
+  if (!isSkillSlug(slug)) throw failure("Choose a skill name of lowercase letters, numbers and dashes.", 400);
+  const workspace = await canonicalWorkspace(workspaceRoot);
+  if (!workspace) throw failure("This Bot's folder is not available on this machine.", 409);
+  return withSharedThenSkills(appDir, workspace, async () => {
+    const read = await readCanonical(workspace, appDir, sharedSlugs);
+    if (read.manifestError) throw failure("Threebot can't read this Bot's skill manifest, so it won't replace the link.", 409);
+    if (!effectiveSkills(read).some((skill) => skill.slug === slug)) {
+      throw failure(`Only a skill this Bot owns or uses from the shared library can replace ${root}/${slug}.`, 409);
+    }
+    const targetAbs = path.join(workspace, ...`${root}/${slug}`.split("/"));
+    // Every parent segment must be a real folder and the exact destination must be a link; re-checked
+    // immediately before unlinking so a concurrent swap across the Git check is refused.
+    const verifyTargetLink = async () => {
+      let current = workspace;
+      let relative = "";
+      for (const part of root.split("/")) {
+        current = path.join(current, part);
+        relative = relative ? `${relative}/${part}` : part;
+        let info;
+        try { info = await fs.lstat(current); }
+        catch { throw failure(`${relative} is not a folder Threebot can write into.`, 409); }
+        if (info.isSymbolicLink()) throw failure(`${relative} is a symbolic link. Threebot won't replace a parent link.`, 409);
+        if (!info.isDirectory()) throw failure(`${relative} is not a folder.`, 409);
+      }
+      let targetInfo;
+      try { targetInfo = await fs.lstat(targetAbs); }
+      catch { throw failure(`${root}/${slug} is not a symbolic link Threebot can replace.`, 409); }
+      if (!targetInfo.isSymbolicLink()) throw failure(`${root}/${slug} is not a symbolic link.`, 409);
+      return { dev: targetInfo.dev, ino: targetInfo.ino };
+    };
+    const before = await verifyTargetLink();
+    // Git is asked before anything is removed: a tracked link stays exactly where it is.
+    let tracked: Tracked;
+    try { tracked = await trackedLookup(workspace, adopted, true, git); }
+    catch (error) { throw failure(error instanceof Error ? error.message : "Couldn't ask git which skill files this project tracks.", 409); }
+    if (tracked(`${root}/${slug}`)) throw failure(`${root}/${slug} is tracked by Git. It was left unchanged.`, 409);
+    const after = await verifyTargetLink();
+    if (after.dev !== before.dev || after.ino !== before.ino) {
+      throw failure(`${root}/${slug} changed before Threebot could replace it.`, 409);
+    }
+    try { await fs.unlink(targetAbs); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform === "win32" && ["EPERM", "EISDIR", "EACCES"].includes(code ?? "")) await fs.rmdir(targetAbs);
+      else throw error;
+    }
+    return runSync({ workspaceRoot: workspace, adopted, git, appDir, sharedSlugs });
+  });
+}
+
+// ---------- the shared library ----------
+
+/** Copies one canonical skill into `.botapp/skills/<slug>/`; refuses when the library already holds that slug. */
+export async function promoteBotSkillToShared({ workspaceRoot, appDir, slug }: { workspaceRoot: string; appDir: string; slug: string }): Promise<{ slug: string; title: string; description: string }> {
+  if (!isSkillSlug(slug)) throw failure("Choose a skill name of lowercase letters, numbers and dashes.", 400);
+  const workspace = await canonicalWorkspace(workspaceRoot);
+  if (!workspace) throw failure("This Bot's folder is not available on this machine.", 409);
+  return withSharedThenSkills(appDir, workspace, async () => {
+    const existing = await inspectPath(appDir, `${SHARED_SKILL_FOLDER}/${slug}`);
+    if (existing.kind !== "missing") throw failure(`The shared library already has a skill named ${slug}.`, 409);
+    const source = await readSkillFolder(workspace, CANONICAL_SKILL_ROOT, slug);
+    if ("problem" in source) throw failure(`This Bot has no readable skill named ${slug} to add to the shared library.`, 409);
+    try {
+      for (const file of source.skill.files) {
+        const dest = `${SHARED_SKILL_FOLDER}/${slug}/${file.rel}`;
+        await ensureParents(appDir, dest, new Set());
+        await writeFileAtomic(path.join(appDir, ...dest.split("/")), file.bytes);
+      }
+    } catch (error) {
+      await fs.rm(path.join(appDir, SHARED_SKILL_FOLDER, slug), { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
+    return { slug, title: source.skill.title, description: source.skill.description };
+  });
+}
+
+/**
+ * Removes one shared-library skill while holding the shared lock, then runs `reconcile` (still under that
+ * lock) so each local Bot drops the copies it projected from it, one by one. `syncBot` re-projects one Bot
+ * under its own `skillsLock` while keeping `appDir` wired, so every *other* shared skill the Bot uses stays
+ * projected and untouched. Bots keep their `sharedSkills` entry: the skill simply reports as missing until it returns.
+ */
+export async function deleteSharedSkill<T>(options: {
+  appDir: string;
+  slug: string;
+  reconcile?: (syncBot: (opts: Omit<RunOptions, "appDir">) => Promise<BotSkillsSyncResult>) => Promise<T>;
+}): Promise<{ removed: true; cleanup: T | null }> {
+  const { appDir, slug, reconcile } = options;
+  if (!isSkillSlug(slug)) throw failure("Choose a skill name of lowercase letters, numbers and dashes.", 400);
+  return withFileLock(sharedSkillsLock(appDir), async () => {
+    const state = await inspectPath(appDir, `${SHARED_SKILL_FOLDER}/${slug}`);
+    if (state.kind === "missing") throw failure(`The shared library has no skill named ${slug}.`, 404);
+    if (state.kind !== "dir") throw failure(`${SHARED_SKILL_FOLDER}/${slug} is not a folder Threebot manages.`, 409);
+    await fs.rm(path.join(appDir, SHARED_SKILL_FOLDER, slug), { recursive: true, force: true });
+    const syncUnderSharedLock = async (opts: Omit<RunOptions, "appDir">): Promise<BotSkillsSyncResult> => {
+      const workspace = await canonicalWorkspace(opts.workspaceRoot);
+      if (!workspace) return { canonical: [], manifestError: false, incomplete: true, shared: [], sharedIncomplete: true, managedPaths: [], summary: { written: 0, unchanged: 0, deleted: 0, conflicts: 0 } };
+      return withFileLock(skillsLock(workspace), () => runSync({ ...opts, appDir, workspaceRoot: workspace }));
+    };
+    const cleanup = reconcile ? await reconcile(syncUnderSharedLock) : null;
+    return { removed: true as const, cleanup };
+  });
+}
+
+/** The files an export may copy in as `.bot/skills/<slug>/`: enabled, available, and not the Bot's own. */
+export async function sharedSkillsForExport({ appDir, workspaceRoot, sharedSlugs }: { appDir: string; workspaceRoot: string; sharedSlugs?: readonly string[] }): Promise<{ slug: string; files: { rel: string; bytes: Buffer }[] }[]> {
+  const workspace = await canonicalWorkspace(workspaceRoot);
+  if (!workspace) return [];
+  return withFileLock(sharedSkillsLock(appDir), async () => {
+    const read = await readCanonical(workspace, appDir, sharedSlugs);
+    const own = new Set([...read.skills.map((skill) => skill.slug), ...read.problems]);
+    return read.sharedSkills
+      .filter((skill) => read.enabledShared.has(skill.slug) && !own.has(skill.slug))
+      .map((skill) => ({ slug: skill.slug, files: skill.files.map((file) => ({ rel: file.rel, bytes: file.bytes })) }));
+  });
+}
+
 // ---------- turning back into a plain project ----------
 
 /** What de-adoption took away, and what it found edited and left alone. */
@@ -784,10 +1074,10 @@ export type SkillCleanup = { removed: string[]; preserved: string[]; manifestErr
  * Removes the copies Threebot projected for an adopted project, and only those: a copy edited by hand, a
  * tracked one, or anything the manifest doesn't list stays where it is.
  */
-export async function cleanupAdoptedSkills({ entry, git }: { entry: AdoptedBot; git?: Git }): Promise<SkillCleanup> {
+export async function cleanupAdoptedSkills({ entry, git, appDir }: { entry: AdoptedBot; git?: Git; appDir?: string | null }): Promise<SkillCleanup> {
   const workspace = await canonicalWorkspace(entry.path);
   if (!workspace) return { removed: [], preserved: [], manifestError: false };
-  return withFileLock(skillsLock(workspace), async () => {
+  return withSharedThenSkills(appDir, workspace, async () => {
     const { manifest, error } = await readManifest(workspace);
     if (error) return { removed: [], preserved: [], manifestError: true };
     const destinations = Object.keys(manifest.projections);

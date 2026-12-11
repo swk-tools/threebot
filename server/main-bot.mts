@@ -24,6 +24,8 @@ export interface Bot {
   dataDir: string;
   /** How Executor answers app approval prompts for this Bot; absent keeps the configured URL's default. */
   executorApproval?: 'ask' | 'automatic';
+  /** Slugs of shared-library skills (`.botapp/skills/<slug>/`) this Bot uses; sanitized on load/save. */
+  sharedSkills?: string[];
   // Whatever else the Bot or the app keeps in bot.json (model, brief, avatarImage, ...).
   [key: string]: unknown;
 }
@@ -35,6 +37,18 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const DERIVED = ["slug", "workspaceRoot", "adopted", "environmentId", "dataDir"] as const;
 const withoutDerived = (value: { [key: string]: unknown }) => Object.fromEntries(Object.entries(value).filter(([key]) => !(DERIVED as readonly string[]).includes(key)));
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
+
+const WINDOWS_RESERVED_SHARED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+/** Shared-library slugs from bot.json or a patch: valid slugs only, deduplicated, order preserved. */
+export function sanitizeSharedSkills(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !SLUG.test(entry) || WINDOWS_RESERVED_SHARED.test(entry)) continue;
+    if (!out.includes(entry)) out.push(entry);
+  }
+  return out;
+}
 
 // The parsed file is whatever JSON is on disk; callers check the fields they use.
 async function readJson<T>(file: string, fallback: T): Promise<any> {
@@ -161,6 +175,7 @@ export function createMainBotRegistry({
           label: "", shape: "sphere", color: "teal", section: null, pinned: false,
           hidden: false, primary: false, notifications: true, projectId: null, mainThreadId: null,
           ...meta, name: typeof meta.name === "string" && meta.name.trim() ? meta.name : slug,
+          ...(meta.sharedSkills !== undefined ? (sanitizeSharedSkills(meta.sharedSkills).length ? { sharedSkills: sanitizeSharedSkills(meta.sharedSkills) } : { sharedSkills: [] }) : {}),
           ...(meta.material !== undefined ? { material: avatarMaterial(meta.material) } : {}),
           creator: meta.creator === true, createdAt,
           slug, workspaceRoot, adopted: Boolean(entry),
@@ -296,6 +311,10 @@ export function createMainBotRegistry({
         throw failure("Choose another main Bot first.");
       }
       const { primary: requestedMain, ...clean } = withoutDerived(patch);
+      if ("sharedSkills" in clean) {
+        if (!Array.isArray(clean.sharedSkills)) throw failure("sharedSkills must be a list", 400);
+        clean.sharedSkills = sanitizeSharedSkills(clean.sharedSkills);
+      }
       if ("material" in clean) clean.material = avatarMaterial(clean.material);
       const next = { ...current, ...clean, slug, primary: current?.primary ?? false, updatedAt: new Date().toISOString() };
       if (requestedMain === true) next.hidden = false;

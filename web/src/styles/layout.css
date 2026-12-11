@@ -190,7 +190,7 @@ input.settings-input { height: 34px; }
 .usage-acct + .usage-acct { border-top: 1px solid var(--border); }
 
 /* ---------- Skills ---------- */
-.skills-view { display: flex; min-width: 0; flex-direction: column; }
+.skills-view { display: flex; min-width: 0; flex-direction: column; container-type: inline-size; }
 .skills-title { font-size: 19px; font-weight: 600; line-height: 1.3; }
 .skills-subtitle { margin: 2px 0 12px; max-width: 62ch; color: var(--fg-muted); font-size: 13px; line-height: 1.5; }
 .skills-back { display: inline-flex; align-self: flex-start; margin-bottom: 8px; }
@@ -213,6 +213,11 @@ input.settings-input { height: 34px; }
 /* One line per folder that is behind, so a skill with two problems says both. */
 .skills-destination { display: block; }
 .skills-destination + .skills-destination { margin-top: 2px; }
+/* A blocked folder line keeps its own replace action beside the note, never a stack of identical pills. */
+.skills-targets:has(.skill-target-line) { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.skill-target-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.skill-target-line > .skill-target-text { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.skill-target-line > button { flex: 0 0 auto; }
 .skills-row-error { display: block; color: var(--fg); margin-top: 6px; }
 /* The row's action stays at the end of the line while the text can share it, and drops below otherwise. */
 .skill-row > .skill-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
@@ -222,6 +227,22 @@ input.settings-input { height: 34px; }
 .skills-source { max-width: 52ch; line-height: 1.5; }
 .skills-note { max-width: 62ch; color: var(--fg-muted); font-size: 12px; line-height: 1.5; margin: 0 0 12px; }
 .skills-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--fg); font-size: 13px; margin: 0 0 12px; }
+/* Part 1 filter strip, row meta/icons, inline confirmations and section headings. */
+.skills-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.skills-filters button { min-height: 32px; border-radius: 999px; padding: 4px 12px; font-size: 12.5px; color: var(--fg-muted); background: var(--bg-card); }
+.skills-filters button[aria-pressed="true"] { color: var(--fg); background: var(--bg-active); }
+.skill-row .skill-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; }
+.skill-icons, .skill-origin-icon { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-muted); }
+.skill-inline-confirm { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-width: 62ch; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); }
+.skill-inline-confirm:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.skill-inline-confirm p { margin: 0; }
+.skill-inline-confirm .skill-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.skills-section-heading { display: flex; align-items: center; gap: 8px; }
+.skill-switch { display: inline-flex; align-items: center; }
+@container (max-width: 380px) {
+  .skill-row > .skill-actions { margin-left: 0; width: 100%; }
+  .skill-row > .skill-actions > * { flex: 1 1 auto; }
+}
 
 /* ---------- Library & Workspace page stage ---------- */
 .library-filters { min-width: 0; flex-wrap: wrap; }

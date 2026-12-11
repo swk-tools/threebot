@@ -1,146 +1,92 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, Search } from "lucide-react";
+import { ArrowLeft, Bot as BotIcon, Globe, Library, RefreshCw, Search } from "lucide-react";
 import { copyText } from "../lib/t3";
 import { watchProviderData } from "../lib/providerData";
-import { folderCompatibility, hasWorkspaceSnapshot, parseSkills, readBotSkills, refreshWorkspaceSkills, requestSkillsSync, shareBotSkill, skillHarness, skillScopeGroup, type BotSkill, type BotSkills, type CanonicalSkill, type ProviderSkill, type SkillHarness, type SkillTargetState } from "../lib/skillsApi";
+import { useT, type TranslateFn } from "../i18n";
+import {
+  deleteSharedSkill, folderCompatibility, folderHarnessDrivers, hasWorkspaceSnapshot, parseSkills,
+  promoteToShared, readBotSkills, readSharedLibrary, refreshWorkspaceSkills, replaceSkillSymlink,
+  requestSkillsSync, resolveProviderDriver, shareBotSkill, skillHarness, skillScopeGroup, toggleSharedSkill,
+  type BotSkill, type BotSkills, type CanonicalSkill, type ProviderSkill, type SharedBotSkill,
+  type SharedLibrary, type SharedLibrarySkill, type SkillHarness,
+  type SkillTargetState,
+} from "../lib/skillsApi";
 import { botMainThreadKey, botProject, toast, useApp } from "../store";
-import { Pill, Spinner } from "./ui";
+import { Pill, Spinner, Switch } from "./ui";
+import { ProviderInstanceIcon, PROVIDER_ICON_BY_DRIVER } from "./ProviderInstanceIcon";
 import type { Bot } from "../lib/types";
 
-const PROVIDER_ERROR = "Couldn't load provider skills. Workspace skills are still shown.";
-const WORKSPACE_ERROR = "Couldn't check this Bot's workspace. Provider skills are still shown.";
-const REMOTE_NOTE = "This Bot's workspace can't be checked from this device. Provider-reported skills are shown when available.";
-const INCOMPLETE_NOTE = "Some skill folders couldn't be checked. This list may be incomplete.";
-const NO_PROVIDER_NOTE = "No provider is selected for this Bot. Workspace skills are shown when available.";
-const NO_MODEL_NOTICE = "Pick a model for this Bot to refresh its provider skills.";
-const NO_MODEL_SHARE = "Pick a model to refresh provider skills.";
-/** Both copies are right, so there is nothing to explain and nothing to do. */
-const BOTH_FOLDERS = "Available in both skill folders.";
-const MANIFEST_PAUSED = "Sync paused until the skill manifest is fixed.";
-const MANIFEST_NOTE = "Threebot can't read this Bot's skill manifest, so it won't change the copies in the skill folders. Fix or remove .bot/skills/.manifest.json.";
-const SYNC_FAILED = "Couldn't sync this Bot's skills.";
-const SHARE_FAILED = "Couldn't share this skill.";
+type ProviderLike = { instanceId: string; displayName?: string; driver?: unknown; driverKind?: unknown };
 
 /** One line per folder that is not up to date, in the words the folder itself explains. */
-function targetNote(target: SkillTargetState): string {
+function targetNote(target: SkillTargetState, t: TranslateFn): string {
   switch (target.status) {
-    case "unmanaged": return `${target.destination} already contains a skill that Threebot doesn’t manage. It was left unchanged.`;
-    case "modified": return `The copy in ${target.destination} was changed manually. It was left unchanged.`;
-    case "git-tracked": return `${target.destination} is tracked by Git. It was left unchanged.`;
-    case "symlink": return `${target.destination} is a symbolic link. It was left unchanged.`;
-    case "pending": return `${target.destination} isn't up to date yet.`;
+    case "unmanaged": return t("bots.skills.unmanagedNote", { destination: target.destination });
+    case "modified": return t("bots.skills.modifiedNote", { destination: target.destination });
+    case "git-tracked": return t("bots.skills.gitTrackedNote", { destination: target.destination });
+    case "symlink": return t("bots.skills.symlinkNote", { destination: target.destination });
+    case "pending": return t("bots.skills.pendingNote", { destination: target.destination });
     default: return "";
   }
 }
 
-/** Why a skill found on disk is not in the provider's own list. One sentence, no controls. */
-function sourceNote(skill: BotSkill, harness: SkillHarness) {
+function sourceNote(skill: BotSkill, harness: SkillHarness, t: TranslateFn) {
   const compatibility = folderCompatibility(harness, skill.folder);
-  if (compatibility === "mismatch") return `In ${skill.folder} · ${harness.name} doesn't discover skills from this folder.`;
-  if (compatibility === "unknown") return `In ${skill.folder} · Availability for this provider is unknown.`;
-  return `In ${skill.folder} · Not reported by the current provider.`;
+  if (compatibility === "mismatch") return t("bots.skills.sourceMismatch", { folder: skill.folder, name: harness.name });
+  if (compatibility === "unknown") return t("bots.skills.sourceUnknown", { folder: skill.folder });
+  return t("bots.skills.sourceNotReported", { folder: skill.folder });
 }
 
-/**
- * The one folder a row's skill is in, named, so two folders holding the same name are told apart; a folder
- * this provider doesn't read says so, because sharing is what makes the skill available there.
- */
-function shareNote(skill: BotSkill, harness: SkillHarness) {
-  if (folderCompatibility(harness, skill.folder) === "mismatch") return `In ${skill.folder} · ${harness.name} doesn't discover skills from this folder. Share it to make it available in both skill folders.`;
-  return `In ${skill.folder} · Not shared with the other skill folders yet.`;
+function shareNote(skill: BotSkill, harness: SkillHarness, t: TranslateFn) {
+  if (folderCompatibility(harness, skill.folder) === "mismatch") return t("bots.skills.shareMismatch", { folder: skill.folder, name: harness.name });
+  return t("bots.skills.shareNotShared", { folder: skill.folder });
 }
 
 const skillKey = (skill: BotSkill) => `${skill.folder}/${skill.name}`;
 
-/** A skill the provider reported: the only rows that can copy a command. */
-function ReportedRows({ skills }: { skills: ProviderSkill[] }) {
+/** Decorative harness/provider icons, always paired with visible text beside them. */
+function HarnessIcons({ drivers }: { drivers: { driver: string; name: string }[] }) {
+  const known = drivers.filter((entry) => PROVIDER_ICON_BY_DRIVER[entry.driver]);
+  if (known.length === 0) return null;
+  return <span className="skill-icons" aria-hidden="true">{known.map((entry) => <ProviderInstanceIcon key={entry.driver} driver={entry.driver} displayName={entry.name} className="size-4" iconClassName="size-4" />)}</span>;
+}
+
+function ProviderIconFor({ instanceId, providers }: { instanceId: string; providers: readonly ProviderLike[] }) {
+  const driver = resolveProviderDriver(instanceId, providers);
+  const provider = providers.find((entry) => entry.instanceId === instanceId);
+  if (!driver || !PROVIDER_ICON_BY_DRIVER[driver]) return null;
+  return <span className="skill-icons" aria-hidden="true"><ProviderInstanceIcon driver={driver} displayName={provider?.displayName ?? driver} className="size-4" iconClassName="size-4" /></span>;
+}
+
+/** Icons for every harness folder in which this skill's copy is confirmed synced. */
+function SyncedHarnessIcons({ targets }: { targets: SkillTargetState[] }) {
+  const drivers = targets.filter((target) => target.status === "synced").flatMap((target) => folderHarnessDrivers(target.root));
+  const unique = drivers.filter((entry, index) => drivers.findIndex((other) => other.driver === entry.driver) === index);
+  return <HarnessIcons drivers={unique} />;
+}
+
+function ReportedRows({ skills, providers, globe }: { skills: ProviderSkill[]; providers: readonly ProviderLike[]; globe?: boolean }) {
+  const t = useT();
   return <ul className="skills-list">{skills.map((skill) => <li className="skill-row" key={skill.key}>
     <div>
       <strong>{skill.title}</strong>
-      <small>{skill.provider} · {skill.scope}</small>
+      <small className="skill-meta">
+        {globe && <span className="skill-origin-icon" aria-hidden="true"><Globe size={14} /></span>}
+        <ProviderIconFor instanceId={skill.instanceId} providers={providers} />
+        <span>{globe ? `${t("bots.skills.globalLabel")} · ${skill.provider} · ${skill.scope}` : `${skill.provider} · ${skill.scope}`}</span>
+      </small>
       {skill.description && <p>{skill.description}</p>}
     </div>
     <Pill variant="soft" className="max-sm:min-h-11 shrink-0"
-      aria-label={skill.enabled && skill.invocable ? `Copy command for ${skill.title}` : undefined}
+      aria-label={skill.enabled && skill.invocable ? t("bots.skills.copyCommandFor", { title: skill.title }) : undefined}
       disabled={!skill.enabled || !skill.invocable}
-      onClick={() => void copyText(`/${skill.name}`).then(() => toast("Skill command copied")).catch(() => toast("Couldn't copy skill command"))}>{!skill.enabled ? "Disabled" : !skill.invocable ? "Agent only" : "Copy command"}</Pill>
+      onClick={() => void copyText(`/${skill.name}`).then(() => toast(t("bots.skills.commandCopied"))).catch(() => toast(t("bots.skills.commandCopyError")))}>{!skill.enabled ? t("bots.skills.disabled") : !skill.invocable ? t("bots.skills.agentOnly") : t("bots.skills.copyCommand")}</Pill>
   </li>)}</ul>;
 }
 
-export type ShareOffer = {
-  /** Whether this Bot's folder can be written from here: a local Bot without a manifest Threebot can't read. */
-  enabled: boolean;
-  shareable: (skill: BotSkill) => boolean;
-  busyKey: string | null;
-  /** Another write (a retry) is running: this one waits instead of being silently ignored. */
-  blocked: boolean;
-  failure: { key: string; message: string } | null;
-  onShare: (skill: BotSkill) => void;
-};
-
-/** A skill only this Bot's folder holds: it can say where it is and, when it may, offer to share it. */
-function FoundRows({ skills, harness, share }: { skills: BotSkill[]; harness: SkillHarness; share?: ShareOffer }) {
-  return <ul className="skills-list">{skills.map((skill) => {
-    const key = skillKey(skill);
-    const canShare = Boolean(share?.enabled) && Boolean(share?.shareable(skill));
-    const busy = canShare && share?.busyKey === key;
-    return <li className="skill-row" key={key}>
-      <div>
-        <strong>{skill.title}</strong>
-        {skill.description && <p>{skill.description}</p>}
-        <small className="skills-source">{canShare ? shareNote(skill, harness) : sourceNote(skill, harness)}</small>
-        {share?.failure?.key === key && <small role="alert" className="skills-row-error">{share.failure.message}</small>}
-      </div>
-      {canShare && <div className="skill-actions max-sm:ml-0 max-sm:w-full">
-        <Pill variant="soft" className="max-sm:min-h-11 max-sm:w-full" aria-label={`Share ${skill.title} from ${skill.folder} across harnesses`} disabled={busy || Boolean(share?.busyKey) || Boolean(share?.blocked)} onClick={() => share?.onShare(skill)}>
-          {busy ? `Sharing ${skill.title}…` : "Share across harnesses"}
-        </Pill>
-      </div>}
-    </li>;
-  })}</ul>;
-}
-
-/** The Bot's own skills: one row each, honest about the copies in the harness folders. */
-function BotSkillRows({ skills, manifestError, busy: busySlug, blocked, failure, onRetry }: {
-  skills: CanonicalSkill[];
-  manifestError: boolean;
-  busy: string | null;
-  /** A share is running: it and a retry both write this Bot's skills, so they take turns. */
-  blocked: boolean;
-  failure: { key: string; message: string } | null;
-  onRetry: (skill: CanonicalSkill) => void;
-}) {
-  return <ul className="skills-list">{skills.map((skill) => {
-    const behind = skill.targets.filter((target) => target.status !== "synced");
-    const pending = behind.some((target) => target.status === "pending");
-    const settled = skill.targets.length > 0 && behind.length === 0;
-    const busy = busySlug === skill.slug;
-    return <li className="skill-row" key={skill.slug}>
-      <div>
-        <strong>{skill.title}</strong>
-        {skill.description && <p>{skill.description}</p>}
-        <small className="skills-source">
-          {manifestError
-            ? MANIFEST_PAUSED
-            : settled
-              ? BOTH_FOLDERS
-              : behind.map((target) => <span key={target.root} className="skills-destination [overflow-wrap:anywhere]">{targetNote(target)}</span>)}
-        </small>
-        {failure?.key === skill.slug && <small role="alert" className="skills-row-error">{failure.message}</small>}
-      </div>
-      {/* Only a folder that is behind (with a readable manifest) has anything to retry; the rest is a statement. */}
-      {pending && !manifestError && <div className="skill-actions max-sm:ml-0 max-sm:w-full">
-        <Pill variant="soft" className="max-sm:min-h-11 max-sm:w-full" aria-label={`Retry sync for ${skill.title}`} disabled={Boolean(busySlug) || blocked} onClick={() => onRetry(skill)}>
-          {busy ? <Spinner /> : null}Retry sync
-        </Pill>
-      </div>}
-    </li>;
-  })}</ul>;
-}
-
-function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+function Section({ title, note, children }: { title: ReactNode; note?: string; children: ReactNode }) {
   return <section className="skills-section">
-    <h3>{title}</h3>
+    <h3 className="skills-section-heading">{title}</h3>
     {note && <p className="skills-note">{note}</p>}
     {children}
   </section>;
@@ -150,23 +96,36 @@ export type SkillsViewProps =
   | { mode: "bot"; bot: Bot; onBack?: () => void; headingRef?: RefObject<HTMLHeadingElement | null> }
   | { mode: "overview"; initialQuery?: string };
 
+type Part1Filter = "all" | "bot" | "global" | "unknown";
+type Confirm =
+  | { kind: "copy"; skill: BotSkill }
+  | { kind: "replace"; slug: string; root: string; destination: string; title: string }
+  | { kind: "removeShared"; skill: SharedLibrarySkill };
+
+type Part1Row =
+  | { kind: "canonical"; key: string; category: "bot"; skill: CanonicalSkill; parts: string[] }
+  | { kind: "shared"; key: string; category: "bot"; skill: SharedBotSkill; parts: string[] }
+  | { kind: "loose"; key: string; category: "bot"; skill: BotSkill; parts: string[] }
+  | { kind: "provider"; key: string; category: "bot" | "global" | "unknown"; skill: ProviderSkill; parts: string[] };
+
 /**
  * The skills a provider reports, plus what a Bot's own workspace holds on disk. Each source reads,
  * fails and retries on its own, and nothing is fetched until this view is mounted: opening a Bot's
  * Details costs nothing until its Skills page is opened.
  *
  * `Refresh skills` only reads. Copying a canonical skill into the harness folders, or one harness
- * skill into the canonical folder, are two explicit actions with their own buttons.
+ * skill into the canonical folder, are two explicit actions with inline confirmations.
  */
 export function SkillsView(props: SkillsViewProps) {
+  const t = useT();
   const bot = props.mode === "bot" ? props.bot : null;
-  const providers = useApp((s) => s.providers);
+  const providers = useApp((s) => s.providers) as ProviderLike[];
   const mainThreadKey = bot ? botMainThreadKey(bot) : null;
   const envKey = bot ? (bot.activeEnvironmentId ?? bot.environmentId ?? "") : "";
-  // The model the Bot actually answers with, not the one stored on it.
   const threadModel = useApp((s) => (mainThreadKey ? s.threads[mainThreadKey]?.modelSelection : undefined) ?? (bot?.mainThreadId ? s.threads[bot.mainThreadId]?.modelSelection : undefined));
   const projectModel = useApp((s) => (bot ? botProject(bot, s)?.defaultModelSelection : undefined));
   const [query, setQuery] = useState(props.mode === "overview" ? props.initialQuery ?? "" : "");
+  const [filter, setFilter] = useState<Part1Filter>("all");
   const [skills, setSkills] = useState<ProviderSkill[] | null>(null);
   const [snapshot, setSnapshot] = useState(false);
   const [local, setLocal] = useState<BotSkills | null>(null);
@@ -175,19 +134,32 @@ export function SkillsView(props: SkillsViewProps) {
   const [workspaceError, setWorkspaceError] = useState("");
   const [providerAttempt, setProviderAttempt] = useState(0);
   const [workspaceAttempt, setWorkspaceAttempt] = useState(0);
-  /** What the last explicit action did; it outranks the counter until the next action or Bot. */
   const [announcement, setAnnouncement] = useState("");
   const [hint, setHint] = useState("");
   const [syncing, setSyncing] = useState<{ key: string } | null>(null);
   const [sharing, setSharing] = useState<{ key: string } | null>(null);
+  const [promoting, setPromoting] = useState<{ key: string } | null>(null);
+  const [toggling, setToggling] = useState<{ key: string } | null>(null);
+  const [replacing, setReplacing] = useState<{ key: string } | null>(null);
+  const [deletingShared, setDeletingShared] = useState<string | null>(null);
   const [rowFailure, setRowFailure] = useState<{ key: string; message: string } | null>(null);
-  // A refresh or a write that started for one Bot must never land in the next Bot's view. `botRevision` moves
-  // only when the Bot itself changes, or when the view goes away; each action also carries a token of its own, so
-  // two actions in flight can never leave one another's busy state behind.
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [library, setLibrary] = useState<SharedLibrary | null>(null);
+  const [libraryError, setLibraryError] = useState("");
+  const [libraryAttempt, setLibraryAttempt] = useState(0);
+  const [managingSlug, setManagingSlug] = useState<string | null>(null);
   const botRevision = useRef(0);
   const refreshOp = useRef(0);
   const syncOp = useRef(0);
   const shareOp = useRef(0);
+  const promoteOp = useRef(0);
+  const toggleOp = useRef(0);
+  const replaceOp = useRef(0);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+  const confirmTriggerRef = useRef<HTMLElement | null>(null);
+  const restoreConfirmFocusRef = useRef(false);
+  const pendingFocusRef = useRef<{ keys: string[]; index: number } | null>(null);
   const effectiveModel = bot ? threadModel ?? projectModel ?? bot.model ?? null : null;
   const harness = skillHarness(effectiveModel, providers);
   const botKey = bot ? [bot.slug, bot.workspaceRoot ?? "", envKey, mainThreadKey ?? "", effectiveModel?.instanceId ?? "", effectiveModel?.model ?? ""].join("\u0000") : "";
@@ -201,7 +173,15 @@ export function SkillsView(props: SkillsViewProps) {
     setAnnouncement("");
     setSyncing(null);
     setSharing(null);
+    setPromoting(null);
+    setToggling(null);
+    setReplacing(null);
+    setDeletingShared(null);
     setRowFailure(null);
+    setConfirm(null);
+    setFilter("all");
+    setManagingSlug(null);
+    pendingFocusRef.current = null;
     const cwd = bot?.workspaceRoot ?? null;
     const instanceId = effectiveModel?.instanceId ?? null;
     const stop = watchProviderData((value) => {
@@ -209,18 +189,20 @@ export function SkillsView(props: SkillsViewProps) {
         setSkills(parseSkills(value, cwd));
         setSnapshot(hasWorkspaceSnapshot(value, cwd, instanceId));
         setProviderError("");
-      } catch { setProviderError(PROVIDER_ERROR); }
-    }, () => setProviderError(PROVIDER_ERROR), mainThreadKey);
+      } catch { setProviderError(t("bots.skills.providerError")); }
+    }, () => setProviderError(t("bots.skills.providerError")), mainThreadKey);
     return stop;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [botKey, providerAttempt]);
 
-  // Leaving this Bot drops everything it started: a different Bot's view never inherits an answer, a busy
-  // button or a decision made for the Bot before it.
   useEffect(() => () => {
     botRevision.current++;
     refreshOp.current++;
     syncOp.current++;
     shareOp.current++;
+    promoteOp.current++;
+    toggleOp.current++;
+    replaceOp.current++;
   }, [botKey]);
 
   useEffect(() => {
@@ -228,40 +210,50 @@ export function SkillsView(props: SkillsViewProps) {
     setWorkspaceError("");
     const slug = bot?.slug;
     if (!slug) return;
-    // Aborting on switch drops the old Bot's answer; the response is never shown for another Bot.
     const controller = new AbortController();
     void readBotSkills(slug, controller.signal).then((result) => {
       if (!controller.signal.aborted) setLocal(result);
     }, () => {
-      if (!controller.signal.aborted) setWorkspaceError(WORKSPACE_ERROR);
+      if (!controller.signal.aborted) setWorkspaceError(t("bots.skills.workspaceError"));
     });
     return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [botKey, workspaceAttempt]);
+
+  // Settings › Skills loads the shared library; 404 hides the section, errors show an inline Retry.
+  useEffect(() => {
+    if (props.mode !== "overview") return;
+    setLibraryError("");
+    const controller = new AbortController();
+    void readSharedLibrary(controller.signal).then((result) => {
+      if (!controller.signal.aborted) { setLibrary(result); setLibraryError(""); }
+    }).catch((error) => {
+      if (!controller.signal.aborted) {
+        setLibrary(null);
+        setLibraryError(error instanceof Error && error.message ? error.message : t("bots.skills.sharedFailed"));
+      }
+    });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.mode, libraryAttempt]);
 
   const reported = skills ?? [];
   const currentInstance = effectiveModel?.instanceId ?? null;
-  // Only the Bot's own provider can confirm a skill; another provider's list is about another Bot.
   const visible = bot ? (currentInstance ? reported.filter((skill) => skill.instanceId === currentInstance) : []) : reported;
-  const providerName = providers.find((provider) => provider.instanceId === currentInstance)?.displayName ?? visible[0]?.provider ?? harness.name;
   const found = local?.available ? local.skills : [];
   const canonical = local?.available ? local.canonical : [];
+  const sharedAll = local?.available ? local.shared : [];
   const manifestError = local?.available === true && local.manifestError;
-  const reportedNames = new Set(visible.flatMap((skill) => [skill.name, skill.title]));
-  // A skill already shared with the Bot's own folder is shown once in Bot skills (with every projection target's
-  // status); one that isn't may still be shared, even when the provider already reports it.
   const canonicalSlugs = new Set(canonical.map((skill) => skill.slug));
-  const coveredTargets = new Set(canonical.flatMap((skill) => skill.targets.map((target) => `${target.root}/${skill.slug}`)));
+  // Only a synced copy suppresses the workspace-disk row: a blocked copy must stay visible where it sits.
+  const coveredTargets = new Set([
+    ...canonical.flatMap((skill) => skill.targets.filter((target) => target.status === "synced").map((target) => `${target.root}/${skill.slug}`)),
+    ...sharedAll.filter((skill) => skill.enabled && skill.availability === "available" && !skill.overriddenByBot)
+      .flatMap((skill) => skill.targets.filter((target) => target.status === "synced").map((target) => `${target.root}/${skill.slug}`)),
+  ]);
   const shareable = (skill: BotSkill) => !canonicalSlugs.has(skill.name);
-  const other = found.filter((skill) => {
-    if (coveredTargets.has(skillKey(skill))) return false;
-    if (shareable(skill)) return true;
-    if (!reportedNames.has(skill.name) && !reportedNames.has(skill.title)) return true;
-    // A same-named skill in another harness's folder is not the one the provider reported.
-    return harness.id !== "unknown" && folderCompatibility(harness, skill.folder) !== "discovered";
-  });
+  const other = found.filter((skill) => !coveredTargets.has(skillKey(skill)));
 
-  // Three sections need a snapshot to tell the Bot's workspace from the provider everywhere, and a
-  // scope that says which of the two each skill belongs to. Without both, the list is not split.
   const scopes = visible.map((skill) => skillScopeGroup(skill.scope));
   const classified = Boolean(bot) && snapshot && scopes.every((group) => group !== "unknown");
   const forWorkspace = classified ? visible.filter((_, index) => scopes[index] === "workspace") : [];
@@ -270,24 +262,97 @@ export function SkillsView(props: SkillsViewProps) {
 
   const needle = query.trim().toLowerCase();
   const matches = (...parts: (string | null | undefined)[]) => !needle || parts.some((part) => (part ?? "").toLowerCase().includes(needle));
-  const shownForWorkspace = forWorkspace.filter((skill) => matches(skill.name, skill.title, skill.description, skill.provider, skill.scope));
-  const shownProviderWide = providerWide.filter((skill) => matches(skill.name, skill.title, skill.description, skill.provider, skill.scope));
+
+  const part1Rows: Part1Row[] = [
+    ...canonical.map((skill): Part1Row => ({ kind: "canonical", key: `canonical:${skill.slug}`, category: "bot", skill, parts: [skill.slug, skill.title, skill.description] })),
+    ...sharedAll.filter((skill) => skill.enabled && !skill.overriddenByBot).map((skill): Part1Row => ({ kind: "shared", key: `shared:${skill.slug}`, category: "bot", skill, parts: [skill.slug, skill.title, skill.description] })),
+    ...other.map((skill): Part1Row => ({ kind: "loose", key: `loose:${skillKey(skill)}`, category: "bot", skill, parts: [skill.name, skill.title, skill.description, skill.folder] })),
+    ...forWorkspace.map((skill): Part1Row => ({ kind: "provider", key: `provider:${skill.key}`, category: "bot", skill, parts: [skill.name, skill.title, skill.description, skill.provider, skill.scope] })),
+    ...providerWide.map((skill): Part1Row => ({ kind: "provider", key: `provider:${skill.key}`, category: "global", skill, parts: [skill.name, skill.title, skill.description, skill.provider, skill.scope] })),
+    ...unsplit.filter(() => props.mode === "bot").map((skill): Part1Row => ({ kind: "provider", key: `provider:${skill.key}`, category: "unknown", skill, parts: [skill.name, skill.title, skill.description, skill.provider, skill.scope] })),
+  ];
+  const presentCategories = [...new Set(part1Rows.map((row) => row.category))];
+  const showFilters = props.mode === "bot" && presentCategories.length >= 2;
+  const activeFilter: Part1Filter = showFilters && (filter === "all" || presentCategories.includes(filter)) ? filter : "all";
+  const shownPart1 = part1Rows.filter((row) => matches(...row.parts) && (activeFilter === "all" || row.category === activeFilter));
+
+  const availableShared = sharedAll.filter((skill) => !skill.enabled && skill.availability === "available" && !skill.overriddenByBot);
+  const shownAvailableShared = availableShared.filter((skill) => matches(skill.slug, skill.title, skill.description, ...skill.usedBy.map((entry) => entry.name)));
+  const showPart2 = props.mode === "bot" && Boolean(local?.available) && availableShared.length > 0;
+
+  const shownLibrary = (library?.skills ?? []).filter((skill) => matches(skill.slug, skill.title, skill.description, ...skill.usedBy.map((entry) => entry.name)));
   const shownUnsplit = unsplit.filter((skill) => matches(skill.name, skill.title, skill.description, skill.provider, skill.scope));
-  const shownOther = other.filter((skill) => matches(skill.name, skill.title, skill.description, skill.folder));
-  const shownBotSkills = canonical.filter((skill) => matches(skill.slug, skill.title, skill.description));
-  const showBotSection = props.mode === "bot" && (canonical.length > 0 || manifestError);
-  const total = shownForWorkspace.length + shownProviderWide.length + shownUnsplit.length + shownOther.length + shownBotSkills.length;
+  const total = props.mode === "overview" ? shownUnsplit.length + shownLibrary.length : shownPart1.length + shownAvailableShared.length;
   const pending = (!skills && !providerError) || (Boolean(bot?.slug) && !local && !workspaceError);
-  // A result the user caused stays announced; otherwise the live region keeps up with the list.
-  const status = refreshing ? "Refreshing skills." : pending ? "Loading skills." : `${total} ${total === 1 ? "skill" : "skills"} shown.`;
+  const status = refreshing ? t("bots.skills.refreshing") : pending ? t("bots.skills.loading") : t("bots.skills.countShown", { count: total });
   const notice = announcement || status;
+  const anyBusy = Boolean(syncing || sharing || promoting || toggling || replacing || deletingShared);
+
+  const focusFallback = () => {
+    const trigger = confirmTriggerRef.current;
+    if (trigger?.isConnected) { trigger.focus({ preventScroll: true }); return; }
+    const search = viewRef.current?.querySelector<HTMLInputElement>(".skills-search input");
+    const heading = (props.mode === "bot" ? props.headingRef?.current : null) ?? viewRef.current?.querySelector<HTMLElement>(".skills-title");
+    (search ?? heading)?.focus({ preventScroll: true });
+  };
+
+  const closeConfirm = (restoreFocus = true) => {
+    restoreConfirmFocusRef.current = restoreFocus;
+    setConfirm(null);
+  };
+
+  useEffect(() => {
+    if (confirm) {
+      confirmRef.current?.focus({ preventScroll: true });
+    } else if (restoreConfirmFocusRef.current) {
+      restoreConfirmFocusRef.current = false;
+      focusFallback();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirm]);
+
+  useEffect(() => {
+    if (!confirm) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeConfirm();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirm]);
+
+  // After a row leaves Part 1 (a shared skill turned off) or the shared library (a skill removed),
+  // land on the next row, else the previous, else the search box, else the heading — always scoped to this view.
+  useEffect(() => {
+    const pendingFocus = pendingFocusRef.current;
+    if (!pendingFocus || (!local && !library)) return;
+    pendingFocusRef.current = null;
+    const rows = [...(viewRef.current?.querySelectorAll<HTMLElement>("[data-skill-row]") ?? [])];
+    if (rows.some((row) => row.dataset.skillRow === pendingFocus.keys[pendingFocus.index])) return;
+    const wanted = pendingFocus.keys[pendingFocus.index + 1] ?? pendingFocus.keys[pendingFocus.index - 1];
+    const target = wanted ? rows.find((row) => row.dataset.skillRow === wanted) : undefined;
+    if (target) {
+      (target.querySelector<HTMLElement>("button:not([disabled]), input:not([disabled])") ?? target).focus({ preventScroll: true });
+      return;
+    }
+    focusFallback();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [local, library]);
+
+  const captureRowFocus = (key: string) => {
+    const keys = [...(viewRef.current?.querySelectorAll<HTMLElement>("[data-skill-row]") ?? [])].map((row) => row.dataset.skillRow ?? "");
+    const index = keys.indexOf(key);
+    if (index >= 0) pendingFocusRef.current = { keys, index };
+  };
 
   const refresh = async () => {
     if (!bot || refreshing) return;
-    // The workspace scan always runs again; provider discovery needs the model the Bot answers with.
     setWorkspaceAttempt((count) => count + 1);
     if (!effectiveModel) {
-      setHint(NO_MODEL_NOTICE);
+      setHint(t("bots.skills.noModelNotice"));
       return;
     }
     const startedAt = botRevision.current;
@@ -304,14 +369,12 @@ export function SkillsView(props: SkillsViewProps) {
         setProviderError("");
       }
     } catch {
-      if (current()) setProviderError(PROVIDER_ERROR);
+      if (current()) setProviderError(t("bots.skills.providerError"));
     } finally {
-      // Its own token, not the shared one: a share that started meanwhile owns `sharing`, never this flag.
       if (current()) setRefreshing(false);
     }
   };
 
-  /** Asks the provider to look again, without ever claiming it has loaded anything. */
   const refreshProvider = async (current: () => boolean) => {
     if (!bot || !effectiveModel) return;
     try {
@@ -321,37 +384,38 @@ export function SkillsView(props: SkillsViewProps) {
       setSnapshot(hasWorkspaceSnapshot(result, bot.workspaceRoot, effectiveModel.instanceId));
       setProviderError("");
     } catch {
-      if (current()) setProviderError(PROVIDER_ERROR);
+      if (current()) setProviderError(t("bots.skills.providerError"));
     }
   };
 
-  const retrySync = async (skill: CanonicalSkill) => {
-    if (!bot || syncing || sharing) return;
+  const retrySync = async (slug: string, title: string, failureKey: string) => {
+    if (!bot || syncing || sharing || promoting || toggling || replacing) return;
     const startedAt = botRevision.current;
     const op = ++syncOp.current;
     const current = () => startedAt === botRevision.current && op === syncOp.current;
     setRowFailure(null);
     setAnnouncement("");
-    setSyncing({ key: skill.slug });
+    setSyncing({ key: failureKey });
     try {
       const result = await requestSkillsSync(bot.slug);
       if (!current()) return;
       setLocal(result);
-      const targets = result.canonical.find((entry) => entry.slug === skill.slug)?.targets ?? [];
+      const bySlug = (targets: SkillTargetState[] | undefined) => targets ?? [];
+      const targets = [...bySlug(result.canonical.find((entry) => entry.slug === slug)?.targets), ...bySlug(result.shared.find((entry) => entry.slug === slug)?.targets)];
       setHint("");
       setAnnouncement(targets.length > 0 && targets.every((target) => target.status === "synced")
-        ? `${skill.title} is available in both skill folders.`
-        : `${skill.title} was synced. Some skill folders were left unchanged; see the details below.`);
+        ? t("bots.skills.syncedBoth", { title })
+        : t("bots.skills.syncedPartial", { title }));
     } catch (error) {
       if (!current()) return;
-      setRowFailure({ key: skill.slug, message: error instanceof Error && error.message ? error.message : SYNC_FAILED });
+      setRowFailure({ key: failureKey, message: error instanceof Error && error.message ? error.message : t("bots.skills.syncFailed") });
     } finally {
       if (current()) setSyncing(null);
     }
   };
 
   const share = async (skill: BotSkill) => {
-    if (!bot || sharing || syncing) return;
+    if (!bot || sharing || syncing || promoting || toggling || replacing) return;
     const key = skillKey(skill);
     const startedAt = botRevision.current;
     const op = ++shareOp.current;
@@ -366,78 +430,405 @@ export function SkillsView(props: SkillsViewProps) {
       const targets = result.adopted?.targets ?? [];
       const settled = targets.length > 0 && targets.every((target) => target.status === "synced");
       setHint("");
-      setAnnouncement(settled
-        ? `${skill.title} was copied to this Bot’s skills and is available in both skill folders.`
-        : `${skill.title} was copied to this Bot’s skills. Some skill folders were left unchanged; see the details below.`);
-      // The copy is real either way; only the provider can say it has loaded it.
+      setAnnouncement(settled ? t("bots.skills.copiedBoth", { title: skill.title }) : t("bots.skills.copiedPartial", { title: skill.title }));
       if (effectiveModel) await refreshProvider(current);
-      else setHint(NO_MODEL_SHARE);
+      else setHint(t("bots.skills.noModelShare"));
     } catch (error) {
       if (!current()) return;
-      setRowFailure({ key, message: error instanceof Error && error.message ? error.message : SHARE_FAILED });
+      setRowFailure({ key, message: error instanceof Error && error.message ? error.message : t("bots.skills.shareFailed") });
     } finally {
-      // Only its own attempt clears this: a refresh that finished meanwhile never touched it.
       if (current()) setSharing(null);
     }
   };
 
-  const shareOffer: ShareOffer | undefined = bot && local?.available === true
-    ? { enabled: !manifestError, shareable, busyKey: sharing?.key ?? null, blocked: Boolean(syncing), failure: rowFailure, onShare: (skill) => void share(skill) }
-    : undefined;
+  const promote = async (skill: CanonicalSkill) => {
+    if (!bot || promoting || anyBusy) return;
+    const startedAt = botRevision.current;
+    const op = ++promoteOp.current;
+    const current = () => startedAt === botRevision.current && op === promoteOp.current;
+    setRowFailure(null);
+    setAnnouncement("");
+    setPromoting({ key: skill.slug });
+    try {
+      const result = await promoteToShared(bot.slug, skill.slug);
+      if (!current()) return;
+      setLocal(result);
+      setAnnouncement(t("bots.skills.addedToLibrary", { title: skill.title }));
+    } catch (error) {
+      if (!current()) return;
+      setRowFailure({ key: `promote:${skill.slug}`, message: error instanceof Error && error.message ? error.message : t("bots.skills.promoteFailed") });
+    } finally {
+      if (current()) setPromoting(null);
+    }
+  };
+
+  const toggleShared = async (targetBotSlug: string, skillSlug: string, title: string, enabled: boolean, captureKey?: string) => {
+    if (toggling || anyBusy) return;
+    if (captureKey && !enabled) captureRowFocus(captureKey);
+    const startedAt = botRevision.current;
+    const op = ++toggleOp.current;
+    const current = () => startedAt === botRevision.current && op === toggleOp.current;
+    const failureKey = `toggle:${targetBotSlug}:${skillSlug}`;
+    setRowFailure(null);
+    setAnnouncement("");
+    setToggling({ key: `${targetBotSlug}:${skillSlug}` });
+    try {
+      const result = await toggleSharedSkill(targetBotSlug, skillSlug, enabled);
+      if (!current()) return;
+      if (bot && targetBotSlug === bot.slug) setLocal(result);
+      setAnnouncement(enabled ? t("bots.skills.sharedAdded", { title }) : t("bots.skills.sharedRemoved", { title }));
+      if (!bot || targetBotSlug !== bot.slug) {
+        const fresh = await readSharedLibrary().catch(() => null);
+        if (current() && fresh) setLibrary(fresh);
+      }
+    } catch (error) {
+      if (!current()) return;
+      pendingFocusRef.current = null;
+      setRowFailure({ key: failureKey, message: error instanceof Error && error.message ? error.message : t("bots.skills.sharedFailed") });
+    } finally {
+      if (current()) setToggling(null);
+    }
+  };
+
+  const replaceLink = async (request: Extract<Confirm, { kind: "replace" }>) => {
+    if (!bot || replacing || anyBusy) return;
+    const startedAt = botRevision.current;
+    const op = ++replaceOp.current;
+    const current = () => startedAt === botRevision.current && op === replaceOp.current;
+    const key = `${request.root}/${request.slug}`;
+    setRowFailure(null);
+    setAnnouncement("");
+    setReplacing({ key });
+    try {
+      const result = await replaceSkillSymlink(bot.slug, { root: request.root, slug: request.slug });
+      if (!current()) return;
+      setLocal(result);
+      setHint("");
+      setAnnouncement(t("bots.skills.linkReplaced", { title: request.title, path: request.destination }));
+      if (effectiveModel) await refreshProvider(current);
+      else setHint(t("bots.skills.noModelShare"));
+    } catch (error) {
+      if (!current()) return;
+      setRowFailure({ key: `replace:${key}`, message: error instanceof Error && error.message ? error.message : t("bots.skills.replaceFailed") });
+    } finally {
+      if (current()) setReplacing(null);
+    }
+  };
+
+  const removeShared = async (skill: SharedLibrarySkill) => {
+    if (deletingShared || anyBusy) return;
+    captureRowFocus(`library:${skill.slug}`);
+    const op = ++toggleOp.current;
+    const current = () => op === toggleOp.current;
+    setRowFailure(null);
+    setAnnouncement("");
+    setDeletingShared(skill.slug);
+    try {
+      const result = await deleteSharedSkill(skill.slug);
+      if (!current()) return;
+      setLibrary(result.library);
+      if (managingSlug === skill.slug) setManagingSlug(null);
+      setConfirm(null);
+      setAnnouncement(t("bots.skills.sharedRemovedFromLibrary", { title: skill.title }));
+    } catch (error) {
+      if (!current()) return;
+      pendingFocusRef.current = null;
+      setRowFailure({ key: `library:${skill.slug}`, message: error instanceof Error && error.message ? error.message : t("bots.skills.deleteFailed") });
+    } finally {
+      if (current()) setDeletingShared(null);
+    }
+  };
+
+  const executeConfirm = () => {
+    if (!confirm) return;
+    if (confirm.kind === "copy") {
+      const skill = confirm.skill;
+      setConfirm(null);
+      void share(skill);
+    } else if (confirm.kind === "replace") {
+      const request = confirm;
+      setConfirm(null);
+      void replaceLink(request);
+    } else {
+      void removeShared(confirm.skill);
+    }
+  };
+
+  const openConfirm = (next: Confirm, event: { currentTarget: HTMLElement }) => {
+    confirmTriggerRef.current = event.currentTarget;
+    setConfirm(next);
+  };
+
+  const renderConfirm = (matches: boolean, text: string, busy: boolean) => {
+    if (!matches) return null;
+    return <div className="skill-inline-confirm" data-skills-confirm="" tabIndex={-1} ref={confirmRef} role="group" aria-label={t("bots.skills.confirmLabel")}>
+      <p>{text}</p>
+      <div className="skill-confirm-actions">
+        <Pill variant="soft" className="max-sm:min-h-11" disabled={busy} onClick={executeConfirm}>{busy ? <Spinner /> : null}{confirm?.kind === "copy" ? t("bots.skills.copySkill") : confirm?.kind === "replace" ? t("bots.skills.replaceSymlink") : t("bots.skills.removeSkill")}</Pill>
+        <Pill variant="ghost" className="max-sm:min-h-11" disabled={busy} onClick={() => closeConfirm()}>{t("common.cancel")}</Pill>
+      </div>
+    </div>;
+  };
+
+  const targetNotes = (targets: SkillTargetState[]) => {
+    const behind = targets.filter((target) => target.status !== "synced");
+    const settled = targets.length > 0 && behind.length === 0;
+    return { behind, settled, pending: behind.some((target) => target.status === "pending") };
+  };
+
+  /**
+   * One line per folder that is behind, with its own replace action when that exact folder link is
+   * replaceable. The button's visible text names the folder, so two blocked folders never read the
+   * same and its accessible name starts with that same text (WCAG 2.5.3).
+   */
+  const targetLine = (slug: string, title: string, target: SkillTargetState) => {
+    const label = t("bots.skills.replaceFolderLink", { folder: target.root });
+    const busy = replacing?.key === `${target.root}/${slug}`;
+    return <span key={target.root} className="skills-destination skill-target-line">
+      <span className="skill-target-text">{targetNote(target, t)}</span>
+      {!manifestError && target.replaceableSymlink === true && <Pill variant="soft" className="shrink-0" aria-label={`${label} (${target.destination})`} disabled={busy || anyBusy} onClick={(event) => openConfirm({ kind: "replace", slug, root: target.root, destination: target.destination, title }, event)}>
+        {busy ? <Spinner /> : null}{label}
+      </Pill>}
+    </span>;
+  };
+
+  const notesBlock = (slug: string, title: string, manifestPaused: string | null, settled: boolean, behind: SkillTargetState[]) => {
+    if (manifestPaused) return manifestPaused;
+    if (settled) return t("bots.skills.bothFolders");
+    const needs = behind.some((target) => target.status !== "pending");
+    return <>{needs && <span className="skills-destination">{t("bots.skills.needsAttention")}</span>}{behind.map((target) => targetLine(slug, title, target))}</>;
+  };
+
+  const replaceFailuresFor = (slug: string, targets: SkillTargetState[]) => targets.map((target) => {
+    const key = `replace:${target.root}/${slug}`;
+    return rowFailure?.key === key ? <small key={key} role="alert" className="skills-row-error">{rowFailure.message}</small> : null;
+  });
+
+  const rowFailureFor = (key: string) => rowFailure?.key === key ? <small role="alert" className="skills-row-error">{rowFailure.message}</small> : null;
+
+  const renderPart1Row = (row: Part1Row) => {
+    if (row.kind === "canonical") {
+      const skill = row.skill;
+      const { behind, settled, pending } = targetNotes(skill.targets);
+      const busy = syncing?.key === `sync:${skill.slug}`;
+      const sharedEntry = sharedAll.find((entry) => entry.slug === skill.slug);
+      const inLibrary = Boolean(sharedEntry && (sharedEntry.availability === "available" || sharedEntry.availability === "unreadable"));
+      const promotingBusy = promoting?.key === skill.slug;
+      const replaceBusy = skill.targets.some((target) => target.replaceableSymlink && replacing?.key === `${target.root}/${skill.slug}`);
+      return <li className="skill-row" key={row.key} data-skill-row={row.key}>
+        <div>
+          <strong>{skill.title}</strong>
+          {skill.description && <p>{skill.description}</p>}
+          <small className="skills-source skill-meta">
+            <span className="skill-origin-icon" aria-hidden="true"><BotIcon size={14} /></span>
+            <SyncedHarnessIcons targets={skill.targets} />
+            <span>{t("bots.skills.thisBot")}</span>
+            <span className="skills-targets">{notesBlock(skill.slug, skill.title, manifestError ? t("bots.skills.manifestPaused") : null, settled, behind)}</span>
+            {sharedEntry?.overriddenByBot && <span className="skills-destination">{t("bots.skills.botOverridesShared")}</span>}
+          </small>
+          {rowFailureFor(`sync:${skill.slug}`)}
+          {rowFailureFor(`promote:${skill.slug}`)}
+          {replaceFailuresFor(skill.slug, skill.targets)}
+          {renderConfirm(confirm?.kind === "replace" && confirm.slug === skill.slug && skill.targets.some((target) => target.destination === confirm.destination), t("bots.skills.replaceSymlinkConfirm", { path: confirm?.kind === "replace" ? confirm.destination : "" }), replaceBusy)}
+        </div>
+        <div className="skill-actions max-sm:ml-0 max-sm:w-full">
+          {inLibrary
+            ? <span className="skill-meta">{t("bots.skills.alreadyInShared")}</span>
+            : local?.available && <Pill variant="soft" className="max-sm:min-h-11" aria-label={t("bots.skills.addToSharedFor", { title: skill.title })} disabled={promotingBusy || anyBusy} onClick={() => void promote(skill)}>{promotingBusy ? <Spinner /> : null}{t("bots.skills.addToShared")}</Pill>}
+          {pending && !manifestError && <Pill variant="soft" className="max-sm:min-h-11" aria-label={t("bots.skills.retrySyncFor", { title: skill.title })} disabled={busy || anyBusy} onClick={() => void retrySync(skill.slug, skill.title, `sync:${skill.slug}`)}>{busy ? <Spinner /> : null}{t("bots.skills.retrySync")}</Pill>}
+        </div>
+      </li>;
+    }
+    if (row.kind === "shared") {
+      const skill = row.skill;
+      const { behind, settled, pending } = targetNotes(skill.targets);
+      const busy = syncing?.key === `sync-shared:${skill.slug}`;
+      const togglingBusy = toggling?.key === `${bot?.slug}:${skill.slug}`;
+      const replaceBusy = replacing?.key.endsWith(`/${skill.slug}`) ?? false;
+      const note = skill.availability === "missing" ? t("bots.skills.sharedMissingNote") : skill.availability === "unreadable" ? t("bots.skills.sharedUnreadableNote") : null;
+      return <li className="skill-row" key={row.key} data-skill-row={row.key}>
+        <div>
+          <strong>{skill.title}</strong>
+          {skill.description && <p>{skill.description}</p>}
+          <small className="skills-source skill-meta">
+            <span className="skill-origin-icon" aria-hidden="true"><Library size={14} /></span>
+            {skill.availability === "available" && <SyncedHarnessIcons targets={skill.targets} />}
+            <span>{t("bots.skills.sharedLibraryLabel")}</span>
+            <span className="skills-targets">{note ?? notesBlock(skill.slug, skill.title, manifestError ? t("bots.skills.manifestPaused") : null, settled, behind)}</span>
+          </small>
+          {rowFailureFor(`sync-shared:${skill.slug}`)}
+          {rowFailureFor(`toggle:${bot?.slug}:${skill.slug}`)}
+          {replaceFailuresFor(skill.slug, skill.targets)}
+          {renderConfirm(confirm?.kind === "replace" && confirm.slug === skill.slug && skill.targets.some((target) => target.destination === confirm.destination), t("bots.skills.replaceSymlinkConfirm", { path: confirm?.kind === "replace" ? confirm.destination : "" }), replaceBusy)}
+        </div>
+        <div className="skill-actions max-sm:ml-0 max-sm:w-full">
+          <span className="skill-switch"><Switch checked={skill.enabled} label={bot ? t("bots.skills.useSkillInBot", { title: skill.title, bot: bot.name }) : skill.title} busy={togglingBusy} disabled={togglingBusy || anyBusy} onChange={(next) => void toggleShared(bot?.slug ?? "", skill.slug, skill.title, next, row.key)} /></span>
+          {pending && skill.availability === "available" && !manifestError && <Pill variant="soft" className="max-sm:min-h-11" aria-label={t("bots.skills.retrySyncFor", { title: skill.title })} disabled={busy || anyBusy} onClick={() => void retrySync(skill.slug, skill.title, `sync-shared:${skill.slug}`)}>{busy ? <Spinner /> : null}{t("bots.skills.retrySync")}</Pill>}
+        </div>
+      </li>;
+    }
+    if (row.kind === "loose") {
+      const skill = row.skill;
+      const key = skillKey(skill);
+      const canShare = Boolean(local?.available && !manifestError && shareable(skill));
+      const busy = sharing?.key === key;
+      const isConfirming = confirm?.kind === "copy" && skillKey(confirm.skill) === key;
+      return <li className="skill-row" key={row.key} data-skill-row={row.key}>
+        <div>
+          <strong>{skill.title}</strong>
+          {skill.description && <p>{skill.description}</p>}
+          <HarnessIcons drivers={folderHarnessDrivers(skill.folder)} />
+          <small className="skills-source">{canShare ? shareNote(skill, harness, t) : sourceNote(skill, harness, t)}</small>
+          {rowFailureFor(key)}
+          {renderConfirm(isConfirming, t("bots.skills.copySkillConfirm", { folder: skill.folder, slug: skill.name }), busy)}
+        </div>
+        {canShare && <div className="skill-actions max-sm:ml-0 max-sm:w-full">
+          <Pill variant="soft" className="max-sm:min-h-11 max-sm:w-full" aria-label={t("bots.skills.makeAvailableFor", { title: skill.title, folder: skill.folder })} disabled={busy || anyBusy || isConfirming} onClick={(event) => openConfirm({ kind: "copy", skill }, event)}>
+            {busy ? t("bots.skills.sharingLabel", { title: skill.title }) : t("bots.skills.makeAvailable")}
+          </Pill>
+        </div>}
+      </li>;
+    }
+    const skill = row.skill;
+    const global = row.category === "global";
+    return <li className="skill-row" key={row.key} data-skill-row={row.key}>
+      <div>
+        <strong>{skill.title}</strong>
+        <small className="skill-meta">
+          {global && <span className="skill-origin-icon" aria-hidden="true"><Globe size={14} /></span>}
+          <ProviderIconFor instanceId={skill.instanceId} providers={providers} />
+          <span>{global ? `${t("bots.skills.globalLabel")} · ${skill.provider} · ${skill.scope}` : `${skill.provider} · ${skill.scope}`}</span>
+        </small>
+        {skill.description && <p>{skill.description}</p>}
+      </div>
+      <Pill variant="soft" className="max-sm:min-h-11 shrink-0"
+        aria-label={skill.enabled && skill.invocable ? t("bots.skills.copyCommandFor", { title: skill.title }) : undefined}
+        disabled={!skill.enabled || !skill.invocable}
+        onClick={() => void copyText(`/${skill.name}`).then(() => toast(t("bots.skills.commandCopied"))).catch(() => toast(t("bots.skills.commandCopyError")))}>{!skill.enabled ? t("bots.skills.disabled") : !skill.invocable ? t("bots.skills.agentOnly") : t("bots.skills.copyCommand")}</Pill>
+    </li>;
+  };
+
+  const renderAvailableSharedRow = (skill: SharedBotSkill) => {
+    const busy = toggling?.key === `${bot?.slug}:${skill.slug}`;
+    const names = skill.usedBy.map((entry) => entry.name);
+    const visibleUsedBy = names.length === 0
+      ? t("bots.skills.usageCount", { count: 0 })
+      : names.length > 2
+        ? t("bots.skills.usedBy", { names: `${names.slice(0, 2).join(", ")} ${t("bots.skills.usedByMore", { count: names.length - 2 })}` })
+        : t("bots.skills.usedBy", { names: names.join(", ") });
+    return <li className="skill-row" key={`available:${skill.slug}`} data-skill-row={`available:${skill.slug}`}>
+      <div>
+        <strong>{skill.title}</strong>
+        {skill.description && <p>{skill.description}</p>}
+        <small className="skills-source skill-meta">
+          <span className="skill-origin-icon" aria-hidden="true"><Library size={14} /></span>
+          {names.length > 0
+            ? <span><span aria-hidden="true">{visibleUsedBy}</span><span className="sr-only">{t("bots.skills.usedBy", { names: names.join(", ") })}</span></span>
+            : <span>{visibleUsedBy}</span>}
+        </small>
+        {rowFailureFor(`toggle:${bot?.slug}:${skill.slug}`)}
+      </div>
+      {local?.available && bot && <div className="skill-actions max-sm:ml-0 max-sm:w-full">
+        <Pill variant="primary" className="max-sm:min-h-11 max-sm:w-full" aria-label={t("bots.skills.addToBotFor", { title: skill.title })} disabled={busy || anyBusy} onClick={() => void toggleShared(bot.slug, skill.slug, skill.title, true)}>
+          {busy ? <Spinner /> : null}{t("bots.skills.addToBot")}
+        </Pill>
+      </div>}
+      {local?.available !== true && <small className="skills-source">{t("bots.skills.manageOnHost")}</small>}
+    </li>;
+  };
+
+  const renderLibrarySection = () => {
+    if (!library) return null;
+    return <Section title={<><span className="skill-origin-icon" aria-hidden="true"><Library size={15} /></span>{t("bots.skills.sharedLibraryLabel")}</>} note={t("bots.skills.sharedLibrarySubtitle")}>
+      {library.skills.length === 0 ? <p className="skills-note">{t("bots.skills.sharedNone")}</p> : shownLibrary.length === 0 ? <p className="skills-note">{t("bots.skills.noSharedMatch")}</p> : <ul className="skills-list">{shownLibrary.map((skill) => {
+        const managing = managingSlug === skill.slug;
+        const confirming = confirm?.kind === "removeShared" && confirm.skill.slug === skill.slug;
+        const deleting = deletingShared === skill.slug;
+        return <li className="skill-row" key={skill.slug} data-skill-row={`library:${skill.slug}`}>
+          <div>
+            <strong>{skill.title}</strong>
+            {skill.description && <p>{skill.description}</p>}
+            <small className="skills-source skill-meta">
+              <span className="skill-origin-icon" aria-hidden="true"><Library size={14} /></span>
+              <span>{t("bots.skills.usageCount", { count: skill.usageCount })}</span>
+            </small>
+            {rowFailureFor(`library:${skill.slug}`)}
+            {managing && <ul className="skills-list">{library.bots.map((entry) => {
+              const busy = toggling?.key === `${entry.slug}:${skill.slug}`;
+              return <li className="skill-row" key={entry.slug}>
+                <div>
+                  <strong>{entry.name}</strong>
+                  {rowFailureFor(`toggle:${entry.slug}:${skill.slug}`)}
+                </div>
+                <span className="skill-switch"><Switch checked={entry.sharedSkills.includes(skill.slug)} label={t("bots.skills.useSkillInBot", { title: skill.title, bot: entry.name })} busy={busy} disabled={busy || anyBusy || deleting} onChange={(next) => void toggleShared(entry.slug, skill.slug, skill.title, next)} /></span>
+              </li>;
+            })}</ul>}
+            {renderConfirm(confirming, t("bots.skills.removeSharedConfirm", { title: skill.title }), deleting)}
+          </div>
+          <div className="skill-actions max-sm:ml-0 max-sm:w-full">
+            <Pill variant="soft" className="max-sm:min-h-11" aria-expanded={managing} onClick={() => setManagingSlug(managing ? null : skill.slug)}>{t("bots.skills.manageBots")}</Pill>
+            <Pill variant="ghost" className="max-sm:min-h-11" aria-label={t("bots.skills.removeFromLibraryFor", { title: skill.title })} disabled={deleting || anyBusy} onClick={(event) => openConfirm({ kind: "removeShared", skill }, event)}>{deleting ? <Spinner /> : null}{t("bots.skills.removeFromLibrary")}</Pill>
+          </div>
+        </li>;
+      })}</ul>}
+    </Section>;
+  };
+
   const empty = !pending && total === 0;
 
-  return <div className="skills-view">
+  return <div className="skills-view" ref={viewRef}>
     {props.mode === "bot" ? <>
-      {props.onBack && <button type="button" aria-label="Back to details" className="skills-back min-h-11 items-center gap-1.5 rounded-full pr-3 pl-1.5 text-[13.5px] text-muted hover:text-fg" onClick={props.onBack}><ArrowLeft size={16} /> Back</button>}
-      <h2 ref={props.headingRef} tabIndex={-1} className="skills-title">Skills</h2>
-      <p className="skills-subtitle">Skills reported for this Bot by its provider, plus skills found in its workspace.</p>
-    </> : <p className="skills-subtitle">Skills reported by your providers. Open a Bot's Details to see its workspace skills.</p>}
+      {props.onBack && <button type="button" aria-label={t("bots.skills.backToDetails")} className="skills-back min-h-11 items-center gap-1.5 rounded-full pr-3 pl-1.5 text-[13.5px] text-muted hover:text-fg" onClick={props.onBack}><ArrowLeft size={16} /> {t("common.back")}</button>}
+      <h2 ref={props.headingRef} tabIndex={-1} className="skills-title">{t("bots.skills.title")}</h2>
+      <p className="skills-subtitle">{t("bots.skills.subtitleBot")}</p>
+      <p className="skills-note">{t("bots.skills.isolationNote")}</p>
+    </> : <p className="skills-subtitle">{t("bots.skills.subtitleOverview")}</p>}
     <div className="skills-controls">
-      <label className="skills-search"><Search size={17} /><input aria-label="Search skills" placeholder="Search skills" autoComplete="off" className="max-sm:min-h-11" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-      {props.mode === "bot" && <Pill variant="soft" className="max-sm:min-h-11" disabled={refreshing} onClick={() => void refresh()}>{refreshing ? <Spinner /> : null}Refresh skills</Pill>}
+      <label className="skills-search"><Search size={17} /><input aria-label={t("bots.skills.searchLabel")} placeholder={t("bots.skills.searchLabel")} autoComplete="off" className="max-sm:min-h-11" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+      {props.mode === "bot" && <Pill variant="soft" className="skills-refresh shrink-0" aria-label={t("bots.skills.refresh")} disabled={refreshing} onClick={() => void refresh()}>{refreshing ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}<span className="skills-refresh-label">{t("bots.skills.refresh")}</span></Pill>}
     </div>
-    {/* Announced without moving the focus: the heading keeps it while the lists change. */}
     <p role="status" aria-live="polite" className="sr-only">{notice}</p>
     {hint && <p className="skills-note">{hint}</p>}
-    {/* The two sources fail apart: one message never takes the other list away. */}
-    {workspaceError && <p role="alert" className="skills-alert">{workspaceError} <Pill variant="soft" className="max-sm:min-h-11" onClick={() => setWorkspaceAttempt((count) => count + 1)}>Retry</Pill></p>}
-    {providerError && <p role="alert" className="skills-alert">{providerError} <Pill variant="soft" className="max-sm:min-h-11" onClick={() => setProviderAttempt((count) => count + 1)}>Retry</Pill></p>}
-    {bot && local?.available === false && local.reason === "remote" && <p className="skills-note">{REMOTE_NOTE}</p>}
-    {bot && local?.available && local.incomplete && <p className="skills-note">{INCOMPLETE_NOTE}</p>}
-    {bot && manifestError && <p role="alert" className="skills-alert">{MANIFEST_NOTE}</p>}
-    {bot && !currentInstance && <p className="skills-note">{NO_PROVIDER_NOTE}</p>}
-    {props.mode === "overview"
-      ? <OverviewSections skills={shownUnsplit} providers={providers} />
-      : <>
-        {classified ? <>
-          {shownForWorkspace.length > 0 && <Section title="Reported for this Bot" note={`Skills reported by ${providerName} for this Bot's workspace.`}><ReportedRows skills={shownForWorkspace} /></Section>}
-          {shownOther.length > 0 && <Section title="Other skills in this Bot" note="Found in this Bot's workspace, but not reported above."><FoundRows skills={shownOther} harness={harness} share={shareOffer} /></Section>}
-          {shownProviderWide.length > 0 && <Section title="Provider-wide skills" note={`Skills reported by ${providerName} outside this Bot's workspace.`}><ReportedRows skills={shownProviderWide} /></Section>}
-        </> : <>
-          {shownUnsplit.length > 0 && <Section title="Provider skills" note={`Workspace-specific results aren't available. These skills are reported by ${providerName}.`}><ReportedRows skills={shownUnsplit} /></Section>}
-          {shownOther.length > 0 && <Section title="Other skills in this Bot" note="Found in this Bot's workspace, but not reported above."><FoundRows skills={shownOther} harness={harness} share={shareOffer} /></Section>}
-        </>}
-        {/* Last, because it is where a shared or retried skill's details show up: "see the details below". */}
-        {showBotSection && <Section title="Bot skills" note="These skills belong to the Bot itself, and every harness reads a copy of them.">
-          {shownBotSkills.length > 0
-            ? <BotSkillRows skills={shownBotSkills} manifestError={manifestError} busy={syncing?.key ?? null} blocked={Boolean(sharing)} failure={rowFailure} onRetry={(skill) => void retrySync(skill)} />
-            : null}
-        </Section>}
-      </>}
+    {workspaceError && <p role="alert" className="skills-alert">{workspaceError} <Pill variant="soft" className="max-sm:min-h-11" onClick={() => setWorkspaceAttempt((count) => count + 1)}>{t("common.retry")}</Pill></p>}
+    {providerError && <p role="alert" className="skills-alert">{providerError} <Pill variant="soft" className="max-sm:min-h-11" onClick={() => setProviderAttempt((count) => count + 1)}>{t("common.retry")}</Pill></p>}
+    {props.mode === "overview" && libraryError && <p role="alert" className="skills-alert">{libraryError} <Pill variant="soft" className="max-sm:min-h-11" onClick={() => setLibraryAttempt((count) => count + 1)}>{t("common.retry")}</Pill></p>}
+    {bot && local?.available === false && local.reason === "remote" && <p className="skills-note">{t("bots.skills.remoteNote")}</p>}
+    {bot && local?.available && (local.incomplete || local.sharedIncomplete) && <p className="skills-note">{t("bots.skills.incompleteNote")}</p>}
+    {bot && manifestError && <p role="alert" className="skills-alert">{t("bots.skills.manifestNote")}</p>}
+    {bot && !currentInstance && <p className="skills-note">{t("bots.skills.noProviderNote")}</p>}
+    {props.mode === "overview" ? <>
+      {renderLibrarySection()}
+      <OverviewSections skills={shownUnsplit} providers={providers} />
+    </> : <>
+      {showFilters && <div className="skills-filters" role="group" aria-label={t("bots.skills.filterLabel")}>
+        {([["all", t("bots.skills.filterAll")], ["bot", t("bots.skills.filterThisBot")], ["global", t("bots.skills.filterGlobal")], ["unknown", t("bots.skills.filterUnknown")]] as [Part1Filter, string][])
+          .filter(([value]) => value === "all" || presentCategories.includes(value as "bot" | "global" | "unknown"))
+          .map(([value, label]) => <button key={value} type="button" aria-pressed={activeFilter === value} onClick={() => setFilter(value)}>{label}</button>)}
+      </div>}
+      {shownPart1.length > 0 && <Section title={t("bots.skills.part1Title")}><ul className="skills-list">{shownPart1.map(renderPart1Row)}</ul></Section>}
+      {showPart2 && <Section title={<><span className="skill-origin-icon" aria-hidden="true"><Library size={15} /></span>{t("bots.skills.availableFromShared")}</>} note={t("bots.skills.availableFromSharedSubtitle")}>
+        {shownAvailableShared.length > 0
+          ? <ul className="skills-list">{shownAvailableShared.map(renderAvailableSharedRow)}</ul>
+          : <p className="skills-note">{t("bots.skills.noSharedMatch")}</p>}
+      </Section>}
+    </>}
     {pending && total === 0 && <Spinner />}
     {empty && <p className="py-6 text-muted">{needle
-      ? "No skills match your search."
-      : props.mode === "overview" ? "No skills were reported by your providers." : "No skills were reported or found for this Bot."}</p>}
+      ? t("bots.skills.noMatch")
+      : props.mode === "overview" ? t("bots.skills.noProviderSkills") : t("bots.skills.noSkillsFound")}</p>}
   </div>;
 }
 
 /** Settings → Skills: every provider's own list, and no claim about any Bot's folder. */
-function OverviewSections({ skills, providers }: { skills: ProviderSkill[]; providers: readonly { instanceId: string; displayName: string }[] }) {
+function OverviewSections({ skills, providers }: { skills: ProviderSkill[]; providers: readonly ProviderLike[] }) {
   const groups: { id: string; name: string; skills: ProviderSkill[] }[] = [];
   for (const skill of skills) {
     const group = groups.find((entry) => entry.id === skill.instanceId);
     if (group) group.skills.push(skill);
     else groups.push({ id: skill.instanceId, name: providers.find((provider) => provider.instanceId === skill.instanceId)?.displayName ?? skill.provider, skills: [skill] });
   }
-  return <>{groups.map((group) => <Section key={group.id} title={group.name}><ReportedRows skills={group.skills} /></Section>)}</>;
+  return <>{groups.map((group) => {
+    const driver = resolveProviderDriver(group.id, providers);
+    return <Section key={group.id} title={<>{driver && PROVIDER_ICON_BY_DRIVER[driver] ? <span className="skill-icons" aria-hidden="true"><ProviderInstanceIcon driver={driver} displayName={group.name} className="size-4" iconClassName="size-4" /></span> : null}{group.name}</>}><ReportedRows skills={group.skills} providers={providers} /></Section>;
+  })}</>;
 }

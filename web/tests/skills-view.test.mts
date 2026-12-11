@@ -209,20 +209,20 @@ test("an exact workspace snapshot separates this Bot's skills from the provider'
     localSkill(".codex/skills", "other", "Found here only."),
   ]) : new Response("{}", { status: 404 });
   await openSkills();
-  assert.deepEqual(sectionTitles(), ["Reported for this Bot", "Other skills in this Bot", "Provider-wide skills"]);
-  const [reported, other, wide] = sections();
-  assert.equal(reported.note, "Skills reported by Codex for this Bot's workspace.");
-  assert.equal(wide.note, "Skills reported by Codex outside this Bot's workspace.");
-  assert.match(reported.rows.join(" "), /Review tool/);
-  assert.match(wide.rows.join(" "), /Release notes/);
-  assert.equal(other.note, "Found in this Bot's workspace, but not reported above.");
+  // One unified Part 1 list: loose workspace skills first, then the workspace report, then verified globals.
+  assert.deepEqual(sectionTitles(), ["This Bot's skills and harness skills"]);
+  const [part1] = sections();
+  assert.match(part1.rows.join(" "), /Review tool/);
+  assert.match(part1.rows.join(" "), /Release notes/);
+  assert.match(part1.rows.join(" "), /Global · Codex · global/, "the verified global row is labelled global");
   // A skill the provider reports can still be shared from its folder, so that folder gets a row of its own.
-  assert.match(other.rows.join(" "), /In \.agents\/skills · Not shared with the other skill folders yet\./);
-  assert.match(other.rows.join(" "), /In \.claude\/skills · Codex doesn't discover skills from this folder\./);
-  assert.match(other.rows.join(" "), /In \.codex\/skills · Not shared with the other skill folders yet\./);
-  assert.equal(Boolean(host.querySelector('[aria-label="Share review from .agents/skills across harnesses"]')), true, "the folder that was confirmed above still offers to share it");
-  assert.equal(Boolean(host.querySelector(".skills-section li.skill-row button")), true, "only reported rows can copy a command");
-  assert.equal([...host.querySelectorAll(".skills-section")[1].querySelectorAll("button")].every((button) => (button.getAttribute("aria-label") ?? "").startsWith("Share ")), true, "a disk-only row offers the share action, never a command");
+  assert.match(part1.rows.join(" "), /In \.agents\/skills · Not shared with the other skill folders yet\./);
+  assert.match(part1.rows.join(" "), /In \.claude\/skills · Codex doesn't discover skills from this folder\./);
+  assert.match(part1.rows.join(" "), /In \.codex\/skills · Not shared with the other skill folders yet\./);
+  assert.equal(Boolean(host.querySelector('[aria-label="Make review from .agents/skills available across harnesses"]')), true, "the folder that was confirmed above still offers to make it available");
+  assert.equal(Boolean(host.querySelector(".skills-section li.skill-row button")), true, "reported rows can copy a command");
+  const looseButtons = [...host.querySelectorAll("[data-skill-row^='loose:'] button")];
+  assert.equal(looseButtons.length > 0 && looseButtons.every((button) => (button.getAttribute("aria-label") ?? "").startsWith("Make ")), true, "a disk-only row offers the make-available action, never a command");
 });
 
 test("without a snapshot the list stays one honest provider section", async () => {
@@ -230,15 +230,15 @@ test("without a snapshot the list stays one honest provider section", async () =
     ? answer([{ instanceId: "codex", displayName: "Codex", models: [], skills: [providerSkill("review", { displayName: "Review tool", scope: "workspace" }), providerSkill("release", { displayName: "Release notes", scope: "global" })] }])
     : method === "preview.list" ? { sessions: [] } : method === "projects.listEntries" ? { entries: [], truncated: false } : null;
   await openSkills();
-  assert.deepEqual(sectionTitles(), ["Provider skills"]);
-  assert.equal(sections()[0].note, "Workspace-specific results aren't available. These skills are reported by Codex.");
+  assert.deepEqual(sectionTitles(), ["This Bot's skills and harness skills"]);
   assert.match(sections()[0].rows.join(" "), /Review tool.*Release notes/s);
+  assert.doesNotMatch(sections()[0].rows.join(" "), /Global ·/, "an unclassified report is never labelled a verified global");
   // A scope this view cannot place is the same answer: no guessed split.
   rpc = async (method) => method === "server.getConfig"
     ? answer([{ instanceId: "codex", displayName: "Codex", models: [], workspaceSnapshots: [{ cwd: "/lab", skills: [providerSkill("review", { displayName: "Review tool", scope: "provider" })] }] }])
     : method === "preview.list" ? { sessions: [] } : method === "projects.listEntries" ? { entries: [], truncated: false } : null;
   await openFresh();
-  assert.deepEqual(sectionTitles(), ["Provider skills"]);
+  assert.deepEqual(sectionTitles(), ["This Bot's skills and harness skills"]);
 });
 
 test("a Bot with no model says so, still lists its folder, and still refreshes it", async () => {

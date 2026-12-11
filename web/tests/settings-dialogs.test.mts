@@ -36,7 +36,6 @@ const bundle = await buildOnce({
     load: (id) => id === "\0settings-tests" ? `
       export { createElement, act, useState } from "react";
       export { createRoot } from "react-dom/client";
-      export { SkillsDialog } from ${JSON.stringify(`${src}components/SkillsDialog.tsx`)};
       export { Sidebar } from ${JSON.stringify(`${src}components/Sidebar.tsx`)};
       export { t3 } from ${JSON.stringify(`${src}lib/t3.ts`)};
       export { parseVaultCsv, parseCsv } from ${JSON.stringify(`${src}lib/vaultCsv.ts`)};
@@ -58,7 +57,7 @@ assert.ok(entry);
 const testDir = await mkdtemp(join(tmpdir(), "bot-settings-tests-"));
 const testEntry = join(testDir, "components.mjs");
 await writeFile(testEntry, entry.code);
-const { parseVaultCsv, parseCsv, createElement: h, act, useState, createRoot, SettingsDialog, SkillsDialog, t3, AvatarPicker, NewBotDialog, RenameBotDialog, AvatarEditorDialog, AvatarDialog, Avatar, Modal, useApp, createCharacter, AvatarPlayer, Sidebar, keepFullscreen, forgetPetdexManifest } = await import(pathToFileURL(testEntry).href);
+const { parseVaultCsv, parseCsv, createElement: h, act, useState, createRoot, SettingsDialog, t3, AvatarPicker, NewBotDialog, RenameBotDialog, AvatarEditorDialog, AvatarDialog, Avatar, Modal, useApp, createCharacter, AvatarPlayer, Sidebar, keepFullscreen, forgetPetdexManifest } = await import(pathToFileURL(testEntry).href);
 after(async () => { for (const channel of channels) { channel.port1.close(); channel.port2.close(); } await window.happyDOM.close(); await rm(testDir, { recursive: true }); });
 let root, host, requests, settings, handleRequest;
 beforeEach(() => {
@@ -71,6 +70,7 @@ beforeEach(() => {
     if (url === "/api/settings") { if (init.method === "PUT") settings = { ...settings, ...JSON.parse(init.body) }; return Response.json(settings); }
     if (url === "/api/executor") return Response.json({ configured: false });
     if (url === "/api/vault") return Response.json({ items: [] });
+    if (url === "/api/skills/shared") return new Response(null, { status: 404 });
     if (url === "/t3/.well-known/t3/environment") return Response.json({ label: "Test computer", serverVersion: "1.2.3", orchestrationProtocolVersion: 2 });
     throw new Error(`Unexpected request: ${url}`);
   };
@@ -1407,14 +1407,16 @@ test("Settings → Skills lists every provider's skills and never reads a Bot's 
     { instanceId: "claude", displayName: "Claude", models: [], skills: [{ name: "handbook", displayName: "Handbook", enabled: true, userInvocable: false }] },
   ]) : null);
   // A Bot is selected on purpose: the overview must not put its folder next to the providers' lists.
-  useApp.setState({ bots: { alpha: { slug: "alpha", workspaceRoot: "/lab", model: { instanceId: "codex", model: "example" } } }, selected: "alpha" });
-  await render(h(SkillsDialog, { onClose() {} }));
+  useApp.setState({ bots: { alpha: { slug: "alpha", workspaceRoot: "/lab", model: { instanceId: "codex", model: "example" } } }, selected: "alpha", settingsPane: "skills" });
+  await render();
+  assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "Skills is the sheet's own pane, with no modal inside it");
+  assert.equal(document.querySelector('nav [aria-current="page"]')?.textContent?.trim(), "Skills", "the desktop nav marks the open pane");
   assert.match(document.body.textContent, /Skills reported by your providers\. Open a Bot's Details to see its workspace skills\./);
   assert.deepEqual([...document.querySelectorAll(".skills-section h3")].map((node) => node.textContent), ["Codex", "Claude"]);
   assert.match(document.body.textContent, /Review tool/);
   assert.equal(labeled("Copy command for Review tool")?.textContent, "Copy command");
   assert.deepEqual([...document.querySelectorAll(".skills-section button")].map((button) => button.textContent), ["Copy command", "Disabled", "Agent only"]);
-  assert.equal(requests.some((request) => String(request.url).includes("/skills")), false, "the overview reads no Bot workspace");
+  assert.equal(requests.some((request) => String(request.url).includes("/api/bots/")), false, "the overview reads no Bot workspace");
   assert.equal(document.querySelectorAll('[role="alert"]').length, 0);
   await input(labeled("Search skills"), "handbook");
   assert.match(document.body.textContent, /Handbook/);
@@ -1432,7 +1434,9 @@ test("the provider list fails on its own, and Retry asks again", async (t) => {
     if (fails) throw new Error("providers unavailable");
     return providerList([{ instanceId: "codex", displayName: "Codex", models: [], skills: [{ name: "later", displayName: "Later skill", enabled: true }] }]);
   });
-  await render(h(SkillsDialog, { onClose() {} }));
+  useApp.setState({ settingsPane: "skills" });
+  await render();
+  assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "one sheet");
   assert.match(document.body.textContent, /Couldn't load provider skills\./);
   assert.equal(document.querySelector('[role="alert"]')?.getAttribute("role"), "alert");
   fails = false;
@@ -1445,9 +1449,30 @@ test("the provider list fails on its own, and Retry asks again", async (t) => {
 test("an empty overview says no provider reported anything", async (t) => {
   t.mock.method(t3, "stream", () => ({ cancel() {}, done: Promise.resolve(), live: () => false }));
   t.mock.method(t3, "call", async () => providerList([]));
-  await render(h(SkillsDialog, { onClose() {} }));
+  useApp.setState({ settingsPane: "skills" });
+  await render();
   assert.match(document.body.textContent, /No skills were reported by your providers\./);
-  assert.equal(requests.some((request) => String(request.url).includes("/skills")), false);
+  assert.equal(requests.some((request) => String(request.url).includes("/api/bots/")), false);
+});
+
+test("Skills is a Settings pane on desktop and on phones, and Back keeps the home's scroll", async (t) => {
+  t.mock.method(t3, "stream", () => ({ cancel() {}, done: Promise.resolve(), live: () => false }));
+  t.mock.method(t3, "call", async (tag) => tag === "server.getConfig" ? providerList([]) : null);
+  await render();
+  const row = [...document.querySelectorAll(".settings-home button")].find((button) => button.textContent.startsWith("Skills"));
+  assert.ok(row, "the phone's Settings home lists Skills with the other panes");
+  assert.match(row.textContent, /Skills every Bot on this machine can use\./);
+  document.querySelector(".settings-content").scrollTop = 180;
+  await click(row);
+  assert.equal(useApp.getState().settingsPane, "skills");
+  assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "opening Skills never stacks a second sheet");
+  await click(labeled("Back"));
+  assert.equal(useApp.getState().settingsPane, "overview");
+  assert.equal(document.querySelector(".settings-content").scrollTop, 180, "Back returns to the home exactly where it was left");
+  await click(button("Skills", document.querySelector("nav")));
+  assert.equal(useApp.getState().settingsPane, "skills");
+  assert.equal(document.querySelector('nav [aria-current="page"]')?.textContent?.trim(), "Skills", "the same pane is one tap away in the desktop nav");
+  assert.equal(requests.some((request) => String(request.url).includes("/api/bots/")), false, "and it never reads a Bot's folder");
 });
 
 test("Account and General (language, time zone) open separate destinations from the phone's Settings home", async () => {

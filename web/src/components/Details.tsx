@@ -155,7 +155,7 @@ export function Details({ bot, threadId }: { bot: Bot; threadId: string | null }
     if (!showSkills) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (document.querySelector("[data-bot-modal]")) return;
+      if (document.querySelector("[data-bot-modal], [data-skills-confirm]")) return;
       if (document.activeElement?.closest?.("[role='dialog']")) return;
       // Marked as used in capture phase, so the app's double-Esc Stop (registered earlier in bubble phase) never arms on it.
       event.preventDefault();

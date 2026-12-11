@@ -93,6 +93,14 @@
   .details-tabs { display: none; }
   .profile-actions { display: block; }
   .profile-routines .routine-section { display: none; }
+  .details-skills { display: none; }
+  .skill-meta { font-size: 13px; }
+  /* One 44px ring for every Skills action: filters, inline confirmations, folder links and alerts. */
+  .skills-filters button,
+  .skill-inline-confirm button,
+  .skill-target-line button,
+  .skill-actions button,
+  .skills-alert button { min-height: 44px; }
   .library-view { padding-top: 4px; }
   .library-row { min-height: 72px; gap: 14px; }
   .library-row > span > span:first-child { font-size: 17px; }
@@ -137,12 +145,20 @@
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) { .usage-legend { grid-template-columns: minmax(0, 1fr); } .usage-prov { grid-template-columns: 26px minmax(0, 1fr) 44px; } .usage-prov .usage-bar { grid-column: 2 / 4; grid-row: 2; } }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
-  /* The search takes a full line of its own, with a 44px field and 16px text that no phone zooms into. */
-  .skills-controls .skills-search { flex-basis: 100%; min-height: 44px; padding-block: 0; }
+  /* The search and Refresh share one row: the field takes what is left, both stay 44px tall. */
+  .skills-controls { flex-wrap: nowrap; margin-bottom: 10px; }
+  .skills-controls .skills-search { flex: 1 1 0; min-width: 0; min-height: 44px; padding-block: 0; }
   .skills-controls .skills-search input { font-size: 16px; }
+  .skills-controls .skills-refresh { min-width: 44px; min-height: 44px; padding-inline: 0; justify-content: center; }
   .skills-back { display: none; }
-  .skills-title { font-size: 23px; }
-  .skills-subtitle, .skills-note { font-size: 14px; }
+  /* The page title is drawn by the Details/Settings header: keep the h2 in the tree, remove its box only. */
+  .skills-title,
+  .skills-controls .skills-refresh-label {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+  /* Intro in two short lines: what this page lists, then the isolation warning. */
+  .skills-subtitle, .skills-note { margin: 0 0 6px; font-size: 13px; line-height: 1.4; }
 }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {

@@ -29,14 +29,19 @@ export type BotSkill = { name: string; title: string; description: string; folde
 
 /** What one canonical skill's copy in one harness folder looks like, as the gateway last read it. */
 export type SkillSyncStatus = "synced" | "pending" | "unmanaged" | "modified" | "git-tracked" | "symlink";
-export type SkillTargetState = { root: SkillFolder; destination: string; status: SkillSyncStatus };
+export type SkillTargetState = { root: SkillFolder; destination: string; status: SkillSyncStatus; replaceableSymlink?: boolean };
 /** A skill in the Bot's own `.bot/skills/`, which the gateway copies into the harness folders. */
 export type CanonicalSkill = { slug: string; title: string; description: string; targets: SkillTargetState[] };
 export type SkillSyncSummary = { written: number; unchanged: number; deleted: number; conflicts: number };
 /** What came back from sharing one harness skill: the canonical skill and where its copies stand. */
 export type SharedSkill = { slug: string; sourceFolder: SkillFolder; targets: SkillTargetState[] };
+export type SharedBotSkill = { slug: string; title: string; description: string; enabled: boolean; availability: "available" | "missing" | "unreadable"; overriddenByBot: boolean; targets: SkillTargetState[]; usedBy: { slug: string; name: string }[] };
+export type SharedLibrarySkill = { slug: string; title: string; description: string; usedBy: { slug: string; name: string }[]; usageCount: number };
+export type SharedLibraryBot = { slug: string; name: string; sharedSkills: string[] };
+export type SharedLibrary = { skills: SharedLibrarySkill[]; bots: SharedLibraryBot[]; incomplete: boolean };
+export type SharedSkillDeleteResult = { removed: boolean; cleanup: { slug: string; summary?: SkillSyncSummary }[]; library: SharedLibrary };
 /** What one Bot's workspace holds. `available: false` says why nothing was read; never that there are none. */
-export type BotSkills = { available: boolean; reason?: "remote" | "unsupported"; skills: BotSkill[]; incomplete: boolean; canonical: CanonicalSkill[]; manifestError: boolean };
+export type BotSkills = { available: boolean; reason?: "remote" | "unsupported"; skills: BotSkill[]; incomplete: boolean; canonical: CanonicalSkill[]; manifestError: boolean; shared: SharedBotSkill[]; sharedIncomplete: boolean };
 export type BotSkillsResult = BotSkills & { summary?: SkillSyncSummary; adopted?: SharedSkill };
 
 export type SkillHarness = { id: "claude" | "codex" | "pi" | "antigravity" | "unknown"; name: string };
@@ -67,6 +72,27 @@ export function skillHarness(
   return UNKNOWN_HARNESS;
 }
 
+/** The driver behind a provider instance (custom instance ids included), when the app knows it. */
+export function resolveProviderDriver(instanceId: string | null | undefined, providers: readonly { instanceId: string; driver?: unknown; driverKind?: unknown }[]): string | undefined {
+  if (!instanceId) return undefined;
+  const provider = providers.find((entry) => entry.instanceId === instanceId);
+  for (const value of [provider?.driver, provider?.driverKind]) {
+    if (typeof value === "string" && value) return value;
+  }
+  return undefined;
+}
+
+const DRIVER_NAMES: Record<string, string> = { codex: "Codex", claudeAgent: "Claude", pi: "Pi", antigravity: "Antigravity" };
+/** The harness drivers known to read one skill folder, with the names their icons are labelled by in text. */
+export function folderHarnessDrivers(folder: string): { driver: string; name: string }[] {
+  const drivers = folder === ".claude/skills" ? ["claudeAgent"]
+    : folder === ".codex/skills" ? ["codex"]
+    : folder === ".pi/skills" ? ["pi"]
+    : folder === ".agents/skills" ? ["codex", "pi", "antigravity"]
+    : [];
+  return drivers.map((driver) => ({ driver, name: DRIVER_NAMES[driver] ?? driver }));
+}
+
 export type FolderCompatibility = "discovered" | "unknown" | "mismatch";
 /** Whether the Bot's own harness reads a folder: known, known-not-to, or not something to claim. */
 export function folderCompatibility(harness: SkillHarness, folder: SkillFolder): FolderCompatibility {
@@ -92,7 +118,7 @@ const describeTarget = (value: unknown): SkillTargetState | null => {
   if (typeof root !== "string" || !SKILL_FOLDERS.includes(root as SkillFolder)) return null;
   if (typeof destination !== "string" || !destination) return null;
   if (typeof status !== "string" || !TARGET_STATUSES.includes(status as SkillSyncStatus)) return null;
-  return { root: root as SkillFolder, destination, status: status as SkillSyncStatus };
+  return { root: root as SkillFolder, destination, status: status as SkillSyncStatus, ...(value.replaceableSymlink === true ? { replaceableSymlink: true } : {}) };
 };
 
 const describeCanonical = (value: unknown): CanonicalSkill | null => {
@@ -105,23 +131,51 @@ const describeCanonical = (value: unknown): CanonicalSkill | null => {
   };
 };
 
+const describeSharedBotSkill = (value: unknown): SharedBotSkill | null => {
+  if (!isRecord(value) || typeof value.slug !== "string" || !value.slug) return null;
+  const usedBy = Array.isArray(value.usedBy) ? value.usedBy.flatMap((entry) => isRecord(entry) && typeof entry.slug === "string" && typeof entry.name === "string" ? [{ slug: entry.slug, name: entry.name }] : []) : [];
+  return {
+    slug: value.slug,
+    title: typeof value.title === "string" && value.title ? value.title : value.slug,
+    description: typeof value.description === "string" ? value.description : "",
+    enabled: value.enabled === true,
+    availability: value.availability === "available" || value.availability === "unreadable" ? value.availability : "missing",
+    overriddenByBot: value.overriddenByBot === true,
+    targets: Array.isArray(value.targets) ? value.targets.flatMap((target) => describeTarget(target) ?? []) : [],
+    usedBy,
+  };
+};
+
+const describeSharedLibrary = (value: unknown): SharedLibrary => {
+  if (!isRecord(value)) return { skills: [], bots: [], incomplete: false };
+  const skills = Array.isArray(value.skills) ? value.skills.flatMap((entry) => {
+    if (!isRecord(entry) || typeof entry.slug !== "string" || !entry.slug) return [];
+    const usedBy = Array.isArray(entry.usedBy) ? entry.usedBy.flatMap((bot) => isRecord(bot) && typeof bot.slug === "string" && typeof bot.name === "string" ? [{ slug: bot.slug, name: bot.name }] : []) : [];
+    return [{ slug: entry.slug, title: typeof entry.title === "string" && entry.title ? entry.title : entry.slug, description: typeof entry.description === "string" ? entry.description : "", usedBy, usageCount: typeof entry.usageCount === "number" ? entry.usageCount : usedBy.length }];
+  }) : [];
+  const bots = Array.isArray(value.bots) ? value.bots.flatMap((entry) => isRecord(entry) && typeof entry.slug === "string" ? [{ slug: entry.slug, name: typeof entry.name === "string" && entry.name ? entry.name : entry.slug, sharedSkills: Array.isArray(entry.sharedSkills) ? entry.sharedSkills.filter((slug): slug is string => typeof slug === "string") : [] }] : []) : [];
+  return { skills, bots, incomplete: value.incomplete === true };
+};
+
 /** One answer from the skills routes, whether it was a read or a write. */
 function parseBotSkills(value: unknown): BotSkills {
   if (!isRecord(value) || typeof value.available !== "boolean") throw new Error("Couldn't check this Bot's workspace.");
-  if (!value.available) return { available: false, reason: value.reason === "remote" ? "remote" : "unsupported", skills: [], incomplete: false, canonical: [], manifestError: false };
+  if (!value.available) return { available: false, reason: value.reason === "remote" ? "remote" : "unsupported", skills: [], incomplete: false, canonical: [], manifestError: false, shared: [], sharedIncomplete: false };
   return {
     available: true,
     skills: Array.isArray(value.skills) ? value.skills.flatMap((entry) => describeSkill(entry) ?? []) : [],
     incomplete: value.incomplete === true,
     canonical: Array.isArray(value.canonical) ? value.canonical.flatMap((entry) => describeCanonical(entry) ?? []) : [],
     manifestError: value.manifestError === true,
+    shared: Array.isArray(value.shared) ? value.shared.flatMap((entry) => describeSharedBotSkill(entry) ?? []) : [],
+    sharedIncomplete: value.sharedIncomplete === true,
   };
 }
 
 /** The skills in this Bot's own workspace. A gateway from before this route answers 404. */
 export async function readBotSkills(slug: string, signal?: AbortSignal): Promise<BotSkills> {
   const response = await fetch(`/api/bots/${encodeURIComponent(slug)}/skills`, { signal, cache: "no-store", headers: { accept: "application/json" } });
-  if (response.status === 404) return { available: false, reason: "unsupported", skills: [], incomplete: false, canonical: [], manifestError: false };
+  if (response.status === 404) return { available: false, reason: "unsupported", skills: [], incomplete: false, canonical: [], manifestError: false, shared: [], sharedIncomplete: false };
   const value: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error("Couldn't check this Bot's workspace.");
   return parseBotSkills(value);
@@ -159,6 +213,39 @@ export async function requestSkillsSync(slug: string, signal?: AbortSignal): Pro
 /** Copies one harness skill into the Bot's canonical folder, so every harness reads it. */
 export async function shareBotSkill(slug: string, skill: { sourceFolder: SkillFolder; slug: string }, signal?: AbortSignal): Promise<BotSkillsResult> {
   return writeBotSkills(`/api/bots/${encodeURIComponent(slug)}/skills/adopt`, { sourceFolder: skill.sourceFolder, slug: skill.slug }, signal);
+}
+
+/** Replaces the exact-folder symlink at `<root>/<slug>` with Threebot's managed copy; the link target is untouched. */
+export async function replaceSkillSymlink(botSlug: string, target: { root: string; slug: string }, signal?: AbortSignal): Promise<BotSkillsResult> {
+  return writeBotSkills(`/api/bots/${encodeURIComponent(botSlug)}/skills/replace-symlink`, { root: target.root, slug: target.slug }, signal);
+}
+
+/** Turns one shared-library skill on or off for one Bot, and returns the Bot's updated skill state. */
+export async function toggleSharedSkill(botSlug: string, skillSlug: string, enabled: boolean, signal?: AbortSignal): Promise<BotSkillsResult> {
+  return writeBotSkills(`/api/bots/${encodeURIComponent(botSlug)}/skills/shared`, { slug: skillSlug, enabled }, signal);
+}
+
+/** Adds one of this Bot's canonical skills to the shared library (it does not turn it on elsewhere). */
+export async function promoteToShared(botSlug: string, skillSlug: string, signal?: AbortSignal): Promise<BotSkillsResult> {
+  return writeBotSkills(`/api/bots/${encodeURIComponent(botSlug)}/skills/promote`, { slug: skillSlug }, signal);
+}
+
+/** The shared library and which Bots use each skill; null on gateways from before this route. */
+export async function readSharedLibrary(signal?: AbortSignal): Promise<SharedLibrary | null> {
+  const response = await fetch(`/api/skills/shared`, { signal, cache: "no-store", headers: { accept: "application/json" } });
+  if (response.status === 404) return null;
+  const value: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(isRecord(value) && typeof value.error === "string" ? value.error : "Couldn't load the shared skill library.");
+  return describeSharedLibrary(value);
+}
+
+/** Removes one skill from the shared library; Bots keep their setting and the skill reports as missing. */
+export async function deleteSharedSkill(skillSlug: string, signal?: AbortSignal): Promise<SharedSkillDeleteResult> {
+  const response = await fetch(`/api/skills/shared/${encodeURIComponent(skillSlug)}`, { method: "DELETE", signal, cache: "no-store", headers: { accept: "application/json" } });
+  const value: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(isRecord(value) && typeof value.error === "string" ? value.error : "Couldn't remove this skill from the shared library.");
+  const cleanup = isRecord(value) && Array.isArray(value.cleanup) ? value.cleanup.flatMap((entry) => isRecord(entry) && typeof entry.slug === "string" ? [{ slug: entry.slug, summary: isRecord(entry.summary) ? entry.summary as SkillSyncSummary : undefined }] : []) : [];
+  return { removed: isRecord(value) && value.removed === true, cleanup, library: describeSharedLibrary(isRecord(value) ? value.library : null) };
 }
 
 /**

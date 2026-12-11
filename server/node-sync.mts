@@ -66,6 +66,15 @@ function eqSecret(a: string, b: string): boolean {
 export function isAllowedSyncPath(rel: string): boolean {
   if (!rel || rel.startsWith("/") || rel.includes("\\") || rel.includes("..")) return false;
   if (rel === "vault.enc") return true;
+  if (rel.startsWith(".botapp/skills/")) {
+    // The shared library: `.botapp/skills/<slug>/<file…>`, real files only, by the same rules as a Bot's
+    // canonical folder (valid slug, no dotfiles, temporaries, node_modules or Windows-reserved names).
+    const parts = rel.slice(".botapp/skills/".length).split("/");
+    if (parts.length < 2) return false;
+    const [slug, ...files] = parts;
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(slug)) return false;
+    return files.every((seg) => Boolean(seg) && seg !== "." && seg !== ".." && seg !== "node_modules" && !seg.startsWith(".") && !seg.toLowerCase().endsWith(".tmp"));
+  }
   if (rel.startsWith(".botapp/")) {
     const name = rel.slice(".botapp/".length);
     return !name.includes("/") && BOTAPP_SYNC_FILES.has(name);
@@ -94,6 +103,7 @@ export function isAllowedSyncPath(rel: string): boolean {
 }
 
 function isBotSkillSyncPath(rel: string): boolean {
+  if (rel.startsWith(".botapp/skills/")) return true;
   const parts = rel.split("/");
   return parts.length >= 4 && parts[1] === ".bot" && parts[2] === "skills";
 }
@@ -296,6 +306,8 @@ export function createNodeSync({
       if (existsSync(full)) relPaths.push(`.botapp/${name}`);
     }
     const botDirs = await readdir(botsRoot, { withFileTypes: true }).catch(() => []);
+    // The shared library travels with the app dir, under the same no-link walk as a Bot's canonical folder.
+    if (await realFolderChain(appDir, ["skills"])) await walkDir(path.join(appDir, "skills"), ".botapp/skills", relPaths);
     for (const entry of botDirs) {
       if (!entry.isDirectory() || entry.name.startsWith(".") || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(entry.name)) continue;
       const dir = path.join(botsRoot, entry.name);
@@ -351,6 +363,14 @@ export function createNodeSync({
   }
 
   async function applyIncomingFile(rel: string, bytes: Buffer, mtimeMs: number, epoch?: number): Promise<boolean> {
+    const applied = await applyIncomingFileLocked(rel, bytes, mtimeMs, epoch);
+    // A shared-library file or bot.json arrived: re-project affected Bots only after node-sync's file lock is
+    // released, so the projection's shared/skills locks can never deadlock against it.
+    if (applied && (rel.startsWith(".botapp/skills/") || rel.endsWith("/.bot/bot.json"))) await onApplied?.([rel]);
+    return applied;
+  }
+
+  async function applyIncomingFileLocked(rel: string, bytes: Buffer, mtimeMs: number, epoch?: number): Promise<boolean> {
     if (!isAllowedSyncPath(rel)) throw failure("Forbidden sync path", 403);
     if (bytes.length > MAX_SYNC_FILE_BYTES) throw failure("File exceeds sync size limit", 413);
     const full = resolveSyncTarget(botsRoot, vaultFile, rel);
@@ -416,7 +436,7 @@ export function createNodeSync({
       const bytes = Buffer.from(await res.arrayBuffer());
       if (createHash("sha256").update(bytes).digest("hex") !== remote.sha256) continue;
       try {
-        const wrote = await applyIncomingFile(remote.path, bytes, remote.mtimeMs, remote.epoch);
+        const wrote = await applyIncomingFileLocked(remote.path, bytes, remote.mtimeMs, remote.epoch);
         if (wrote) { pulled++; appliedPaths.push(remote.path); }
       } catch {
         continue;

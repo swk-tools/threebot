@@ -1,10 +1,10 @@
 import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import clsx from "clsx";
-import { Bell, Bot as BotIcon, ChevronRight, Download, FlaskConical, FolderGit2, Gauge, Globe, LayoutGrid, Mic, Network, Pencil, Settings as Gear, Shield, Sparkles, Trash2, Upload, UserRound, Vault, Palette } from "lucide-react";
+import { Bell, Bot as BotIcon, ChevronRight, Download, FlaskConical, FolderGit2, Gauge, Globe, LayoutGrid, Library, Mic, Network, Pencil, Settings as Gear, Shield, Sparkles, Trash2, Upload, UserRound, Vault, Palette } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { UsagePanel } from "./UsagePanel";
 import { useUsagePeak } from "./useUsagePeak";
-import { SkillsDialog } from "./SkillsDialog";
+import { SkillsView } from "./SkillsView";
 import { ModelPicker } from "./ModelPicker";
 import { VaultPane } from "./Vault";
 import { IconButton, Modal, Pill, Spinner, Switch } from "./ui";
@@ -53,6 +53,7 @@ const PANE_GROUPS: Pane[][] = [
     { id: "permissions", labelKey: "settings.pane.permissions", icon: <Shield size={16} /> },
     { id: "models", labelKey: "settings.pane.models", icon: <Sparkles size={16} /> },
     { id: "bots", labelKey: "settings.pane.bots", icon: <BotIcon size={16} /> },
+    { id: "skills", labelKey: "nav.skills", icon: <Library size={16} /> },
     { id: "machines", labelKey: "settings.pane.machines", icon: <Network size={16} /> },
     { id: "apps", labelKey: "settings.pane.apps", icon: <LayoutGrid size={16} /> },
   ],
@@ -107,7 +108,6 @@ export function SettingsDialog() {
   const previousPane = useRef(pane);
   const navigatePane = (settingsPane: string) => { if (pane === "overview") overviewScroll.current = content.current?.scrollTop ?? 0; useApp.setState({ settingsPane }); };
   useLayoutEffect(() => { if (pane === "overview" && previousPane.current !== "overview" && content.current) content.current.scrollTop = overviewScroll.current; previousPane.current = pane; }, [pane]);
-  const [skills, setSkills] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const save: SaveSettings = async (patch) => {
@@ -146,12 +146,13 @@ export function SettingsDialog() {
             {error && <div role="alert" className="shrink-0 px-4 py-2 text-[13px] text-danger">{t("settings.saveErrorInline", { error })}</div>}
             <div ref={content} key={pane} className="settings-content scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6">
               {!settings ? <div role="status" className="grid h-32 place-items-center"><Spinner /></div> : <fieldset disabled={pending} className="min-w-0">
-                {pane === "overview" && <SettingsHome s={settings} onPane={navigatePane} onSkills={() => setSkills(true)} />}
+                {pane === "overview" && <SettingsHome s={settings} onPane={navigatePane} />}
                 {pane === "account" && <Account s={settings} />}
                 {pane === "general" && <General s={settings} />}
                 {pane === "voice" && <VoicePane />}
                 {pane === "models" && <><Group><ModelRows s={settings} /></Group><div className="mt-4 empty:hidden"><ProviderUsageLimits /></div></>}
                 {pane === "bots" && <BotsPane />}
+                {pane === "skills" && <SkillsView mode="overview" />}
                 {pane === "machines" && <><ThisComputer s={settings} /><MachinesPane save={save} /></>}
                 {pane === "apps" && <AppsPane />}
                 {pane === "permissions" && <Permissions s={settings} />}
@@ -167,13 +168,12 @@ export function SettingsDialog() {
           </div>
         </div>
       </Modal>
-      {skills && <SkillsDialog onClose={() => setSkills(false)} />}
     </SettingsSave.Provider>
   );
 }
 
 /** Phones' Settings home: the same panes as the desktop nav, with a summary beside each. */
-function SettingsHome({ s, onSkills, onPane: pane }: { s: Settings; onSkills: () => void; onPane: (pane: string) => void }) {
+function SettingsHome({ s, onPane: pane }: { s: Settings; onPane: (pane: string) => void }) {
   const t = useT();
   const { locale } = useLocale();
   const timezone = s.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -188,6 +188,7 @@ function SettingsHome({ s, onSkills, onPane: pane }: { s: Settings; onSkills: ()
     permissions: { description: `${s.autoReview !== false ? t("settings.permissions.autoReview") : t("settings.permissions.fullAccess")} · ${rules} rules` },
     models: { description: t("settings.models.desc") },
     bots: { description: t("settings.bots.desc") },
+    skills: { description: t("bots.skills.sharedLibrarySubtitle") },
     machines: { description: t("settings.machines.desc") },
     apps: { description: t("settings.apps.desc") },
     appearance: { detail: appearanceSummary(s, t) },
@@ -201,10 +202,7 @@ function SettingsHome({ s, onSkills, onPane: pane }: { s: Settings; onSkills: ()
       <Group>
         {group.map((p) => p.id === "account"
           ? <button key={p.id} onClick={() => pane("account")} className="settings-home-row flex w-full items-center gap-3 px-5 py-4 text-left"><span className="grid size-10 shrink-0 place-items-center rounded-full border border-line-strong bg-app text-[18px] font-semibold">{(s.userName || t("common.you"))[0].toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block text-[14.5px]">{s.userName || t("common.you")}</span><span className="mt-0.5 block text-[13px] text-muted">{t("settings.pane.account")}</span></span><ChevronRight size={20} className="shrink-0 text-muted" /></button>
-          : <Fragment key={p.id}>
-            {p.id === "updates" && <SettingsHomeLink title={t("nav.skills")} onClick={onSkills} />}
-            <SettingsHomeLink title={t(p.labelKey)} {...summary[p.id]} onClick={() => pane(p.id)} />
-          </Fragment>)}
+          : <SettingsHomeLink key={p.id} title={t(p.labelKey)} {...summary[p.id]} onClick={() => pane(p.id)} />)}
       </Group>
     </Fragment>)}
     <Group><SettingsHomeLink title={signingOut ? t("common.signingOut") : t("common.signOut")} disabled={signingOut} onClick={signOut} /></Group>

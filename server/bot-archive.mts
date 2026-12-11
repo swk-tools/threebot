@@ -158,7 +158,7 @@ async function readLocalFile(root: string, relative: string): Promise<Buffer | n
   } finally { await handle?.close(); }
 }
 
-export async function exportBotArchive(bot: Bot, { managed = [] }: { managed?: readonly { path: string; sha256: string }[] } = {}) {
+export async function exportBotArchive(bot: Bot, { managed = [], sharedSkills: extraSkills = [] }: { managed?: readonly { path: string; sha256: string }[]; sharedSkills?: readonly { slug: string; files: readonly { rel: string; bytes: Buffer }[] }[] } = {}) {
   const files = new Map<string, Buffer>();
   const report: Report = { included: [], excluded: [...omitted], redacted: [], warnings: ["Text is scanned for some recognizable secrets; review the archive before sharing."] };
   const exclude = (name: string) => report.excluded.push(redactArchiveText(name).text);
@@ -225,6 +225,20 @@ export async function exportBotArchive(bot: Bot, { managed = [] }: { managed?: r
     }
   };
   for (const root of [...SKILL_ROOTS, CANONICAL_SKILL_ROOT]) await walk(root);
+  // Opt-in shared skills travel as canonical copies (`.bot/skills/<slug>/…`); a path the Bot already
+  // exports — its own skill, or a managed projection — is never written twice, and the manifest never travels.
+  for (const skill of extraSkills) {
+    for (const file of skill.files) {
+      const name = `${CANONICAL_SKILL_ROOT}/${skill.slug}/${file.rel}`;
+      if (files.has(name)) continue;
+      if (++seen > ARCHIVE_MAX_ENTRIES - 5) throw bad("Too many skill files to export.");
+      if (name === SKILLS_MANIFEST_PATH || !isSkillArchivePath(name) || !archivePath(name) || excludedArchivePath(name) || redactArchiveText(name).redacted) { exclude(name); continue; }
+      if (file.bytes.includes(0)) { exclude(`${name} (binary, not scanned)`); continue; }
+      if (file.bytes.length > ARCHIVE_MAX_FILE_BYTES || scannedBytes + file.bytes.length > ARCHIVE_MAX_BYTES - 1024 * 1024) throw bad("Skill files are too large to export.");
+      scannedBytes += file.bytes.length;
+      addText(name, file.bytes.toString("utf8"));
+    }
+  }
   report.included = ["threebot-export.json", ...files.keys()];
   files.set("threebot-export.json", Buffer.from(JSON.stringify({ format: "threebot-bot-export", version: 1, report }, null, 2)));
   const bytes = await writeBotArchive(files);
