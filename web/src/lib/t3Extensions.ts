@@ -126,11 +126,12 @@ export type ImportedBotDraft = {
   skills: ImportedFile[];
   color: string | null;
   skipped: ImportSkip[];
+  skippedTruncated?: boolean;
   skippedMemory: number;
   skippedSkills: number;
 };
 export type WorkspaceSource = "openclaw" | "hermes";
-export type WorkspacePreview = { source: WorkspaceSource; root: string; bots: ImportedBotDraft[]; skipped: ImportSkip[] };
+export type WorkspacePreview = { source: WorkspaceSource; root: string; bots: ImportedBotDraft[]; skipped: ImportSkip[]; skippedTruncated?: boolean };
 export type ImportedBotResult = {
   key: string;
   slug: string;
@@ -141,14 +142,16 @@ export type ImportedBotResult = {
   skippedMemory: number;
   skippedSkills: number;
   skipped: ImportSkip[];
+  skippedTruncated?: boolean;
 };
-export type NotImportedBotResult = { key: string; name: string; reason: "limit" | "link" | "empty" | "not-found"; skipped: ImportSkip[] };
+export type NotImportedBotResult = { key: string; name: string; reason: "limit" | "link" | "empty" | "not-found"; skipped: ImportSkip[]; skippedTruncated?: boolean };
 export type FailedBotResult = { key: string; name: string; slug?: string; error: string };
 export type WorkspaceImportResult = {
   imported: ImportedBotResult[];
   notImported: NotImportedBotResult[];
   failed: FailedBotResult[];
   skipped: ImportSkip[];
+  skippedTruncated?: boolean;
 };
 type Maybe<K extends string, T> = { supported: boolean } & { [key in K]: T | null };
 

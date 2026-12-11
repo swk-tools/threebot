@@ -382,6 +382,82 @@ test("Hermes: each skip belongs to its Bot, and only eligible files count as mem
   assert.deepEqual(result.notImported, []);
 });
 
+test("Hermes: an enormous skipped list is capped and says so", async (t) => {
+  const home = await folder(t);
+  const sena = path.join(home, ".hermes", "profiles", "sena");
+  await put(path.join(sena, "SOUL.md"), "You are Sena.");
+  await put(path.join(sena, "memory", "notes.md"), "Kept.");
+  await mkdir(path.join(sena, "memory"), { recursive: true });
+  for (let n = 0; n < IMPORT_LIMITS.skipped + 100; n++) await writeFile(path.join(sena, "memory", `photo-${n}.png`), "not text");
+  // A clean profile read after the skip cap was hit is not falsely marked as truncated.
+  await put(path.join(home, ".hermes", "profiles", "zeta", "SOUL.md"), "You are Zeta.");
+  const preview = await previewHermes(path.join(home, ".hermes"), [home]);
+  assert.equal(preview.skipped.length, IMPORT_LIMITS.skipped);
+  assert.equal(preview.skippedTruncated, true);
+  const draft = preview.bots.find((bot) => bot.key === "profiles/sena");
+  const zeta = preview.bots.find((bot) => bot.key === "profiles/zeta");
+  assert.ok(draft && zeta);
+  assert.equal(draft.skipped.length, IMPORT_LIMITS.skipped);
+  assert.equal(draft.skippedTruncated, true);
+  assert.equal(draft.skippedMemory, 0, "images are not memory files");
+  assert.equal(zeta.skippedTruncated, undefined, "a clean Bot after a truncated one keeps its own flag unset");
+  const result = await importWorkspace({ source: "hermes", root: path.join(home, ".hermes"), keys: ["profiles/sena"], allowedRoots: [home] }, recorder().target);
+  assert.equal(result.imported[0].skipped.length, IMPORT_LIMITS.skipped);
+  assert.equal(result.imported[0].skippedTruncated, true);
+  assert.equal(result.skippedTruncated, true);
+});
+
+test("Hermes: a profile emptied by the limit after the skip list is full still surfaces with accurate counts", async (t) => {
+  const home = await folder(t);
+  const root = path.join(home, ".hermes");
+  const alpha = path.join(root, "profiles", "alpha");
+  await mkdir(path.join(alpha, "memories"), { recursive: true });
+  for (let n = 0; n < IMPORT_LIMITS.files; n++) await writeFile(path.join(alpha, "memories", `${String(n).padStart(3, "0")}.md`), `Note ${n}.`);
+  for (let n = 0; n < IMPORT_LIMITS.skipped + 20; n++) await writeFile(path.join(alpha, "memories", `img-${n}.png`), "x");
+  const sena = path.join(root, "profiles", "sena");
+  await put(path.join(sena, "SOUL.md"), "You are Sena.");
+  await put(path.join(sena, "memories", "MEMORY.md"), "Notes.");
+  await put(path.join(sena, "skills", "tdd", "SKILL.md"), "Tests first.");
+
+  const preview = await previewHermes(root, [home]);
+  const draft = preview.bots.find((bot) => bot.key === "profiles/sena");
+  assert.ok(draft, "sena still shows up in preview even after the 500-entry skip list filled up");
+  assert.equal(draft.skippedTruncated, true);
+  assert.equal(draft.skippedMemory, 1);
+  assert.equal(draft.skippedSkills, 1);
+
+  const both = await importWorkspace({ source: "hermes", root, keys: ["profiles/alpha", "profiles/sena"], allowedRoots: [home] }, recorder().target);
+  assert.deepEqual(both.notImported.map((bot) => [bot.key, bot.reason, bot.skippedTruncated]), [["profiles/sena", "limit", true]]);
+});
+
+test("Hermes: a file is read within the per-file size and the whole budget, whatever it does while reading", async (t) => {
+  const home = await folder(t);
+  const sena = path.join(home, ".hermes", "profiles", "sena");
+  const soul = "You are Sena.";
+  await put(path.join(sena, "SOUL.md"), soul);
+  // A file of exactly the per-file cap is read whole.
+  await put(path.join(sena, "memories", "a-exact.md"), "x".repeat(IMPORT_LIMITS.fileBytes));
+  // Then files that fill what the budget has left, down to the last byte.
+  const left = IMPORT_LIMITS.totalBytes - IMPORT_LIMITS.fileBytes - soul.length;
+  for (let n = 0, room = left; room > 0; n++, room = left - n * IMPORT_LIMITS.fileBytes) {
+    const size = Math.min(IMPORT_LIMITS.fileBytes, room);
+    await put(path.join(sena, "memories", `b${String(n).padStart(2, "0")}.md`), "x".repeat(size));
+    if (size < IMPORT_LIMITS.fileBytes) break;
+  }
+  await put(path.join(sena, "memories", "zz-after-budget.md"), "x");
+  await put(path.join(sena, "memories", "zz-over.md"), "x".repeat(IMPORT_LIMITS.fileBytes + 1));
+  const preview = await previewHermes(path.join(home, ".hermes"), [home]);
+  const draft = preview.bots.find((bot) => bot.key === "profiles/sena");
+  assert.ok(draft);
+  assert.equal(draft.memory.find((file) => file.name === "a-exact.md")?.text.length, IMPORT_LIMITS.fileBytes, "a file of exactly the cap is read whole");
+  const reasons = Object.fromEntries(draft.skipped.map((skip) => [skip.path, skip.reason]));
+  assert.equal(reasons["profiles/sena/memories/zz-after-budget.md"], "limit", "the file the spent budget can't take");
+  assert.equal(reasons["profiles/sena/memories/zz-over.md"], "too-large", "the per-file cap comes first");
+  assert.equal(draft.skippedMemory, 2);
+  const read = draft.memory.reduce((total, file) => total + Buffer.byteLength(file.text), 0) + soul.length;
+  assert.ok(read <= IMPORT_LIMITS.totalBytes, `read ${read} bytes, within the ${IMPORT_LIMITS.totalBytes} budget`);
+});
+
 test("Hermes: a Bot that can't be saved leaves the others imported", async (t) => {
   const home = await folder(t);
   const root = await hermesHome(home);

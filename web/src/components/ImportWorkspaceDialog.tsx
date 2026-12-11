@@ -129,7 +129,7 @@ function SessionsTab({ onDone }: { onDone: (message: string) => void }) {
 }
 
 /** The skipped files of one Bot or of the preview, with why each one was left out. */
-function SkipList({ skipped }: { skipped: ImportSkip[] }) {
+function SkipList({ skipped, truncated }: { skipped: ImportSkip[]; truncated?: boolean }) {
   const t = useT();
   return (
     <div className="mt-1 min-w-0 space-y-0.5">
@@ -140,9 +140,15 @@ function SkipList({ skipped }: { skipped: ImportSkip[] }) {
           </li>
         ))}
       </ul>
+      {truncated && <p>{skipped.length > 0 ? t("apps.importSkippedTruncated", { count: skipped.length }) : t("apps.importSkippedTruncatedNone")}</p>}
     </div>
   );
 }
+
+const skipSummary = (t: TranslateFn, count: number, truncated?: boolean) =>
+  truncated && count === 0
+    ? t("apps.importSkippedTruncatedNone")
+    : t(truncated ? "apps.importPreviewSkippedMore" : "apps.importPreviewSkipped", { count });
 
 /** What a Bot in the preview would bring, in one line. */
 function draftSummary(t: TranslateFn, bot: ImportedBotDraft) {
@@ -202,11 +208,13 @@ function WorkspaceResult({ result, onClose }: { result: WorkspaceImportResult; o
         <section key={bot.key} className="min-w-0 rounded-xl border border-line p-2.5">
           <h4 className="min-w-0 [overflow-wrap:anywhere] text-[13.5px] font-medium">{bot.name}</h4>
           <p className="text-[12px] text-muted">{resultSummary(t, bot)}</p>
-          {bot.skipped.length > 0 && (
+          {bot.skipped.length > 0 ? (
             <details className="text-[12px] text-muted">
               <summary className="cursor-pointer">{t("apps.importViewBotSkipped", { count: bot.skipped.length, name: bot.name })}</summary>
-              <SkipList skipped={bot.skipped} />
+              <SkipList skipped={bot.skipped} truncated={bot.skippedTruncated} />
             </details>
+          ) : bot.skippedTruncated && (
+            <p className="text-[12px] text-muted">{t("apps.importSkippedTruncatedNone")}</p>
           )}
         </section>
       ))}
@@ -215,11 +223,13 @@ function WorkspaceResult({ result, onClose }: { result: WorkspaceImportResult; o
           <h4 className="min-w-0 [overflow-wrap:anywhere] text-[13.5px] font-medium">{bot.name}</h4>
           <p className="text-[12px] font-medium">{t("apps.importNotCreated")}</p>
           <p className="text-[12px] text-muted">{t(NOT_IMPORTED_REASONS[bot.reason])}</p>
-          {bot.skipped.length > 0 && (
+          {bot.skipped.length > 0 ? (
             <details className="text-[12px] text-muted">
               <summary className="cursor-pointer">{t("apps.importViewBotSkipped", { count: bot.skipped.length, name: bot.name })}</summary>
-              <SkipList skipped={bot.skipped} />
+              <SkipList skipped={bot.skipped} truncated={bot.skippedTruncated} />
             </details>
+          ) : bot.skippedTruncated && (
+            <p className="text-[12px] text-muted">{t("apps.importSkippedTruncatedNone")}</p>
           )}
         </section>
       ))}
@@ -233,7 +243,7 @@ function WorkspaceResult({ result, onClose }: { result: WorkspaceImportResult; o
       {other.length > 0 && (
         <details className="text-[12px] text-muted">
           <summary className="cursor-pointer">{t("apps.importOtherSkipped", { count: other.length })}</summary>
-          <SkipList skipped={other} />
+          <SkipList skipped={other} truncated={result.skippedTruncated} />
         </details>
       )}
       <div className="flex justify-end"><Pill className="min-h-11" onClick={onClose}>{t("common.close")}</Pill></div>
@@ -277,13 +287,13 @@ function WorkspaceTab({ source, onDone }: { source: WorkspaceSource; onDone: (re
             <Check key={bot.key} checked={picked.includes(bot.key)} onChange={(on) => setPicked(toggle(picked, bot.key, on))}>
               <span className="block [overflow-wrap:anywhere] text-[13.5px] font-medium">{bot.name}</span>
               <span className="block text-[12px] text-muted">{bot.instructions || bot.memory.length || bot.skills.length ? draftSummary(t, bot) : t("apps.importPreviewNoContent")}</span>
-              {bot.skipped.length > 0 && <span className="block text-[12px] text-muted">{t("apps.importPreviewSkipped", { count: bot.skipped.length })}</span>}
+              {(bot.skipped.length > 0 || bot.skippedTruncated) && <span className="block text-[12px] text-muted">{skipSummary(t, bot.skipped.length, bot.skippedTruncated)}</span>}
               {bot.instructions && <span className="mt-1 line-clamp-3 block whitespace-pre-wrap text-[12px] text-muted">{bot.instructions.slice(0, 400)}</span>}
             </Check>
           ))}
           {preview.skipped.length > 0 && (
             <details className="text-[12px] text-muted"><summary className="cursor-pointer">{t("apps.importViewSkipped", { count: preview.skipped.length })}</summary>
-              <SkipList skipped={preview.skipped} />
+              <SkipList skipped={preview.skipped} truncated={preview.skippedTruncated} />
             </details>
           )}
           {failure && <p className="text-[13px] text-danger" role="alert">{failure}</p>}

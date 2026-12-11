@@ -12,8 +12,8 @@
 // resolving, and sizes and counts are capped. Files that usually hold secrets (`.env`, `auth.json`, `*.db`,
 // `credentials*`, keys) are never read, wherever they sit. Nothing is written until the user picks what to import.
 
-import { type Dirent } from "node:fs";
-import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { constants, type Dirent } from "node:fs";
+import { lstat, open, readdir, realpath, type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { validServerName, type McpServerInput, type McpValueInput } from "./mcp-servers.mts";
@@ -115,14 +115,15 @@ export type ImportedBotDraft = {
   color: string | null;
   /** Files this Bot had that the preview left out, and how many of them were memory or skills. */
   skipped: ImportSkip[];
+  skippedTruncated?: boolean;
   skippedMemory: number;
   skippedSkills: number;
 };
-export type WorkspacePreview = { source: WorkspaceSource; root: string; bots: ImportedBotDraft[]; skipped: ImportSkip[] };
+export type WorkspacePreview = { source: WorkspaceSource; root: string; bots: ImportedBotDraft[]; skipped: ImportSkip[]; skippedTruncated?: boolean };
 /** Only read the Bots picked for an import, so the budget isn't spent on the ones left out. */
 export type WorkspaceOptions = { keys?: readonly string[] };
 
-export const IMPORT_LIMITS = { fileBytes: 256 * 1024, totalBytes: 4 * 1024 * 1024, files: 400, bots: 50 } as const;
+export const IMPORT_LIMITS = { fileBytes: 256 * 1024, totalBytes: 4 * 1024 * 1024, files: 400, bots: 50, skipped: 500 } as const;
 const TEXT_FILE = /\.(md|markdown|txt|json)$/i;
 /** Names that usually hold keys, tokens or databases: never read, only reported, so they can go to the Vault. */
 const SECRET_FILE = /^(?:\.env(?:\..*)?|.*\.env|auth\.json|state\.db.*|credentials.*|.*\.(?:db|db-wal|db-shm|sqlite\d?|sqlite\d?-.*|key|pem|p12|pfx|crt|keystore))$/i;
@@ -151,14 +152,22 @@ async function openRoot(rawRoot: string, allowedRoots: readonly string[]) {
 
   const notes: SkipNote[] = [];
   const noted = new Set<string>();
+  let droppedTotal = 0, droppedMemory = 0, droppedSkills = 0, droppedLimit = 0;
   let files = 0, bytes = 0;
   const rel = (target: string) => path.relative(root, target).split(path.sep).join("/") || ".";
 
-  /** Report an entry left out, once. */
+  /** Report an entry left out, once, at most `IMPORT_LIMITS.skipped` times for the whole preview. */
   function note(target: string, reason: ImportSkip["reason"], read: SkipRead | null = null) {
     const skip: ImportSkip = { path: rel(target), reason };
     const key = `${skip.path}\u0000${reason}`;
     if (noted.has(key)) return;
+    if (notes.length >= IMPORT_LIMITS.skipped) {
+      droppedTotal++;
+      if (read === "memory") droppedMemory++;
+      if (read === "skill") droppedSkills++;
+      if (reason === "limit") droppedLimit++;
+      return;
+    }
     noted.add(key);
     notes.push({ skip, read });
   }
@@ -183,13 +192,35 @@ async function openRoot(rawRoot: string, allowedRoots: readonly string[]) {
     return true;
   }
 
+  /**
+   * A file's text. The handle refuses a link swapped in since the check above, and the read is bounded by the
+   * per-file cap and what's left of the whole budget, so a file that grew in between can't get past either.
+   */
   async function text(target: string, read: SkipRead | null = null): Promise<string | null> {
     if (!(await check(target, "file", read))) return null;
+    let handle: FileHandle | null = null;
     try {
-      const value = await readFile(target, "utf8");
-      files++; bytes += Buffer.byteLength(value);
-      return value.replace(/\r\n/g, "\n");
-    } catch { note(target, "unreadable", read); return null; }
+      handle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      const stats = await handle.stat();
+      if (!stats.isFile()) return null;
+      if (stats.size > IMPORT_LIMITS.fileBytes) { note(target, "too-large", read); return null; }
+      const room = Math.min(IMPORT_LIMITS.fileBytes, Math.max(0, IMPORT_LIMITS.totalBytes - bytes));
+      const buffer = Buffer.alloc(room + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const chunk = await handle.read(buffer, length, buffer.length - length, null);
+        if (!chunk.bytesRead) break;
+        length += chunk.bytesRead;
+      }
+      if (length > room) { note(target, room >= IMPORT_LIMITS.fileBytes ? "too-large" : "limit", read); return null; }
+      files++; bytes += length;
+      return buffer.toString("utf8", 0, length).replace(/\r\n/g, "\n");
+    } catch (error) {
+      note(target, (error as NodeJS.ErrnoException).code === "ELOOP" ? "link" : "unreadable", read);
+      return null;
+    } finally {
+      await handle?.close().catch(() => {});
+    }
   }
 
   /** Entry names in a folder inside the root, sorted; `keep` leaves out the entries not asked for. */
@@ -266,21 +297,25 @@ async function openRoot(rawRoot: string, allowedRoots: readonly string[]) {
     return out;
   }
 
-  const mark = () => notes.length;
-  const startMark = 0;
+  type SkipMark = { notes: number; droppedTotal: number; droppedMemory: number; droppedSkills: number; droppedLimit: number };
+  const mark = (): SkipMark => ({ notes: notes.length, droppedTotal, droppedMemory, droppedSkills, droppedLimit });
+  const startMark = mark();
 
   return {
     root, rel, note, text, entries, markdownIn, skillsIn, nestedSkillsIn, mark, startMark,
-    skipsSince: (from: number) => notes.slice(from).map((entry) => entry.skip),
-    /** How many of those skips were memory files and how many were skills. */
-    countsSince(from: number) {
-      const own = notes.slice(from);
+    skipsSince: (from: SkipMark) => notes.slice(from.notes).map((entry) => entry.skip),
+    /** How many of those skips were memory files and how many were skills, even after the list hit its cap. */
+    countsSince(from: SkipMark) {
+      const own = notes.slice(from.notes);
       return {
-        skippedMemory: own.filter((entry) => entry.read === "memory").length,
-        skippedSkills: own.filter((entry) => entry.read === "skill").length,
+        skippedMemory: own.filter((entry) => entry.read === "memory").length + (droppedMemory - from.droppedMemory),
+        skippedSkills: own.filter((entry) => entry.read === "skill").length + (droppedSkills - from.droppedSkills),
       };
     },
-    hitLimitSince: (from: number) => notes.slice(from).some((entry) => entry.skip.reason === "limit"),
+    /** Whether at least one skip since `from` was dropped because the list was full. */
+    truncatedSince: (from: SkipMark) => droppedTotal > from.droppedTotal,
+    /** Whether any skip since `from` hit the import limit, even if the retained skip list was already full. */
+    hitLimitSince: (from: SkipMark) => notes.slice(from.notes).some((entry) => entry.skip.reason === "limit") || droppedLimit > from.droppedLimit,
   };
 }
 
@@ -313,10 +348,11 @@ export async function previewOpenClaw(rawRoot: string, allowedRoots: readonly st
   const instructions = join(soul, agents, user ? `## About the user\n\n${user}` : null);
   const skipped = fs.skipsSince(fs.startMark);
   const { skippedMemory, skippedSkills } = fs.countsSince(fs.startMark);
+  const truncated = fs.truncatedSince(fs.startMark);
   const bots: ImportedBotDraft[] = instructions || memory.length || skills.length
-    ? [{ key: ".", name: nameFromIdentity(identity, "OpenClaw"), instructions, memory, skills, color: null, skipped, skippedMemory, skippedSkills }]
+    ? [{ key: ".", name: nameFromIdentity(identity, "OpenClaw"), instructions, memory, skills, color: null, skipped, skippedMemory, skippedSkills, ...(truncated ? { skippedTruncated: true } : {}) }]
     : [];
-  return { source: "openclaw", root: fs.root, bots, skipped };
+  return { source: "openclaw", root: fs.root, bots, skipped, ...(truncated ? { skippedTruncated: true } : {}) };
 }
 
 /**
@@ -364,7 +400,7 @@ export async function previewHermes(rawRoot: string, allowedRoots: readonly stri
     const skipped = fs.skipsSince(start);
     const draft = (instructions: string, memory: ImportedFile[], skills: ImportedFile[]): ImportedBotDraft => ({
       key: fs.rel(dir), name: nameFromIdentity(identity, fallbackName.slice(0, 60)), instructions, memory, skills, color: null,
-      skipped, ...fs.countsSince(start),
+      skipped, ...fs.countsSince(start), ...(fs.truncatedSince(start) ? { skippedTruncated: true } : {}),
     });
     if (instructions || memory.length || skills.length) return draft(instructions, memory, skills);
     // A profile the budget emptied is still offered, emptied: picked alone, it gets the whole budget.
@@ -390,7 +426,7 @@ export async function previewHermes(rawRoot: string, allowedRoots: readonly stri
       if (bot) bots.push(bot);
     }
   }
-  return { source: "hermes", root: fs.root, bots, skipped: fs.skipsSince(fs.startMark) };
+  return { source: "hermes", root: fs.root, bots, skipped: fs.skipsSince(fs.startMark), ...(fs.truncatedSince(fs.startMark) ? { skippedTruncated: true } : {}) };
 }
 
 export function previewWorkspace(source: WorkspaceSource, root?: string, allowedRoots?: readonly string[], options?: WorkspaceOptions) {
@@ -421,12 +457,14 @@ export type ImportedBotResult = {
   skippedMemory: number;
   skippedSkills: number;
   skipped: ImportSkip[];
+  skippedTruncated?: boolean;
 };
 export type NotImportedBotResult = {
   key: string;
   name: string;
   reason: "limit" | "link" | "empty" | "not-found";
   skipped: ImportSkip[];
+  skippedTruncated?: boolean;
 };
 export type FailedBotResult = { key: string; name: string; slug?: string; error: string };
 export type WorkspaceImportResult = {
@@ -434,6 +472,7 @@ export type WorkspaceImportResult = {
   notImported: NotImportedBotResult[];
   failed: FailedBotResult[];
   skipped: ImportSkip[];
+  skippedTruncated?: boolean;
 };
 
 /**
@@ -467,6 +506,7 @@ export async function importWorkspace(
           : skipped.length ? "empty" : "not-found";
       notImported.push({
         key, name: draft?.name ?? (key === "." ? (input.source === "hermes" ? "Hermes" : "OpenClaw") : path.basename(key)), reason, skipped,
+        ...(draft?.skippedTruncated ? { skippedTruncated: true } : {}),
       });
       continue;
     }
@@ -478,6 +518,7 @@ export async function importWorkspace(
       imported.push({
         key, slug, name: draft.name, instructions: Boolean(draft.instructions), memory: draft.memory.length, skills: draft.skills.length,
         skippedMemory: draft.skippedMemory, skippedSkills: draft.skippedSkills, skipped: draft.skipped,
+        ...(draft.skippedTruncated ? { skippedTruncated: true } : {}),
       });
     } catch (problem) {
       // What a person can act on (a name already taken, say) is said as it is; anything else is a bug here.
@@ -486,7 +527,7 @@ export async function importWorkspace(
       failed.push({ key, name: draft.name, ...(slug ? { slug } : {}), error });
     }
   }
-  return { imported, notImported, failed, skipped: preview.skipped };
+  return { imported, notImported, failed, skipped: preview.skipped, ...(preview.skippedTruncated ? { skippedTruncated: true } : {}) };
 }
 
 /** A base name with no folders, dots in front or odd characters; `ext` is added when missing. */

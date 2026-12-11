@@ -202,3 +202,40 @@ test("result: Close closes the dialog", async () => {
   await click(button("Close"));
   assert.equal(closed, 1);
 });
+
+test("truncated skips: an empty per-Bot list never prints 'Only the first 0' or '0+'", async () => {
+  const retained = [
+    { path: "profiles/alpha/memory/photo-1.png", reason: "unsupported" },
+    { path: "profiles/alpha/memory/photo-2.png", reason: "unsupported" },
+  ];
+  preview = {
+    source: "hermes", root: "/home/me/.hermes",
+    bots: [
+      bot({ key: "profiles/alpha", name: "alpha", instructions: "Alpha.", skipped: retained, skippedTruncated: true }),
+      bot({ key: "profiles/sena", name: "sena", skipped: [], skippedTruncated: true, skippedSkills: 3 }),
+    ],
+    skipped: retained,
+    skippedTruncated: true,
+  };
+  await mount();
+  const previewText = dialogText();
+  assert.match(previewText, /2\+ items skipped in this preview/);
+  assert.match(previewText, /More items were skipped than can be listed\./);
+  assert.doesNotMatch(previewText, /0\+/);
+
+  result = {
+    imported: [
+      imported({ key: "profiles/alpha", slug: "alpha", name: "alpha", skipped: retained, skippedTruncated: true }),
+      imported({ key: "profiles/beta", slug: "beta", name: "beta", skipped: [], skippedSkills: 2, skippedTruncated: true }),
+    ],
+    notImported: [{ key: "profiles/sena", name: "sena", reason: "limit", skipped: [], skippedTruncated: true }],
+    failed: [],
+    skipped: retained,
+    skippedTruncated: true,
+  };
+  await click(button("Import"));
+  const doneText = dialogText();
+  assert.match(doneText, /Only the first 2 are listed\./);
+  assert.match(doneText, /More items were skipped than can be listed\./);
+  assert.doesNotMatch(doneText, /Only the first 0/);
+});
