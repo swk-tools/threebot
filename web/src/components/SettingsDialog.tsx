@@ -16,6 +16,7 @@ import { UsagePanel } from "./UsagePanel";
 import { useUsagePeak } from "./useUsagePeak";
 import { VaultPane } from "./Vault";
 import { ProviderUsageLimits } from "./ProviderUsageLimits";
+import { HermesSettingsPane } from "../hermes/HermesSettings";
 import { IconButton, Modal, Spinner } from "./ui";
 import { GeneralPane, GrokGeneralPane } from "./settings/GeneralPane";
 import { BotsPane, ModelRows } from "./settings/ModelsBotsPane";
@@ -42,6 +43,7 @@ const PANE_GROUPS: Pane[][] = [
     { id: "skills", labelKey: "nav.skills", icon: <Library size={16} /> },
     { id: "machines", labelKey: "settings.pane.machines", icon: <Network size={16} /> },
     { id: "apps", labelKey: "settings.pane.apps", icon: <LayoutGrid size={16} /> },
+    { id: "hermes", labelKey: "settings.pane.hermes", icon: <Sparkles size={16} /> },
   ],
   [
     { id: "voice", labelKey: "settings.voice.sectionTitle", icon: <Mic size={16} /> },
@@ -55,6 +57,12 @@ const PANE_GROUPS: Pane[][] = [
   ],
 ];
 const PANES = PANE_GROUPS.flat();
+/** Panes that only mean something with a T3 Code backend; hidden in Hermes-only mode. */
+const T3_ONLY_PANES = new Set(["machines"]);
+function usePaneGroups(): Pane[][] {
+  const t3 = !useApp((s) => s.needsT3Setup);
+  return t3 ? PANE_GROUPS : PANE_GROUPS.map((group) => group.filter((p) => !T3_ONLY_PANES.has(p.id)));
+}
 const GROKBOT_PRIMARY_IDS = ["general", "account", "usage", "bots", "permissions", "vault"] as const;
 const GROKBOT_PRIMARY_SET = new Set<string>(GROKBOT_PRIMARY_IDS);
 const GROKBOT_PRIMARY_PANES: Pane[] = GROKBOT_PRIMARY_IDS.map((id) => PANES.find((p) => p.id === id)!).filter(Boolean);
@@ -117,13 +125,18 @@ export function SettingsDialog() {
       return false;
     } finally { setPending(false); }
   };
+  const paneGroups = usePaneGroups();
+  const visiblePanes = paneGroups.flat();
+  const visiblePaneIds = new Set(visiblePanes.map((p) => p.id));
+  const visibleGrokPrimary = GROKBOT_PRIMARY_PANES.filter((p) => visiblePaneIds.has(p.id));
+  const visibleGrokMore = GROKBOT_MORE_PANES.filter((p) => visiblePaneIds.has(p.id));
   const paneEntry = PANES.find((p) => p.id === pane);
   const paneTitle = pane === "bots" && grokBotUi ? "Bot" : paneEntry ? t(paneEntry.labelKey) : t("settings.title");
   const modalTitle = pane === "overview"
     ? <span className="sr-only">{t("settings.title")}</span>
     : paneTitle;
   const framelessDesktop = grokBotUi && !mobile;
-  const filteredNavPanes = navQuery.trim() ? PANES.filter((p) => matchesPaneQuery(p, navQuery, t)) : null;
+  const filteredNavPanes = navQuery.trim() ? visiblePanes.filter((p) => matchesPaneQuery(p, navQuery, t)) : null;
 
   return (
     <SettingsSave.Provider value={save}>
@@ -140,7 +153,7 @@ export function SettingsDialog() {
             {grokBotUi ? (
               <>
                 <div className="contents sm:flex sm:flex-col sm:gap-0.5">
-                  {GROKBOT_PRIMARY_PANES.map((p) => (
+                  {visibleGrokPrimary.map((p) => (
                     <button key={p.id} onClick={() => navigatePane(p.id)} aria-current={pane === p.id ? "page" : undefined}
                       className={clsx("flex h-9 shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 text-[14px] sm:w-full", pane === p.id ? "bg-active" : "hover:bg-hover")}>
                       <span className="text-muted">{p.icon}</span>{p.id === "bots" ? "Bot" : t(p.labelKey)}
@@ -178,7 +191,7 @@ export function SettingsDialog() {
                             <p className="px-2.5 py-2 text-[12px] text-faint">No matching settings</p>
                           )
                         ) : (
-                          GROKBOT_MORE_PANES.map((p) => (
+                          visibleGrokMore.map((p) => (
                             <button key={p.id} onClick={() => navigatePane(p.id)} aria-current={pane === p.id ? "page" : undefined}
                               className={clsx("flex h-8 shrink-0 items-center gap-2.5 rounded-[8px] px-2.5 text-[13px] sm:w-full", pane === p.id ? "bg-active" : "hover:bg-hover")}>
                               <span className="text-muted">{p.icon}</span>{t(p.labelKey)}
@@ -215,7 +228,7 @@ export function SettingsDialog() {
                     <p className="hidden px-2.5 py-3 text-[12.5px] text-faint sm:block">No matching settings</p>
                   )
                 ) : (
-                  PANE_GROUPS.map((group, index) => (
+                  paneGroups.map((group, index) => (
                     <div key={index} className={clsx("contents sm:block", index > 0 && "sm:mt-2 sm:border-t sm:border-line sm:pt-2")}>
                       {group.map((p) => (
                         <button key={p.id} onClick={() => navigatePane(p.id)} aria-current={pane === p.id ? "page" : undefined}
@@ -255,6 +268,7 @@ export function SettingsDialog() {
                 {pane === "skills" && <SkillsView mode="overview" />}
                 {pane === "machines" && <><ThisComputer s={settings} /><MachinesPane save={save} /></>}
                 {pane === "apps" && <AppsPane />}
+                {pane === "hermes" && <HermesSettingsPane />}
                 {pane === "permissions" && <PermissionsPane s={settings} />}
                 {pane === "notifications" && <NotificationsPane />}
                 {pane === "vault" && <VaultPane />}
@@ -328,6 +342,7 @@ function SettingsHome({ s, onPane: pane }: { s: Settings; onPane: (pane: string)
   const rules = s.rules.alwaysAsk.length + s.rules.allowWithoutAsking.length;
   const { signingOut, signOut } = useSignOut();
   const usagePeak = useUsagePeak();
+  const paneGroups = usePaneGroups();
   const update = useUpdateNotice();
   const summary: Record<string, { description?: string; detail?: string }> = {
     general: { detail: `${LOCALE_LIST.find((item) => item.code === locale)?.nativeName ?? locale} · ${timezone}` },
@@ -339,12 +354,17 @@ function SettingsHome({ s, onPane: pane }: { s: Settings; onPane: (pane: string)
     skills: { description: t("bots.skills.sharedLibrarySubtitle") },
     machines: { description: t("settings.machines.desc") },
     apps: { description: t("settings.apps.desc") },
+    hermes: { description: t("hermes.settings.add") },
     appearance: { detail: appearanceSummary(s, t) },
     notifications: { description: t("settings.notifications.desc") },
     access: { description: t("settings.remoteAccess.desc") },
     updates: { detail: update ? t("settings.updates.availableDetail", { version: update.version }) : undefined },
     beta: { description: t("settings.labs.desc") },
   };
+  const visiblePanes = paneGroups.flat();
+  const visiblePaneIds = new Set(visiblePanes.map((p) => p.id));
+  const visibleGrokPrimary = GROKBOT_PRIMARY_PANES.filter((p) => visiblePaneIds.has(p.id));
+  const visibleGrokMore = GROKBOT_MORE_PANES.filter((p) => visiblePaneIds.has(p.id));
   const labelFor = (p: Pane) => (p.id === "bots" && grokBotUi ? "Bot" : t(p.labelKey));
   const accountRow = (
     <button key="account" onClick={() => pane("account")} className="settings-home-row flex w-full items-center gap-3 px-5 py-4 text-left">
@@ -359,7 +379,7 @@ function SettingsHome({ s, onPane: pane }: { s: Settings; onPane: (pane: string)
     </button>
   );
 
-  const filtered = query.trim() ? PANES.filter((p) => matchesPaneQuery(p, query, t)) : null;
+  const filtered = query.trim() ? visiblePanes.filter((p) => matchesPaneQuery(p, query, t)) : null;
 
   return (
     <div className="settings-home pt-16">
@@ -385,7 +405,7 @@ function SettingsHome({ s, onPane: pane }: { s: Settings; onPane: (pane: string)
         <>
           <Group>{accountRow}</Group>
           <Group>
-            {GROKBOT_PRIMARY_PANES.filter((p) => p.id !== "account").map((p) => (
+            {visibleGrokPrimary.filter((p) => p.id !== "account").map((p) => (
               <SettingsHomeLink key={p.id} icon={p.icon} title={labelFor(p)} {...summary[p.id]} onClick={() => pane(p.id)} />
             ))}
           </Group>
@@ -402,7 +422,7 @@ function SettingsHome({ s, onPane: pane }: { s: Settings; onPane: (pane: string)
               </span>
               {moreOpen ? <ChevronDown size={18} className="shrink-0 text-muted" /> : <ChevronRight size={18} className="shrink-0 text-muted" />}
             </button>
-            {moreOpen && GROKBOT_MORE_PANES.map((p) => (
+            {moreOpen && visibleGrokMore.map((p) => (
               <SettingsHomeLink key={p.id} icon={p.icon} title={labelFor(p)} {...summary[p.id]} onClick={() => pane(p.id)} />
             ))}
           </Group>
@@ -410,7 +430,7 @@ function SettingsHome({ s, onPane: pane }: { s: Settings; onPane: (pane: string)
         </>
       ) : (
         <>
-          {PANE_GROUPS.map((group, index) => (
+          {paneGroups.map((group, index) => (
             <Fragment key={index}>
               <Group>
                 {group.map((p) => p.id === "account"

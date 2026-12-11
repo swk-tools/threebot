@@ -106,6 +106,7 @@ export function ReportBugLink({
   label?: string;
   className?: string;
 }) {
+  const needsT3Setup = useApp((s) => s.needsT3Setup);
   const [meta, setMeta] = useState<{ threebot?: string | null; t3?: string | null; platform?: string | null }>({
     threebot: threebotVersion,
     t3: t3Version,
@@ -132,7 +133,7 @@ export function ReportBugLink({
         }));
       }).catch(() => {});
     }
-    if (!t3Version) {
+    if (!t3Version && !needsT3Setup) {
       t3http<unknown>("/.well-known/t3/environment").then((value) => {
         if (!live || !value || typeof value !== "object") return;
         const serverVersion = "serverVersion" in value && typeof value.serverVersion === "string" ? value.serverVersion : null;
@@ -140,7 +141,7 @@ export function ReportBugLink({
       }).catch(() => {});
     }
     return () => { live = false; };
-  }, [threebotVersion, t3Version, platform]);
+  }, [threebotVersion, t3Version, platform, needsT3Setup]);
 
   const href = buildBugReportUrl({
     threebotVersion: threebotVersion ?? meta.threebot,

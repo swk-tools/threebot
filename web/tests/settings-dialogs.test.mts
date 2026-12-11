@@ -75,7 +75,7 @@ beforeEach(() => {
     throw new Error(`Unexpected request: ${url}`);
   };
   globalThis.fetch = async (url, init = {}) => { requests.push({ url, ...init }); return handleRequest(url, init); };
-  useApp.setState({ settingsPane: "overview", settings, vault: null, bots: {}, threads: {}, providers: [], connection: "open", botsRoot: "/example/bots" });
+  useApp.setState({ settingsPane: "overview", settings, vault: null, bots: {}, threads: {}, providers: [], connection: "open", botsRoot: "/example/bots", needsT3Setup: false });
   host = document.createElement("main"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
@@ -383,6 +383,24 @@ test("Machines → This computer and Updates report metadata and retry a genuine
   handleRequest = async () => Response.json({ label: "Test computer", serverVersion: "1.2.3", orchestrationProtocolVersion: 2 }); await click(button("Retry"));
   assert.match(document.body.textContent, /Test computer/); assert.doesNotMatch(document.body.textContent, /T3 Code 1.2.3/, "T3 Code's version shows once, under Updates");
   await click(button("Updates", document.querySelector("nav"))); assert.match(document.body.textContent, /Server 1.2.3 · protocol 2/);
+});
+
+test("Hermes-only mode (needsT3Setup) skips /.well-known/t3/environment in General and Updates", async () => {
+  handleRequest = async (url) => {
+    if (String(url).includes("/.well-known/t3/environment")) throw new Error(`Should not fetch T3 environment in Hermes-only mode: ${url}`);
+    if (url === "/api/system") return Response.json({ version: "0.1.49", platform: "linux", updateAvailable: false });
+    if (url === "/api/usage-stats") return Response.json({ enabled: false });
+    return Response.json({});
+  };
+  useApp.setState({ settingsPane: "general", needsT3Setup: true, connection: "closed" });
+  await render();
+  assert.equal(button("Machines", document.querySelector("nav")), undefined, "Machines is hidden without T3 Code");
+  assert.ok(document.querySelector("[data-report-bug]"), "Report a bug link still renders in General");
+  assert.equal(requests.some((r) => String(r.url).includes("/.well-known/t3/environment")), false, "General must not probe T3 environment");
+
+  await click(button("Updates", document.querySelector("nav")));
+  assert.equal(requests.some((r) => String(r.url).includes("/.well-known/t3/environment")), false, "Updates must not probe T3 environment");
+  assert.equal(document.querySelector('[role="alert"]'), null, "Updates shows no T3 environment error alert");
 });
 
 test("Vault retries, exposes supported types and saves a nested contact", async () => {

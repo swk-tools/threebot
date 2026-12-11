@@ -39,6 +39,7 @@ export const PANE_KEYWORDS: Record<string, string> = {
   skills: "shared library slash commands prompts tools",
   machines: "this computer server linked remote desktop novnc vnc coding work handoff pair",
   apps: "connect integrations connectors mcp servers executor plugins oauth",
+  hermes: "gateway agent nous profile api key url connect",
   voice: "microphone dictation speech transcription whisper openai gemini t3 language tuning",
   appearance: "theme dark light system palette color grok bot interface style vs code open vsx custom css font typography compact density square corners full screen tool activity",
   notifications: "push alerts browser device bell test",

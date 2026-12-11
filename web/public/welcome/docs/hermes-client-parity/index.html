@@ -1,0 +1,223 @@
+<!doctype html>
+<!-- generated-by: scripts/sync-docs.mts -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Hermes gateway client: protocol and card parity — Threebot Docs</title>
+<meta name="description" content="Threebot can act as a UI client for existing hermes gateway instances (NousResearch/hermes-agent). You can connect one or more of them, with or without T3 Code. This page records which Hermes wire protocol Threebot speaks and how each Hermes event, prompt and button shows up in…" />
+<meta name="theme-color" content="#0b0a12" />
+<meta name="color-scheme" content="dark" />
+<link rel="canonical" href="https://threebot.dev/docs/hermes-client-parity/" />
+<link rel="alternate" type="text/plain" title="LLM summary" href="https://threebot.dev/llms.txt" />
+<link rel="alternate" type="text/plain" title="LLM full text" href="https://threebot.dev/llms-full.txt" />
+<meta property="og:title" content="Hermes gateway client: protocol and card parity — Threebot Docs" />
+<meta property="og:description" content="Threebot can act as a UI client for existing hermes gateway instances (NousResearch/hermes-agent). You can connect one or more of them, with or without T3 Code. This page records which Hermes wire protocol Threebot speaks and how each Hermes event, prompt and button shows up in…" />
+<meta property="og:type" content="article" />
+<meta property="og:url" content="https://threebot.dev/docs/hermes-client-parity/" />
+<meta property="og:image" content="https://threebot.dev/welcome/img/og.png?v=2" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
+<link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />
+<link rel="preload" href="/welcome/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin />
+<style>
+@font-face { font-family: "Rubik"; font-style: normal; font-weight: 300 900; font-display: swap; src: url("/welcome/fonts/rubik.woff2") format("woff2"); }
+:root {
+  --bg: #0b0a12; --side: #0e0c17; --chat: #131122; --raise: #1a1729; --elev: #211d33;
+  --fg: #f2f0fb; --muted: #f2f0fbb8; --faint: #f2f0fb6e; --line: #f2f0fb14; --line-strong: #f2f0fb26;
+  --pill: #f2f0fb; --pill-fg: #121020; --pill-soft: #f2f0fb1f; --card: #f2f0fb0a;
+  --violet: #A97EFE; --done: #00C972; --wrap: 1120px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 400 16.5px/1.65 "Rubik", -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, h4, p, ul, ol, pre, table { margin: 0; }
+img { display: block; max-width: 100%; height: auto; }
+.wrap { width: min(var(--wrap), 100% - 32px); margin-inline: auto; }
+
+/* Nav */
+.nav { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); border-bottom: 1px solid var(--line); }
+.nav .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+.brand { display: inline-flex; align-items: center; gap: 9px; margin-right: auto; font-size: 18px; font-weight: 500; letter-spacing: -.01em; }
+.brand img { width: 26px; height: 26px; }
+.nav a:not(.brand):not(.btn) { font-size: 14px; color: var(--muted); transition: color .15s; }
+.nav a:not(.brand):not(.btn):hover, .nav a[aria-current="page"] { color: var(--fg); }
+.nav .links { display: flex; align-items: center; gap: 24px; }
+@media (max-width: 1020px) { .nav .links a.opt { display: none; } }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding-inline: 16px; border: 0; border-radius: 999px; background: var(--pill); color: var(--pill-fg); font-size: 14px; font-weight: 500; cursor: pointer; }
+.btn.soft { background: var(--pill-soft); color: var(--fg); }
+.btn.sm { height: 34px; padding-inline: 14px; }
+
+/* Layout */
+.layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 56px; padding: 48px 0 80px; align-items: start; }
+.toc { position: sticky; top: 84px; display: grid; gap: 6px; padding-right: 12px; max-height: calc(100vh - 104px); overflow-y: auto; }
+.toc-title { margin-bottom: 6px; font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.toc a { font-size: 14px; color: var(--muted); padding: 4px 0; transition: color .15s; }
+.toc a.sub { padding-left: 12px; font-size: 13px; color: var(--faint); }
+.toc a:hover, .toc a[aria-current="page"] { color: var(--fg); }
+.toc-sep { height: 1px; background: var(--line); margin: 10px 0; }
+
+/* Article */
+article { min-width: 0; max-width: 780px; }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px; background: var(--raise); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+h1 { font-size: clamp(34px, 4.4vw, 48px); line-height: 1.08; font-weight: 500; letter-spacing: -.03em; }
+.lede { margin-top: 16px; font-size: 19px; line-height: 1.55; color: var(--muted); }
+.meta-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+
+section { margin-top: 52px; padding-top: 32px; border-top: 1px solid var(--line); }
+.guide-body { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--line); }
+h2 { font-size: clamp(24px, 2.8vw, 30px); line-height: 1.18; font-weight: 500; letter-spacing: -.022em; margin-top: 36px; margin-bottom: 14px; }
+section h2:first-child, .guide-body h2:first-child { margin-top: 0; }
+h3 { font-size: 18px; line-height: 1.35; font-weight: 500; margin-top: 24px; margin-bottom: 8px; }
+h4 { font-size: 16px; line-height: 1.35; font-weight: 500; margin-top: 18px; margin-bottom: 6px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
+article p { color: var(--muted); }
+article p + p, article ul + p, article ol + p, article pre + p, article .table-wrap + p, article .callout + p { margin-top: 14px; }
+article strong, article b { color: var(--fg); font-weight: 500; }
+article a:not(.btn):not(.guide-card) { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+article a:not(.btn):not(.guide-card):hover { text-decoration-color: var(--violet); }
+article ul, article ol { margin-top: 14px; padding-left: 20px; display: grid; gap: 10px; color: var(--muted); }
+article li::marker { color: var(--violet); }
+.sub-item { margin-top: 6px; padding-left: 12px; color: var(--muted); }
+
+/* Code & callout */
+code { font: 400 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 6px; border-radius: 6px; background: var(--raise); color: var(--fg); }
+pre { margin-top: 14px; padding: 16px 18px; border-radius: 14px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; }
+pre code { padding: 0; background: none; font-size: 13.5px; line-height: 1.55; color: var(--fg); }
+.callout { margin-top: 18px; padding: 16px 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+.callout p { font-size: 15px; }
+
+/* Tables */
+.table-wrap { margin-top: 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14.5px; text-align: left; }
+th, td { padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 500; color: var(--fg); background: var(--card); white-space: nowrap; }
+td { color: var(--muted); }
+td:first-child { color: var(--fg); font-weight: 500; }
+
+/* Guide cards */
+.guide-group { margin-top: 24px; }
+.guide-group-title { font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-bottom: 10px; }
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.guide-card { display: grid; gap: 6px; padding: 18px 20px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .15s, background .15s; }
+.guide-card:hover { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.guide-card-title { font-size: 16px; font-weight: 500; color: var(--fg); }
+.guide-card-summary { font-size: 14px; line-height: 1.5; color: var(--muted); }
+.guide-card-slug { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--violet); }
+
+/* FAQ cards */
+.faq-list { display: grid; gap: 18px; margin-top: 18px; }
+.faq-item { padding: 20px 22px; border-radius: 18px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+.faq-item h3 { margin-top: 0; margin-bottom: 8px; font-size: 17px; }
+.faq-item p { font-size: 15.5px; }
+
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; padding: 28px 0 44px; border-top: 1px solid var(--line); font-size: 13px; color: var(--faint); }
+footer a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 880px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 32px; }
+  .toc { position: static; max-height: none; padding: 16px 18px; border-radius: 16px; background: var(--chat); box-shadow: inset 0 0 0 1px var(--line); }
+}
+@media (max-width: 760px) {
+  html { scroll-padding-top: 112px; }
+  .nav .wrap { flex-wrap: wrap; height: auto; column-gap: 12px; row-gap: 0; }
+  .nav .brand { height: 56px; }
+  .nav .links { order: 9; flex: 1 0 100%; gap: 4px; margin: 0 -4px; padding: 0 0 9px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .nav .links::-webkit-scrollbar { display: none; }
+  .nav .links a:not(.brand):not(.btn) { flex: none; padding: 6px 12px; border-radius: 999px; font-size: 13.5px; background: #ffffff08; box-shadow: inset 0 0 0 1px var(--line); }
+}
+</style>
+</head>
+<body>
+<nav class="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/welcome/img/mark.webp" width="26" height="26" alt="" />Threebot</a>
+    <div class="links">
+      <a href="/#how">How it works</a>
+      <a href="/catalog/">Catalog</a>
+      <a href="/roadmap/">Roadmap</a>
+      <a href="/docs/" aria-current="page">Docs</a>
+      <a href="/vs/grok-bot/" class="opt">vs Grok Bot</a>
+      <a href="/vs/openclaw/" class="opt">vs OpenClaw</a>
+      <a href="/hermes/" class="opt">From Hermes</a>
+      <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a>
+    </div>
+    <a class="btn sm" href="https://github.com/swk-tools/threebot/releases/latest" rel="noopener">Download</a>
+  </div>
+</nav>
+
+<main class="wrap layout">
+  <aside class="toc" aria-label="On this page">
+    <div class="toc-title">On this page</div>
+    <a href="#transport">Transport</a>
+    <a href="#connecting">Connecting</a>
+    <a href="#endpoint-map">Endpoint map</a>
+    <a href="#event-ui-parity-matrix">Event → UI parity matrix</a>
+    <a class="sub" href="#threebot-surfaces">Threebot surfaces</a>
+    <a href="#not-yet">Not yet</a>
+    <a href="#tests">Tests</a>
+    <div class="toc-sep"></div>
+    <div class="toc-title">All guides</div>
+    <a href="/docs/">Documentation Hub</a>
+    <a href="/docs/migrate-from-hermes/">Migrate from Hermes Agent</a>
+    <a href="/docs/mobile-ios/">Mobile Setup — iOS</a>
+    <a href="/docs/mobile-android/">Mobile Setup — Android</a>
+    <a href="/docs/routines/">Routines</a>
+    <a href="/docs/themes/">Themes &amp; Customizability</a>
+    <a href="/docs/catalog-templates/">MCP Store, Bot Templates &amp; T3 Labs MCP Gateway</a>
+    <a href="/docs/mcp/">MCP servers: the T3 Code contract</a>
+    <a href="/docs/harnesses/">Harnesses</a>
+    <a href="/docs/self-hosting/">Self-hosting</a>
+    <a href="/docs/cloudflare-access/">Sign in with Google through Cloudflare</a>
+    <a href="/docs/sandbox/">Bot Isolation &amp; Sandboxing Guide</a>
+    <a href="/docs/troubleshooting/">Troubleshooting</a>
+    <a href="/docs/architecture/">Architecture</a>
+    <a href="/docs/packaging-decision/">Packaging decision: standalone companion app</a>
+    <a href="/docs/hermes-client-parity/" aria-current="page">Hermes gateway client: protocol and card parity</a>
+  </aside>
+
+  <article id="top">
+    <div class="eyebrow">Guides · Threebot Docs</div>
+    <h1>Hermes gateway client: protocol and card parity</h1>
+    <p class="lede">Threebot can act as a UI client for existing <code>hermes gateway</code> instances (NousResearch/hermes-agent). You can connect one or more of them, with or without T3 Code. This page records which Hermes wire protocol Threebot speaks and how each Hermes event, prompt and button shows up in Threebot. It also lists what isn&#39;t covered yet.</p>
+    <div class="meta-links">
+      <a class="btn soft" href="/docs/">All docs</a>
+      <a class="btn soft" href="https://github.com/swk-tools/threebot/blob/main/docs/hermes-client-parity.md" rel="noopener">View Markdown</a>
+      <a class="btn soft" href="/llms.txt">llms.txt</a>
+    </div>
+
+    <div class="guide-body">
+<p>Citations are <code>file:line</code> in <code>NousResearch/hermes-agent</code> as audited on 2026-12-11.</p>
+<h2 id="transport">Transport</h2>
+<p>A running <code>hermes gateway</code> exposes two listeners a client can use:</p>
+<div class="table-wrap"><table><thead><tr><th>Listener</th><th>Default</th><th>Protocol</th><th>Auth</th><th>Threebot</th></tr></thead><tbody><tr><td><strong>B. API server</strong> (<code>api_server</code> platform)</td><td><code>127.0.0.1:8642</code></td><td>HTTP + SSE: <code>/v1/runs</code>, <code>/api/sessions</code>, <code>/api/jobs</code>, <code>/health</code>, <code>/p/&lt;profile&gt;/…</code></td><td><code>Authorization: Bearer &lt;API_SERVER_KEY&gt;</code>, 16+ characters, required even on loopback (<code>gateway/platforms/api_server.py:1411-1429,3836-3865</code>)</td><td><strong>Used</strong></td></tr><tr><td>A. Gateway webapp</td><td><code>:9120</code> <code>/api/ws</code></td><td>WebSocket JSON-RPC, subprotocol <code>hermes-gateway-v1</code></td><td>Single-use ticket minted with the dashboard session token</td><td>Follow-up (see <a href="#not-yet">Not yet</a>)</td></tr></tbody></table></div>
+<p><strong>Why Listener B.</strong> It needs only the key a NAS owner already set (<code>API_SERVER_KEY</code> in <code>~/.hermes/.env</code>). It&#39;s plain HTTP that Node can proxy without a browser Origin, so CORS doesn&#39;t apply (<code>api_server.py:628-630</code>). It also multiplexes profiles under <code>/p/&lt;profile&gt;/</code>, each with its own key (<code>api_server.py:1387-1425</code>). The browser never talks to Hermes: Threebot&#39;s gateway holds the key and sends the browser normalized events (<code>shared/hermes.mts</code>).</p>
+<h2 id="connecting">Connecting</h2>
+<div class="table-wrap"><table><thead><tr><th>What</th><th>How</th><th>Where</th></tr></thead><tbody><tr><td>Add by hand</td><td>URL and API key in <strong>Settings → Hermes</strong>, or from the first-run screen when T3 Code isn&#39;t installed. A remote profile is written into the address, as <code>http://nas:8642/p/work</code>, with that profile&#39;s key</td><td><code>server/hermes/connections.mts</code></td></tr><tr><td>Test</td><td><code>GET /health</code> (open), then <code>GET /health/detailed</code> (checks the key: 401 shows as <em>Wrong key</em>), then <code>GET /v1/models</code></td><td><code>manager.probeTarget</code></td></tr><tr><td>Auto-discovery (read-only)</td><td>Reads only <code>~/.hermes/gateway_state.json</code> (pid, <code>platforms.api_server.metrics.{host,port}</code>, <code>served_profiles</code>) and <code>.env</code> (<code>API_SERVER_KEY</code>, <code>API_SERVER_HOST</code>/<code>PORT</code>), for the main home and each <code>~/.hermes/profiles/&lt;name&gt;/</code>. <strong>Never opens <code>state.db</code> and never starts Hermes.</strong> A multiplexed profile goes through the running gateway&#39;s <code>/p/&lt;name&gt;/</code> with that profile&#39;s own key</td><td><code>server/hermes/discovery.mts</code></td></tr><tr><td>Secrets</td><td>Keys live in <code>&lt;data&gt;/.botapp/hermes/tokens.json</code> (mode 600) and are never sent back. They&#39;re added to the gateway&#39;s secret masker and scrubbed from every string sent to a browser, a push or a log</td><td><code>connections.mts</code>, <code>manager.mask</code></td></tr><tr><td>Status</td><td>A probe every 10s: <code>online</code> / <code>offline</code> / <code>unauthorized</code> / <code>disabled</code>. <em>Working</em> comes from <code>active_agents</code> and live runs; <em>needs you</em> from pending prompts</td><td><code>manager.probe</code></td></tr></tbody></table></div>
+<h2 id="endpoint-map">Endpoint map</h2>
+<div class="table-wrap"><table><thead><tr><th>Threebot action</th><th>Hermes call (Listener B)</th></tr></thead><tbody><tr><td>List conversations</td><td><code>GET /api/sessions?limit=50</code>; hidden and archived sessions are left out</td></tr><tr><td>Open a transcript</td><td><code>GET /api/sessions/{id}/messages?limit=200&amp;order=latest&amp;tool_preview_chars=400</code>, plus any run still streaming</td></tr><tr><td>New chat / <strong>Start over</strong></td><td><code>POST /api/sessions {&quot;title&quot;, &quot;source&quot;:&quot;api_server&quot;}</code></td></tr><tr><td>Send</td><td><code>POST /v1/runs {&quot;input&quot;, &quot;session_id&quot;}</code> with <code>Idempotency-Key</code>, which returns 202 <code>{run_id}</code></td></tr><tr><td>Follow a turn</td><td><code>GET /v1/runs/{id}/events</code> (SSE: <code>id: &lt;seq&gt;</code>, with the event name in <code>data.event</code>). It resumes with <code>Last-Event-ID</code>, and replays are de-duplicated by <code>seq</code>. When the stream ends without a terminal event, Threebot checks <code>GET /v1/runs/{id}</code></td></tr><tr><td>Stop</td><td><code>POST /v1/runs/{id}/stop</code></td></tr><tr><td>Approve</td><td><code>POST /v1/runs/{id}/approval {&quot;request_id&quot;: prompt_id, &quot;execution_generation&quot;, &quot;choice&quot;}</code>, with exactly these keys (<code>api_server_runs.py</code>, §4.1)</td></tr><tr><td>Answer a question</td><td><code>POST /v1/runs/{id}/clarify {&quot;request_id&quot;, &quot;execution_generation&quot;, &quot;answer&quot;}</code> (<code>&quot;&quot;</code> means skip)</td></tr><tr><td>Model picker</td><td><code>GET /v1/models</code>; switch with <code>POST /api/sessions/{id}/model {&quot;model&quot;}</code></td></tr><tr><td>Cron</td><td>Polls <code>GET /api/jobs?include_disabled=true</code>. A change in <code>last_run_at</code>/<code>last_status</code> adds a row and sends a push</td></tr></tbody></table></div>
+<h2 id="event-ui-parity-matrix">Event → UI parity matrix</h2>
+<p>Each run event becomes a <code>HermesItem</code> in <code>server/hermes/translate.mts</code>, and <code>web/src/hermes/HermesCards.tsx</code> renders it. Rendering is the same at 1440×900 and 390×844.</p>
+<div class="table-wrap"><table><thead><tr><th>Hermes event / prompt</th><th>Fields used</th><th>Threebot UI</th><th>Buttons / round-trip</th></tr></thead><tbody><tr><td><code>message.delta</code></td><td><code>delta</code></td><td>Assistant bubble that streams in (Markdown)</td><td>—</td></tr><tr><td><code>message.interim</code> (not <code>already_streamed</code>)</td><td><code>text</code></td><td>Assistant bubble for mid-turn commentary</td><td>—</td></tr><tr><td><code>reasoning.available</code> / <code>reasoning.delta</code></td><td><code>text</code></td><td>Collapsed <strong>Thinking</strong> row</td><td>Expand/collapse (local)</td></tr><tr><td><code>tool.started</code> → <code>tool.completed</code> / <code>tool.failed</code></td><td><code>tool</code>, <code>preview</code>, <code>tool_call_id</code>, <code>error</code></td><td>Tool line with running → done/failed state and output preview</td><td>—</td></tr><tr><td><code>subagent.start</code> / <code>progress</code> / <code>complete</code></td><td><code>subagent_id</code>, <code>goal</code>, <code>text</code>, <code>status</code>, <code>summary</code></td><td>Subagent card (running → done/failed, with summary)</td><td>—</td></tr></tbody></table></div>
+<div class="callout"><p><strong>Subagents today.</strong> The card is ready, but at upstream <code>7847a8e</code> the <code>/v1/runs</code> authority path forwards only text and tool lifecycle events (<code>api_server_runs.py</code>, <code>session_api_turn.py</code>), so live delegations show as tool lines until the gateway forwards <code>subagent.*</code> there.</p></div>
+<p>| <code>approval.request</code> | <code>prompt_id</code>, <code>execution_generation</code>, <code>command</code>, <code>description</code>, <code>choices</code> | <strong>Approval card</strong>: the command, the reason, and buttons for each offered choice | <strong>Allow once</strong> / <strong>Allow this session</strong> / <strong>Always allow</strong> / <strong>Deny</strong> → <code>/approval</code>. Only offered choices are shown; others are refused with 400 | | <code>approval.settled</code> | <code>prompt_id</code> | The card turns <em>Answered</em> (ours) or <em>Expired</em> (timed out or answered elsewhere). Approvals fail closed after <code>approvals.timeout</code>, 300s by default (<code>approval/gateway_wait.py:78-135</code>) | — | | <code>clarify.request</code> | <code>prompt_id</code>, <code>execution_generation</code>, <code>question</code>, <code>choices</code>, <code>multi_select</code> | <strong>Question card</strong>: numbered options and <strong>Something else…</strong> free text | Option or text → <code>/clarify</code>. Times out after 90s | | <code>clarify.settled</code> | <code>prompt_id</code> | The card settles | — | | <code>run.queued</code> | <code>message</code> | Info notice | — | | <code>replay.truncated</code> | — | Warning notice: earlier progress is gone | — | | <code>run.completed</code> | <code>output</code>, <code>usage</code> | Final reply, a <strong>tokens</strong> line, and a push <em>&quot;&lt;bot&gt; replied&quot;</em> with a reply preview | — | | <code>run.failed</code> | <code>error</code> / <code>turn_exit_reason</code> | Error row and the composer comes back | — | | <code>run.cancelled</code> / <code>run.interrupted</code> | — | Running tools stop and pending cards turn <em>Cancelled</em> | — | | Cron job finished (<code>/api/jobs</code>) | <code>name</code>, <code>last_status</code>, <code>last_error</code> | Row in the bot&#39;s <strong>Cron</strong> conversation, plus a push | — | | <strong>Anything else</strong> | the whole event, masked and trimmed to 600 characters | <strong>Fallback card</strong> with the event type and a summary. Nothing is dropped silently, matching PR #247 | If the name ends in <code>.request</code>/<code>.prompt</code> and has a <code>prompt_id</code>, it <strong>waits</strong>: it counts in Needs You, says to answer in Hermes, and has <strong>Dismiss</strong>. A later <code>*.settled</code>/<code>resolved</code>/<code>cancelled</code>/<code>expired</code> with the same id settles it | | Silent events | <code>run.started</code>, <code>run.steered</code>, <code>message.started</code>, <code>*.responded</code>, <code>heartbeat</code> | Nothing to show | — |</p>
+<h3 id="threebot-surfaces">Threebot surfaces</h3>
+<div class="table-wrap"><table><thead><tr><th>Surface</th><th>Hermes behavior</th></tr></thead><tbody><tr><td>Sidebar</td><td>Each connection is a Bot under <strong>Hermes</strong>, with its avatar color, live <em>working</em> dots, a <em>needs you</em> dot, its link state and the last preview</td></tr><tr><td>Needs You</td><td>A <strong>Needs you · N</strong> row above the Hermes bots that opens the first conversation waiting on you</td></tr><tr><td>Push (PWA)</td><td><em>&quot;&lt;bot&gt; needs you&quot;</em> when a prompt arrives, the reply preview when a turn finishes, and cron finished/failed. Opening one goes to <code>/?hermes=&lt;bot&gt;&amp;session=&lt;id&gt;</code></td></tr><tr><td>Chat header</td><td>Conversation picker, model picker (when <code>/v1/models</code> answers), and a ⋯ menu with <strong>New chat</strong> and <strong>Start over</strong></td></tr><tr><td>Settings → Hermes</td><td>Add, test, edit (name, URL, key; leaving the key blank keeps it), turn on/off and remove connections, plus <em>Found on this computer</em></td></tr><tr><td>No T3 Code</td><td>The gateway boots in setup mode (<code>needsT3Setup</code>). Once a Hermes connection exists, the T3 setup screen and wizard stay closed and the T3-only <strong>Machines</strong> pane is hidden. With both, T3 and Hermes Bots share the sidebar (hybrid mode)</td></tr></tbody></table></div>
+<h2 id="not-yet">Not yet</h2>
+<p>These features exist only on Listener A (<code>/api/ws</code>, <code>hermes-gateway-v1</code>). Until Threebot speaks that protocol, they&#39;re unavailable or fall back as noted.</p>
+<div class="table-wrap"><table><thead><tr><th>Hermes feature</th><th>Listener A API</th><th>Today in Threebot</th></tr></thead><tbody><tr><td><code>/compress</code>, branch, rewind</td><td><code>session.mutate</code></td><td><strong>Compress</strong> is hidden: the server answers 501. <strong>Start over</strong> works as a new conversation</td></tr><tr><td><code>secret</code> / <code>sudo</code> prompts</td><td>server→client requests (<code>contracts/server_requests.py:248-265</code>)</td><td>Listener B never sends them, because the agent gets a &quot;no interactive prompt&quot; result. The <code>secret</code> card type is built and ready for when Listener A is added</td></tr><tr><td>Multi-select clarify</td><td><code>clarify.request.multi_select</code></td><td>Shown as single choice plus free text; a JSON array typed as free text is passed through as-is</td></tr><tr><td>Live progress of turns started elsewhere (Telegram, CLI)</td><td><code>sessions.changed</code>, <code>session.info</code></td><td>The status dot comes from <code>active_agents</code>. Transcripts update when reopened</td></tr><tr><td><strong>Rooms between Hermeses</strong></td><td><code>groups.*</code> (hosted rooms + RoomLink), <code>bot_relay.*</code>, or Bot Chat DMs (<code>api_server_bot_chat.py</code>)</td><td>Not wired. The planned path: a Threebot Room relays turns between Hermes Bots by posting into each one&#39;s canonical <code>&quot;Bot Chat&quot;</code> session (<code>GET /api/sessions?title=Bot+Chat&amp;include_hidden=true</code>, then <code>POST /v1/runs</code> with <code>author: {is_bot: true}</code>), which works on Listener B</td></tr><tr><td>Memory, skills, Vault and Library for Hermes Bots</td><td><code>/v1/skills</code> (B, read-only); memory on A only</td><td>Not shown yet</td></tr><tr><td><code>tool.progress</code>, <code>todo.updated</code>, <code>status.update</code>, <code>notification.show</code></td><td>A only</td><td>Listener B doesn&#39;t send them. If one shows up, it gets the fallback card</td></tr></tbody></table></div>
+<h2 id="tests">Tests</h2>
+<ul><li><code>server/hermes.test.mts</code> runs against a mock <code>hermes gateway</code> API server (<code>server/hermes/mock-gateway.mts</code>). It covers:<div class="sub-item">• Translation and replay dedupe.</div><div class="sub-item">• The token file mode, and that tokens are never listed.</div><div class="sub-item">• Discovery: it never touches <code>state.db</code>, uses a profile&#39;s own key under <code>/p/&lt;name&gt;/</code>, and sends no Origin.</div><div class="sub-item">• Several gateways, a wrong key, an outage and recovery.</div><div class="sub-item">• Streaming deltas, then the stored transcript.</div><div class="sub-item">• Approval round-trip with the exact keys, an invalid choice, a stale answer, and deny.</div><div class="sub-item">• Clarify round-trip, and Stop while waiting.</div><div class="sub-item">• Unknown fallback, dismiss, and subagent.</div><div class="sub-item">• A dropped stream resuming with <code>Last-Event-ID</code>.</div><div class="sub-item">• A failed run, cron rows and pushes, the model switch, Start over, and Compress returning 501.</div><div class="sub-item">• Secret masking everywhere, and the real gateway booting with no T3 Code.</div></li><li><code>web/tests/hermes-cards.test.mts</code> renders every row type in the real React tree at phone width, clicks each button and checks the body it posts.</li><li><code>server/i18n.test.mts</code> checks that every Hermes string exists in all 8 locales with matching placeholders.</li><li><code>scripts/hermes-mock.mts</code> starts the mock with a fixed key for trying the UI by hand.</li></ul>
+    </div>
+  </article>
+</main>
+
+<footer class="wrap">
+  <span>Threebot is an independent MIT-licensed project built on <a href="https://t3.codes/" rel="noopener">T3 Code</a> (<a href="https://github.com/pingdotgg/t3code" rel="noopener">GitHub</a>). Apps through <a href="https://executor.sh/" rel="noopener">Executor</a>.</span>
+  <span><a href="/">Home</a> · <a href="/catalog/">Catalog</a> · <a href="/roadmap/">Roadmap</a> · <a href="/docs/">Docs</a> · <a href="/vs/grok-bot/">vs Grok Bot</a> · <a href="/vs/openclaw/">vs OpenClaw</a> · <a href="/hermes/">From Hermes</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://github.com/swk-tools/threebot" rel="noopener">GitHub</a></span>
+</footer>
+</body>
+</html>

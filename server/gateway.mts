@@ -70,6 +70,8 @@ import { createProfileRoutes } from "./routes/profiles.mts";
 import { createPushRoutes } from "./routes/push.mts";
 import { createReadAloudRoutes } from "./routes/read-aloud.mts";
 import { createGatewayRooms } from "./routes/rooms.mts";
+import { createHermesManager } from "./hermes/manager.mts";
+import { createHermesRoutes } from "./hermes/routes.mts";
 import { createRoutineProgressRoutes } from "./routes/routine-progress.mts";
 import type { HttpError } from "./routes/router.mts";
 import { codingWorkPatch, createSettingsRoutes, createSettingsStore } from "./routes/settings.mts";
@@ -332,6 +334,14 @@ const siteIcons = createSiteIcons({ dir: path.join(appDir, "site-icons") });
 const threadMeta = createThreadMeta({ file: path.join(appDir, "thread-meta.json") });
 const routinePrefs = createRoutinePrefs({ file: path.join(appDir, "routine-alerts.json") });
 const pushStore = createPushStore({ file: path.join(appDir, "push.json"), maskText: secretMasker.maskText, locale: () => settingsStore.resolveLocale() });
+// Hermes gateways (1..N, no T3 Code needed): their own store, routes and stream under /api/hermes.
+const hermes = createHermesManager({
+  dir: path.join(appDir, "hermes"), maskText: secretMasker.maskText, createStreamMasker: () => secretMasker.createStreamMasker(), addSecret: (secret) => { secretMasker.addSecret(secret); },
+  sendPush: (payload) => pushStore.send(payload), locale: () => settingsStore.resolveLocale(),
+  hasT3: () => remoteOnly || Boolean(localToken),
+});
+void hermes.start().catch((error) => console.error("[hermes]", (error as Error).message ?? error));
+const hermesRoutes = createHermesRoutes({ manager: hermes, send, readBody, requireJson });
 
 // ---------- executor, bot workspaces, environments & cluster ----------
 async function executorLabOn(): Promise<boolean> {
@@ -776,7 +786,7 @@ const authenticatedHandlers = [
   settingsRoutes.handle, vaultRoutes.handle, pushRoutes.handle, routineHistoryRoutes.handle,
   routineAlertRoutes.handle, routineProgressRoutes.handle, projectRoutes.handle, gatewayRooms.handle,
   catalogRoutes.handle, themeRoutes.handle, docsRoutes.handle, oauthProxyRoutes.handle,
-  memoryGuardRoutes.handle, fileSnapshotRoutes.handle, botSkillsRoutes.handle, botRoutes.handle,
+  memoryGuardRoutes.handle, fileSnapshotRoutes.handle, botSkillsRoutes.handle, botRoutes.handle, hermesRoutes.handle,
 ];
 
 const server = http.createServer(async (req, res) => {
@@ -892,6 +902,7 @@ function stopGateway() {
   profileRoutes.stop();
   environmentPool.closeAll();
   events.closeAll();
+  void hermes.stop();
   auth.remoteAccess.stop();
   try { db.close(); } catch {}
   if (!secondaryProfile) {

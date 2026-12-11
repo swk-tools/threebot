@@ -406,12 +406,17 @@ export function BetaPane({ s }: { s: Settings }) {
 }
 
 type Environment = { label: string; serverVersion: string; protocol: string };
-type EnvironmentState = { kind: "loading" } | { kind: "ready"; value: Environment } | { kind: "error" };
+type EnvironmentState = { kind: "loading" } | { kind: "ready"; value: Environment } | { kind: "error" } | { kind: "disabled" };
 
 function useEnvironment() {
-  const [state, setState] = useState<EnvironmentState>({ kind: "loading" });
+  const needsT3Setup = useApp((s) => s.needsT3Setup);
+  const [state, setState] = useState<EnvironmentState>(() => (needsT3Setup ? { kind: "disabled" } : { kind: "loading" }));
   const [attempt, retry] = useState(0);
   useEffect(() => {
+    if (needsT3Setup) {
+      setState({ kind: "disabled" });
+      return;
+    }
     const controller = new AbortController();
     setState({ kind: "loading" });
     t3http<unknown>("/.well-known/t3/environment", { signal: controller.signal }).then((value) => {
@@ -422,7 +427,7 @@ function useEnvironment() {
       if (!controller.signal.aborted) setState({ kind: "ready", value: { label, serverVersion, protocol } });
     }).catch(() => { if (!controller.signal.aborted) setState({ kind: "error" }); });
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, needsT3Setup]);
   return { state, retry: () => retry((n) => n + 1) };
 }
 
@@ -481,6 +486,7 @@ function RemoteDesktop({ desktop }: { desktop: Settings["desktop"] }) {
 
 export function T3Version() {
   const { state, retry } = useEnvironment();
+  if (state.kind === "disabled") return null;
   return (
     <>
       {state.kind === "error" && <EnvironmentError retry={retry} />}
