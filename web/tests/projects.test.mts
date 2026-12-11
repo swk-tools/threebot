@@ -33,7 +33,7 @@ const bundle = await buildOnce({
   plugins: [{
     name: 'board-tests',
     resolveId: (id) => id.endsWith('virtual:board') ? '\0board' : undefined,
-    load: (id) => id === '\0board' ? `export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; export * from ${JSON.stringify(src + 'lib/projects.ts')}; export {ProjectsPage, parseLinkInput} from ${JSON.stringify(src + 'components/Projects.tsx')}; export {BoardItemChip} from ${JSON.stringify(src + 'components/BoardItemChip.tsx')}; export {useApp, openProjects} from ${JSON.stringify(src + 'store.ts')}; export {chatDraft} from ${JSON.stringify(src + 'lib/chatDrafts.ts')}; export {navigationFor, navigationUrl, readNavigation, restoreNavigation} from ${JSON.stringify(src + 'lib/navigation.ts')};` : undefined,
+    load: (id) => id === '\0board' ? `export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; export * from ${JSON.stringify(src + 'lib/projects.ts')}; export {ProjectsPage, parseLinkInput} from ${JSON.stringify(src + 'components/Projects.tsx')}; export {BoardItemChip} from ${JSON.stringify(src + 'components/BoardItemChip.tsx')}; export {useApp, openProjects} from ${JSON.stringify(src + 'store.ts')}; export {chatDraft} from ${JSON.stringify(src + 'lib/chatDrafts.ts')}; export {navigationFor, navigationUrl, readNavigation, restoreNavigation} from ${JSON.stringify(src + 'lib/navigation.ts')}; export {I18nProvider} from ${JSON.stringify(src + 'i18n/index.tsx')}; export {catalog as zhCN} from ${JSON.stringify(fileURLToPath(new URL('../../shared/i18n/locales/zh-CN.mts', import.meta.url)))};` : undefined,
   }],
   ssr: { noExternal: true }, build: { ssr: 'virtual:board', write: false },
 });
@@ -237,4 +237,72 @@ test('a save reply older than the board leaves newer Bot changes in place', asyn
   await saving;
   assert.equal(useBoard.getState().items.task0002.title, 'New');
   stop();
+});
+
+test('renders ProjectsPage in zh-CN at runtime', async () => {
+  serve();
+  await act(async () => root.render(h(b.I18nProvider, {
+    initialLocale: 'zh-CN',
+    loaders: { 'zh-CN': async () => b.zhCN },
+    persist: false,
+    syncDocument: false,
+  }, h(b.ProjectsPage, { narrow: false }))));
+  await settle();
+  const text = document.body.textContent ?? '';
+  for (const phrase of ['项目', '待办', '机器', '正在运行']) {
+    assert.ok(text.includes(phrase), `expected zh-CN phrase: ${phrase}`);
+  }
+  assert.ok(document.querySelector('[aria-label="将「Book movers」标记为已完成"]'), 'expected localized task checkbox aria-label');
+  assert.ok(document.querySelector('input[aria-label="添加待办"]'), 'expected localized quick-add input aria-label');
+});
+
+test('search matches each item against only its own kind, status and priority', async () => {
+  const items = [
+    ...board(),
+    item({ id: 'task0004', kind: 'task', title: 'Buy milk', status: 'todo' }),
+    item({ id: 'mach0002', kind: 'machine', title: 'Backup Box', status: 'offline' }),
+  ];
+  const typeSearch = async (value: string) => {
+    const input = document.querySelector<HTMLInputElement>('input[type="search"]');
+    assert.ok(input, 'expected search input');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  };
+
+  serve(items);
+  await act(async () => root.render(h(b.ProjectsPage, { narrow: false })));
+  await settle();
+
+  await typeSearch('Machine');
+  assert.ok(document.body.textContent.includes('NAS'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+
+  await typeSearch('High');
+  assert.ok(document.body.textContent.includes('Ship the page'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+  assert.ok(!document.body.textContent.includes('Book movers'));
+
+  await typeSearch('Offline');
+  assert.ok(document.body.textContent.includes('Backup Box'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+  assert.ok(!document.body.textContent.includes('NAS'));
+
+  await act(async () => root.render(h(b.I18nProvider, {
+    initialLocale: 'zh-CN',
+    loaders: { 'zh-CN': async () => b.zhCN },
+    persist: false,
+    syncDocument: false,
+  }, h(b.ProjectsPage, { narrow: false }))));
+  await settle();
+
+  await typeSearch('机器');
+  assert.ok(document.body.textContent.includes('NAS'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+
+  await typeSearch('高');
+  assert.ok(document.body.textContent.includes('Ship the page'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
 });

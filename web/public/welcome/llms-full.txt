@@ -8,7 +8,7 @@
 - Docs: https://threebot.dev/docs/
 - Short summary: https://threebot.dev/llms.txt
 - Repository: https://github.com/swk-tools/threebot
-- Latest release: https://github.com/swk-tools/threebot/releases/latest (0.1.46)
+- Latest release: https://github.com/swk-tools/threebot/releases/latest (0.1.49)
 - License: MIT. Threebot is an independent project, not affiliated with or endorsed by T3 Tools Inc., xAI, OpenClaw, or Nous Research.
 
 ---
@@ -529,23 +529,32 @@ Long-running schedules shouldn't break just because one provider hits a rate lim
 - When a run fails due to a transient provider error, rate limit, or usage cap, the runner advances down the chain to the next available model and records which model executed the run.
 - **Consecutive failure recovery:** If a routine accumulates three or more consecutive observed failures (`consecutiveObservedFailures`), **Bot Details → Routines** surfaces a recovery card showing the latest error with quick actions: **Try another model** (updates the model without triggering an immediate run), **View history**, **Open conversation**, and **Run now**.
 
-#### Zero-Token Gate Scripts (`T3_GATE_STATE_FILE`)
+#### Zero-Token Gate Scripts
 
-A **Zero-Token Gate Script** runs a fast local command *before* waking up an AI model. If nothing has changed, the run exits early and spends **zero tokens**.
+A **Zero-Token Gate Script** runs a fast local shell command *before* waking up an AI model on timed scheduled runs. If nothing has changed, the run exits early and spends **zero tokens**.
 
 ##### How the Gate Contract Works
 
-1. Threebot/T3 executes your gate command on the schedule tick with a persistent per-routine state path exported in **`T3_GATE_STATE_FILE`**.
-2. **Proceed (wake the Bot):** Exit `0` when work needs to happen. Anything printed to `stdout` is passed to the routine as fresh context so the Bot does not have to re-run the same check.
-3. **Skip (zero tokens):** Exit non-zero (quiet skip) when there is nothing new. No model session is started and no tokens are consumed.
+1. Before a timed scheduled run, T3 Code executes your gate script via `/bin/sh -c <script>` (`cmd.exe /d /s /c <script>` on Windows) in the routine's bound thread worktree (falling back to the project root), with a fixed **60-second timeout**.
+2. **Proceed (wake the Bot):** Exit `0` when work needs to happen. T3 starts the routine normally; stdout from the gate script is **not** injected into the prompt.
+3. **Skip (zero tokens):** Exit with **any non-zero code** when there is nothing new. No model session is started, no tokens are consumed, and T3 reschedules for the next slot.
+4. **Timeout or launch error (fails closed):** If the command times out after 60 seconds or cannot spawn, T3 records the error on the routine and reschedules **without** waking the model.
+5. **Timed runs only:** Manual **Test** / **Run now** triggers and **webhook** routines bypass the gate script (webhook routines do not expose a gate script field). Requires T3 Code with `scheduledTaskGateScripts` capability.
 
-##### Example: Stateful RSS / API Change Gate
+##### Example: Stateless Git Change Check
 
 ```sh
-#!/bin/sh
-set -eu
+test -n "$(git status --porcelain)"
+```
 
-STATE_FILE="${T3_GATE_STATE_FILE:?T3_GATE_STATE_FILE is required}"
+##### Example: Stateful Release / API Change Gate
+
+T3 does not export a special state-file environment variable — if a gate needs to remember a cursor between runs, store it in a local file inside the Bot or project folder (for example `.bot/gate-release-etag`):
+
+```sh
+set -eu
+mkdir -p .bot
+STATE_FILE=".bot/gate-release-etag"
 PREV_ETAG=""
 [ -f "$STATE_FILE" ] && PREV_ETAG="$(cat "$STATE_FILE")"
 
@@ -558,11 +567,10 @@ if [ -n "$NEW_ETAG" ] && [ "$NEW_ETAG" = "$PREV_ETAG" ]; then
 fi
 
 printf '%s\n' "$NEW_ETAG" > "$STATE_FILE"
-printf 'New release detected (ETag %s). Fetch release notes and summarize changes.\n' "$NEW_ETAG"
 exit 0
 ```
 
-Keep gate scripts fast, read-only toward external systems, and secret-free (read API tokens via Vault or environment configuration, never hardcode credentials in the script).
+Keep gate scripts fast (well under the 60-second limit), read-only toward external systems, and secret-free (never hardcode credentials in the script).
 
 #### Progress Notes
 
@@ -598,7 +606,8 @@ Open **Settings → Appearance** on desktop or mobile to configure all visual op
 #### Built-In Modes & Match T3 Code Theme
 
 - **Theme:** One **System / Light / Dark** control. System follows your OS appearance automatically.
-- **Color theme:** One picker lists the built-in palettes and every theme you've installed from Open VSX or imported from VS Code.
+- **Color theme:** One picker lists the built-in palettes (including **Grok Bot**, with adaptive Light and Dark modes) and every theme you've installed from Open VSX, imported from VS Code, or imported as a Threebot theme package.
+- **Interface style:** Choose **Match theme**, **Threebot**, or **Grok Bot** to switch between Threebot's default layout and Grok Bot's full structural UI — flat 3-column split, pinned 3-column sidebar, floating frosted header with **Share**, `Message <Bot>` capsule composer, **Activity / Library** right panel with **Manage** gear, frameless 6-tab Settings with expandable **More**, inline 13-shape / 12-color New Bot modal, and mobile Grok Bot layouts.
 - **Match T3 Code theme:** Turn on **Match T3 Code theme** to mirror the theme, appearance, and fonts you already use in T3 Code, keeping side-by-side Bot chats and T3 threads visually seamless.
 
 #### Open VSX Theme Browser
@@ -611,14 +620,15 @@ Browse and install community color themes straight from the **Open VSX Registry*
 
 Installed Open VSX themes are cached locally so Threebot remains **100% offline-capable** and never depends on Open VSX at startup.
 
-#### VS Code Theme JSON Import
+#### VS Code Theme JSON & Threebot Theme Package Import/Export
 
-Already love a custom VS Code or Cursor theme? Import it directly:
+Already love a custom VS Code or Cursor theme — or want to customize and share a full Light & Dark Threebot theme?
 
 1. In **Settings → Appearance**, click **Browse or import themes…** and open the **VS Code file** tab.
-2. Drop a `.json` or `.jsonc` VS Code color theme file, choose one, or paste its JSON and click **Import**.
-3. Threebot maps standard VS Code theme keys (`editor.background`, `sideBar.background`, `panel.background`, `editor.foreground`, `focusBorder`, `button.background`, `badge.background`, and `tokenColors`) onto Threebot's CSS design tokens and code-block highlighting.
-4. The theme applies right away; switch back to any built-in palette from the **Color theme** picker.
+2. Drop a `.json` or `.jsonc` VS Code color theme or Threebot theme package (`"format": "threebot-theme"`), choose a file, or paste its JSON and click **Import**.
+3. VS Code themes map standard keys (`editor.background`, `sideBar.background`, `panel.background`, `editor.foreground`, `focusBorder`, `button.background`, `badge.background`, and `tokenColors`) onto Threebot's CSS design tokens and code-block highlighting.
+4. Threebot theme packages additionally support dual `modes.light` and `modes.dark` token maps (adapting automatically to System / Light / Dark), an optional `uiStyle` (`"default"` or `"grokbot"`), and sanitized bundled `customCss`.
+5. To export your active theme (including built-in **Grok Bot** and any custom CSS) as a portable JSON package, open **Settings → Appearance → Advanced → Theme package → Export JSON…**.
 
 #### Sanitized Custom CSS (up to 100 KB)
 
@@ -892,6 +902,33 @@ When T3 Code supports project-scoped MCP settings (`projectSettingsOverrides[pro
 All harnesses receive the `bot` server — Vault (`vault_*`), Memory (`memory_search`), Routine Progress (`routine_progress_*`), Local Docs (`threebot_docs`), and Projects (`projects_*` when enabled) — plus `executor` when configured. Memory editing itself needs no MCP tools: the Bot edits its Markdown files, and the snapshot in `AGENTS.md` works in every harness.
 
 Global provider files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.codex/config.toml`) are not mutated by default; see [SANDBOX.md](SANDBOX.md) for workspace-scoped defaults and `THREEBOT_ALLOW_GLOBAL_CONFIG=1`.
+
+#### Skills: what Threebot controls, and what it does not
+
+Skills belong to the harnesses, and each harness reads its own folders. Threebot's part is the Bot's
+workspace and the machine-wide shared library; your user-level harness folders are the harness's own
+territory, and Threebot does not isolate a Bot from them.
+
+| Scope | Where it lives | Who controls it |
+|---|---|---|
+| This Bot's skills | `.bot/skills/<slug>/` in the Bot's workspace, projected as real copies into `.agents/skills/` and `.claude/skills/` | Threebot (Details › Skills) |
+| Shared library | `.botapp/skills/<slug>/` beside the app settings, turned on per Bot by slug | Threebot (Details › Skills, Settings › Skills) |
+| Loose workspace skills | A harness folder in the workspace Threebot did not project (`unmanaged`) | Left alone; `Make available across harnesses` copies one into `.bot/skills/` |
+| Global harness skills | Your user-level folders (for example `~/.claude/skills`, `~/.codex/skills`, `~/.pi/agent/skills`) | The harness itself — **not** Threebot |
+
+A global skill in your user-level folders may therefore also be available to every Bot that harness
+serves, even if it never appears in the Bot's workspace. Details › Skills says this plainly
+("Global harness skills may also be available to this Bot…") rather than claiming per-Bot isolation
+it cannot enforce. When a provider reports a skill's scope, Threebot only separates workspace skills
+from verified globals when the provider's snapshot for that workspace says so; anything else stays
+an unknown-origin provider report, and the globe marker is reserved for verified globals.
+
+The shared library is validated exactly like a Bot's own canonical folder (no links, size and depth
+limits, valid slugs). A Bot's own `.bot/skills/<slug>/` always wins over a shared copy of the same
+slug. If the exact skill folder in a harness folder is a symbolic link, Threebot can replace just
+that link with its managed copy (Details › Skills → `Replace symlink`, with a confirmation naming
+the path); parent-folder links and Git-tracked paths are never touched, and the link's target is
+not changed.
 
 #### Pi
 
@@ -1701,10 +1738,14 @@ Skills belong to the harnesses: each one reads its own folder, so a skill copied
 - **Projection**: the same files are written into `.agents/skills/<slug>/` (Codex, Pi, Antigravity) and `.claude/skills/<slug>/` (Claude Code) as plain copies. `.bot/skills/.manifest.json` records each copy Threebot wrote with the SHA-256 it wrote, plus the folders it created. A copy the manifest doesn't list belongs to the user and is never touched; a listed copy whose bytes changed was edited by hand, so it is left alone and reported; a listed copy that still matches is replaced, or deleted when its canonical file or whole skill is gone. The manifest is local: it is never exported and never replicated, and an unreadable one stops every write rather than guessing ownership.
 - **One writer per Bot**: sync, sharing, import and de-adoption run under one lock per Bot (`server/file-lock.mts`), and the git exclude file has its own.
 - **Adopted Bots**: files `git ls-files` reports as tracked in `.git/info/exclude` are never written or deleted. `syncBotSkills` also writes the Bot's exclude block with adoption's patterns plus one exact pattern per managed copy; `.gitignore` is never touched.
-- **App API** (behind the normal login): `GET /api/bots/:slug/skills` reads the Bot's workspace (the four harness folders) plus the canonical state and never writes; `POST /api/bots/:slug/skills/sync` reconciles the copies; `POST /api/bots/:slug/skills/adopt` (`{sourceFolder, slug}`) copies one harness skill into `.bot/skills/` and projects it to the other folder. All three answer only on the machine that hosts the Bot, and every answer carries `{skills, incomplete, canonical, manifestError}`.
+- **App API** (behind the normal login): `GET /api/bots/:slug/skills` reads the Bot's workspace (the four harness folders) plus the canonical state and the shared-library state and never writes; `POST /api/bots/:slug/skills/sync` reconciles the copies; `POST /api/bots/:slug/skills/adopt` (`{sourceFolder, slug}`) copies one harness skill into `.bot/skills/` and projects it to the other folder. All answer only on the machine that hosts the Bot, and every answer carries `{skills, incomplete, canonical, manifestError, shared, sharedIncomplete}`.
+- **Shared library** (`.botapp/skills/<slug>/`, in the app dir beside `settings.json`): skills every Bot on this machine can use, validated by exactly the canonical rules above. A Bot turns one on by slug (`sharedSkills` in its `.bot/bot.json`, sanitized to valid deduplicated slugs) via `POST /api/bots/:slug/skills/shared` (`{slug, enabled}`); `POST /api/bots/:slug/skills/promote` (`{slug}`) copies one of the Bot's own canonical skills into the library (409 when the slug is already there, and it works even while the Bot's manifest is unreadable); `GET /api/skills/shared` lists the library with the Bots using each skill; `DELETE /api/skills/shared/:slug` removes the library copy, reconciles each local Bot one by one in slug order (hand-edited and unmanaged copies stay), and leaves every Bot's `sharedSkills` entry in place so the skill reports as missing. The Bot's own `.bot/skills/<slug>/` always wins over a shared copy of the same slug (`overriddenByBot`): while it exists, the shared copy is not written. Lock order is strict: `mainBots → adoptedLock → sharedSkillsLock(appDir) → skillsLock(bot) → excludeLock`, and the registry lock is never taken inside a skills lock.
+- **Manifest v1/v2**: `.bot/skills/.manifest.json` is version 1 while every projection is the Bot's own, and version 2 — with `source: "bot" | "shared"` on each projection — as soon as any shared projection is recorded. Both are read back (v1 defaults the source to `"bot"`, v2 requires a valid one); an unknown version or source makes the manifest unreadable and stops every write, exactly as a corrupt v1 did. The manifest still never travels.
+- **Replacing a blocking symlink**: when the exact skill folder `.agents/skills/<slug>` or `.claude/skills/<slug>` is a symbolic link, Details › Skills offers `Replace symlink` (`POST /api/bots/:slug/skills/replace-symlink`, `{root, slug}`). The gateway re-checks under the shared→skills locks that the slug is a readable canonical skill or an enabled, available, non-overridden shared one, that every parent segment is a real folder (a parent link is never replaced), that the destination itself is a link, and that Git does not track the path; then it removes only the link itself (`unlink`, never a recursive remove, never resolving the target) and projects the managed copy into its place. A git-tracked symlink is reported as git-tracked and is never offered. The link's target is not changed.
+- **Honest isolation**: Threebot controls the Bot's workspace folders (`.bot/skills/`, `.agents/skills/`, `.claude/skills/`) and the shared library. It does not control a harness's user-level folders (for example `~/.claude/skills` or `~/.codex/skills`): a global skill there may also be loaded for the Bot by its harness, and Details › Skills says so instead of claiming isolation it cannot enforce. Provider-reported globals are shown as global only when the provider's workspace snapshot verifies the scope.
 - **Sharing a skill**: a skill that only one harness folder holds can be shared from Details › Skills; the folder it came from is named, and if two folders hold the same name each is offered separately. A source folder Threebot projects into, whose files are plain and untracked, is recorded as an already-managed copy (nothing there is rewritten), so the skill shows as available instead of as a duplicate. A skill the other folder already holds unmanaged is left untouched and reported.
-- **Export, import and peers**: `.bot/skills/` travels in a Bot archive (the manifest does not), and a copy Threebot still owns is not exported a second time, so a restored Bot keeps one canonical copy plus its projections. `node-sync` replicates `.bot/skills/` and each node projects it itself; like `memory/` and `library/` it is last-mtime-wins with no deletion tombstones.
-- **UI** (Details › Skills): `Refresh skills` only reads. A `Bot skills` section lists each canonical skill once with one line per folder that is behind (unmanaged, modified, tracked by Git, a link, or not checked yet) and a `Retry sync` action when a folder is; eligible rows elsewhere offer `Share across harnesses`. Neither action claims the provider has loaded anything until the provider reports it.
+- **Export, import and peers**: `.bot/skills/` travels in a Bot archive (the manifest does not), and a copy Threebot still owns is not exported a second time, so a restored Bot keeps one canonical copy plus its projections. `GET /api/bots/:slug/export?includeSharedSkills=1` additionally copies the Bot's enabled, available, non-overridden shared skills in as `.bot/skills/<slug>/` (never the manifest, never a duplicate of a managed copy). `node-sync` replicates `.bot/skills/` and each node projects it itself; like `memory/` and `library/` it is last-mtime-wins with no deletion tombstones. The shared library (`.botapp/skills/`) replicates the same way, under the same no-link parent checks, and when a library file arrives the Bots that use that slug are re-projected after node-sync's file lock is released.
+- **UI** (Details › Skills): `Refresh skills` only reads. Part 1 is one list — the Bot's own skills, its enabled shared skills, loose workspace skills, then what the provider reports for the workspace, verified globals and unknown-origin reports — with a filter strip only when two or more of those groups exist. Part 2, `Available from shared library`, lists shared skills this Bot does not use yet, who uses them, and `Add to this Bot`. Loose skills offer `Make available across harnesses` and each exact-folder link offers its own inline `Replace <folder> link` button beside its folder notice, each behind an individual inline confirmation (`Replace symlink`, no nested modal); canonical skills offer `Add to shared library`, and a behind copy offers `Retry sync`. Icons (providers, Bot, Library, and Globe only on verified globals) are decorative beside visible text and appear only where availability is confirmed. Settings › Skills is a Settings pane on desktop and phones showing the shared library first (usage counts, per-Bot switches, removal) above the per-provider lists. Neither action claims the provider has loaded anything until the provider reports it.
 
 #### Projects
 
@@ -1809,8 +1850,9 @@ the scheduler and the source of each run; the note is only the memory a fresh ru
 lack.
 
 Routines also support ordered **Fallback Model Chains** (up to 6 models across up to 3 provider
-families) and **Zero-Token Gate Scripts** (local pre-checks given a persistent per-routine
-`T3_GATE_STATE_FILE` path so unchanged runs exit without waking an LLM). See [Routines](routines.md).
+families) and **Zero-Token Gate Scripts** (local shell commands run before timed ticks with a fixed
+60-second timeout — exit 0 runs, any non-zero exit skips at zero tokens, and timeout or spawn errors
+fail closed). See [Routines](routines.md).
 
 #### Web Push
 

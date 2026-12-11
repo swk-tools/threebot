@@ -4,6 +4,7 @@ import { LoaderCircle, Pause, Play, Square, Volume2 } from "lucide-react";
 import { stripMarkdownForSpeech, type TtsController } from "../lib/tts";
 import { readAloud, type ReadAloudHighlight, type ReadAloudPlayback } from "../lib/readAloud";
 import { useT3Features } from "../lib/t3Extensions";
+import { useT } from "../i18n";
 
 export type ListenHighlight = {
   word: ReadAloudHighlight | null;
@@ -146,6 +147,7 @@ function ControlledListenButton({
   showUnsupported = false,
   className,
 }: Required<Pick<ListenButtonProps, "replyId" | "text" | "controller">> & Pick<ListenButtonProps, "lang" | "rate" | "compact" | "showUnsupported" | "className">) {
+  const t = useT();
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const speakable = useMemo(() => stripMarkdownForSpeech(text), [text]);
 
@@ -162,15 +164,15 @@ function ControlledListenButton({
         type="button"
         disabled
         aria-disabled="true"
-        aria-label="Listen unavailable"
-        title="Read aloud isn't available in this browser"
+        aria-label={t("chat.voice.listenUnavailable")}
+        title={t("chat.voice.readAloudUnavailable")}
         className={clsx(
           "inline-flex h-7 items-center gap-1 rounded-full px-2 text-[12px] text-muted opacity-40",
           className,
         )}
       >
         <Volume2 size={14} aria-hidden="true" />
-        {!compact && <span>Listen</span>}
+        {!compact && <span>{t("chat.voice.listen")}</span>}
       </button>
     );
   }
@@ -178,7 +180,7 @@ function ControlledListenButton({
   const isActive = snapshot.activeId === replyId;
   const isPlaying = isActive && snapshot.status === "playing";
   const isPaused = isActive && snapshot.status === "paused";
-  const primaryLabel = isPlaying ? "Pause" : isPaused ? "Resume" : "Listen";
+  const primaryLabel = isPlaying ? t("chat.voice.pause") : isPaused ? t("chat.voice.resume") : t("chat.voice.listen");
 
   return (
     <span className={clsx("inline-flex items-center gap-1", className)} data-listen-state={isActive ? snapshot.status : "idle"}>
@@ -208,8 +210,8 @@ function ControlledListenButton({
         <button
           type="button"
           onClick={() => controller.stop(replyId)}
-          aria-label="Stop"
-          title="Stop"
+          aria-label={t("common.stop")}
+          title={t("common.stop")}
           className="grid size-7 place-items-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
         >
           <Square size={11} aria-hidden="true" />
@@ -274,6 +276,7 @@ function ReadAloudListenButton({
   showUnsupported = false,
   className,
 }: Omit<ListenButtonProps, "controller" | "rate">) {
+  const t = useT();
   const { features } = useT3Features();
   const snapshot = useSyncExternalStore(subscribeReadAloud, getReadAloudSnapshot, getReadAloudSnapshot);
   const speakable = useMemo(() => stripMarkdownForSpeech(text), [text]);
@@ -294,15 +297,15 @@ function ReadAloudListenButton({
         type="button"
         disabled
         aria-disabled="true"
-        aria-label="Listen unavailable"
-        title="Read aloud isn't available in this browser"
+        aria-label={t("chat.voice.listenUnavailable")}
+        title={t("chat.voice.readAloudUnavailable")}
         className={clsx(
           "inline-flex h-7 items-center gap-1 rounded-full px-2 text-[12px] text-muted opacity-40",
           className,
         )}
       >
         <Volume2 size={14} aria-hidden="true" />
-        {!compact && <span>Listen</span>}
+        {!compact && <span>{t("chat.voice.listen")}</span>}
       </button>
     );
   }
@@ -310,7 +313,7 @@ function ReadAloudListenButton({
   const isActive = snapshot.activeId === replyId;
   const isLoading = isActive && snapshot.status === "loading";
   const isPlaying = isActive && snapshot.status === "playing";
-  const primaryLabel = isLoading ? "Loading audio…" : isPlaying ? "Stop" : "Listen";
+  const primaryLabel = isLoading ? t("chat.voice.loadingAudio") : isPlaying ? t("common.stop") : t("chat.voice.listen");
   const activeWord = isActive && snapshot.highlight?.word
     ? snapshot.highlight.text.slice(snapshot.highlight.word.offset, snapshot.highlight.word.offset + snapshot.highlight.word.length)
     : null;

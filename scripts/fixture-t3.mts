@@ -102,13 +102,15 @@ export type FixtureLink = {
 };
 export const FIXTURE_PAIRING_CODE = 'FIXTURE-PAIR-ONLY';
 
-export async function startFakeT3(root: string, port = 0, { scenario = 'basic', executor, environmentId = 'fixture-only', links, observeRequest, tokens = ['fixture-only', 'fixture-renewed'], groupPeer }: {
+export async function startFakeT3(root: string, port = 0, { scenario = 'basic', executor, environmentId = 'fixture-only', links, observeRequest, tokens = ['fixture-only', 'fixture-renewed'], groupPeer, providers: providerOverride }: {
   scenario?: string; executor?: { app: string; connection: string }; environmentId?: string; links?: FixtureLink[];
   /** Another machine Threebot reaches directly, with its own threads and Thread groups setting (latest-t3). */
   groupPeer?: ThreadGroupPeer;
   observeRequest?: (request: { path: string; credentialed: boolean; authorization?: string }) => void;
   /** Bearer tokens /api/auth/session accepts. */
   tokens?: string[];
+  /** The providers `server.getConfig` reports; unset: this fixture's own list. */
+  providers?: Record<string, unknown>[];
 } = {}) {
   validateScenario(scenario);
   const samples = samplesFor(scenario);
@@ -261,7 +263,7 @@ export async function startFakeT3(root: string, port = 0, { scenario = 'basic', 
     title: task.title, prompt: task.title, childThreadId: null, createdAt: STAMP, updatedAt: STAMP, startedAt: STAMP, completedAt: null,
     remoteChild: { environmentId: link.environmentId, threadId: task.threadId, label: link.label, title: task.title },
   })));
-  const serverConfig = () => ({ providers: [landing ? { instanceId: 'fixture', driver: 'fixture', displayName: 'Claude Code', enabled: true, status: 'ready', models: [{ slug: MODEL.model, name: 'Opus 5.5', isDefault: true }] } : { instanceId: 'fixture', driver: 'fixture', displayName: 'Fixture provider (no inference)', enabled: true, status: 'ready', models: [{ slug: MODEL.model, name: 'Fixture idle model', isDefault: true }], ...(latest ? { usageLimits: latest.usageLimits } : {}) }, ...(avatars ? AVATAR_PROVIDERS : [])], shellOlderSettled: true, threadFind: true, threadResumeCompletionMarker: true, ...(!latest && !avatars && links?.some((link) => link.threads.some((thread) => thread.runtimeRequests)) ? { environment: { capabilities: { linkThreadStream: true } } } : {}), ...(latest ?? avatars ? { environment: { capabilities: (latest ?? avatars)!.capabilities, ...(latest ? { serverVersion: latest.serverVersion } : {}) } } : {}), settings: settings() });
+  const serverConfig = () => ({ providers: providerOverride ?? [landing ? { instanceId: 'fixture', driver: 'fixture', displayName: 'Claude Code', enabled: true, status: 'ready', models: [{ slug: MODEL.model, name: 'Opus 5.5', isDefault: true }] } : { instanceId: 'fixture', driver: 'fixture', displayName: 'Fixture provider (no inference)', enabled: true, status: 'ready', models: [{ slug: MODEL.model, name: 'Fixture idle model', isDefault: true }], ...(latest ? { usageLimits: latest.usageLimits } : {}) }, ...(avatars ? AVATAR_PROVIDERS : [])], shellOlderSettled: true, threadFind: true, threadResumeCompletionMarker: true, ...(!latest && !avatars && links?.some((link) => link.threads.some((thread) => thread.runtimeRequests)) ? { environment: { capabilities: { linkThreadStream: true } } } : {}), ...(latest ?? avatars ? { environment: { capabilities: (latest ?? avatars)!.capabilities, ...(latest ? { serverVersion: latest.serverVersion } : {}) } } : {}), settings: settings() });
   const settings = () => ({ providerModelPreferences: {}, snoozePresets: [{ kind: "after", minutes: 60 }, { kind: "after", minutes: 180 }, { kind: "at", day: "tomorrow", time: "09:00" }], ...(threadGroupsEnabled === undefined ? {} : { threadGroupsEnabled }) });
   const subagents = (threadId: string) => [...remoteTasks(threadId), ...(work?.subagents.get(threadId) ?? [])];
   const shellSnapshot = (omitIdleSubagents?: boolean) => ({ projects, threads: threads.filter((thread) =>
@@ -363,7 +365,7 @@ export async function startFakeT3(root: string, port = 0, { scenario = 'basic', 
         const result = latest.transcribe(Buffer.concat(chunks));
         return json(res, result.status, result.body);
       }
-      if (url.pathname === '/.well-known/t3/environment') return json(res, 200, { label: groupPeer?.label ?? 'Disposable local fixture (fake T3)', serverVersion: 'fixture', environmentId, platform: { os: 'fixture', arch: 'fixture', machine: links || groupPeer ? 'server' : 'laptop' }, ...(links ? { capabilities: { peerLinks: true } } : scenario === 'rooms' ? { capabilities: { freshContext: true } } : threadGroupsEnabled !== undefined ? { capabilities: { threadGroups: true } } : {}) });
+      if (url.pathname === '/.well-known/t3/environment') return json(res, 200, { label: groupPeer?.label ?? 'Disposable local fixture (fake T3)', serverVersion: 'fixture', environmentId, platform: { os: 'fixture', arch: 'fixture', machine: links || groupPeer ? 'server' : 'laptop' }, ...(latest ? { capabilities: latest.capabilities } : links ? { capabilities: { peerLinks: true } } : scenario === 'rooms' ? { capabilities: { freshContext: true } } : threadGroupsEnabled !== undefined ? { capabilities: { threadGroups: true } } : {}) });
       // T3's token exchange for a one-time pairing code; only the fixture's own code works.
       if (url.pathname === '/oauth/token' && req.method === 'POST') {
         const form = new URLSearchParams(await readText(req));

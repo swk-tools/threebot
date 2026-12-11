@@ -52,7 +52,7 @@ export const T3_FEATURES: Readonly<Record<T3FeatureId, T3FeatureSpec>> = {
   agentSessions: { tier: "P0", label: "Import agent sessions", methods: ["agentSessions.scan", "agentSessions.import"], probe: null, descriptorKey: "agentSessions" },
   acpRegistry: { tier: "P0", label: "ACP registry providers", methods: ["server.listAcpRegistryProviders", "server.setAcpRegistryProvider"], probe: "server.listAcpRegistryProviders", descriptorKey: "acpRegistry" },
   routineFallbackModels: { tier: "P0", label: "Routine fallback models", methods: ["scheduledTasks.update"], probe: null, descriptorKey: "routineFallbackModels" },
-  routineGateScript: { tier: "P0", label: "Routine gate scripts", methods: ["scheduledTasks.update"], probe: null, descriptorKey: "routineGateScript" },
+  routineGateScript: { tier: "P0", label: "Routine gate scripts", methods: ["scheduledTasks.upsert"], probe: null, descriptorKey: "scheduledTaskGateScripts" },
   readAloud: { tier: "P1", label: "Read aloud with T3 voices", methods: ["/api/voice/synthesis/audio"], probe: null, descriptorKey: "voiceSynthesis" },
   mcpApps: { tier: "P1", label: "MCP Apps widgets", methods: ["mcpApps.callTool", "mcpApps.readResource", "mcpApps.updateModelContext"], probe: null, descriptorKey: "mcpApps" },
   providerUsageLimits: { tier: "P1", label: "Provider usage limits", methods: ["server.getProviderUsageLimits"], probe: "server.getProviderUsageLimits", descriptorKey: "providerUsageLimits" },

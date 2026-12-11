@@ -31,7 +31,7 @@ export const DOCS_MCP_INSTRUCTIONS =
  * Keeps Bots grounded in the exact docs bundled with the running Threebot installation.
  */
 export const BOT_DOCS_INSTRUCTIONS_SNIPPET = `## Threebot documentation
-- Whenever asked how to set up, configure, customize, or troubleshoot Threebot (iOS/Android PWA install, Web Push, Tailscale or Cloudflare Access, MCP OAuth sign-in, routines, Fallback Model Chains, Zero-Token Gate Scripts with \`T3_GATE_STATE_FILE\`, themes, templates, or updates/rollbacks), check \`threebot_docs\` on the \`bot\` MCP server instead of guessing.
+- Whenever asked how to set up, configure, customize, or troubleshoot Threebot (iOS/Android PWA install, Web Push, Tailscale or Cloudflare Access, MCP OAuth sign-in, routines, Fallback Model Chains, Zero-Token Gate Scripts, themes, templates, or updates/rollbacks), check \`threebot_docs\` on the \`bot\` MCP server instead of guessing.
 - Start with \`threebot_docs\` \`{"action": "search", "query": "..."}\` (or \`{"action": "list"}\`), then call \`{"action": "read", "slug": "..."}\` for the exact guide bundled with this running version.`;
 
 /** Helper returning the Bot system instructions snippet for `threebot_docs`. */
@@ -45,7 +45,7 @@ export const DOCS_MCP_TOOLS = [
     name: "threebot_docs",
     title: "Read Threebot documentation",
     description:
-      "List, search, or read the always-current offline documentation bundled with this running Threebot version (iOS/Android PWA setup, Web Push, Tailscale & Cloudflare Access, MCP servers & OAuth, routines, Fallback Model Chains, Zero-Token Gate Scripts with T3_GATE_STATE_FILE, themes, Bot templates, and troubleshooting). Read-only.",
+      "List, search, or read the always-current offline documentation bundled with this running Threebot version (iOS/Android PWA setup, Web Push, Tailscale & Cloudflare Access, MCP servers & OAuth, routines, Fallback Model Chains, Zero-Token Gate Scripts, themes, Bot templates, and troubleshooting). Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -56,7 +56,7 @@ export const DOCS_MCP_TOOLS = [
         },
         query: {
           type: "string",
-          description: "Required when action is \"search\": keywords or question (e.g. \"iOS web push\", \"T3_GATE_STATE_FILE\", \"Tailscale\", \"zstd\").",
+          description: "Required when action is \"search\": keywords or question (e.g. \"iOS web push\", \"gate script\", \"Tailscale\", \"zstd\").",
         },
         slug: {
           type: "string",

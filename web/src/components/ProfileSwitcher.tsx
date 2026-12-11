@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Plus, Settings2, UserRound } from "lucide-react";
 import { api, type ProfileConnection, type ProfileDirectory } from "../lib/api";
+import { useT, type TranslateFn } from "../i18n";
 import { toast, useApp } from "../store";
 import { optionalView } from "./optionalView";
 import { Menu, RoundButton } from "./ui";
@@ -14,17 +15,18 @@ function readStartup() {
   try { return window.localStorage.getItem(STARTUP_KEY) === "true"; } catch { return false; }
 }
 
-function statusDot(connection?: ProfileConnection) {
+function statusDot(connection: ProfileConnection | undefined, t: TranslateFn) {
   if (!connection) return null;
   const offline = connection.gateway === "unavailable" || connection.status === "offline";
   const online = connection.status === "connected" && connection.gateway !== "unavailable";
   const color = online ? "bg-success" : offline ? "bg-danger" : "bg-attention";
-  const label = online ? "Online" : offline ? "Offline" : "Attention needed";
+  const label = online ? t("common.online") : offline ? t("common.offline") : t("profiles.attentionNeeded");
   return <span aria-label={label} title={label} data-status={online ? "online" : offline ? "offline" : "attention"}
     className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-elevated ${color}`} />;
 }
 
 export function ProfileSwitcher() {
+  const t = useT();
   const [directory, setDirectory] = useState<ProfileDirectory | null>(null);
   const [connections, setConnections] = useState<Record<string, ProfileConnection>>({});
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -72,7 +74,7 @@ export function ProfileSwitcher() {
   };
 
   return <>
-    <RoundButton title={`Profiles · ${current.name}`} aria-label={`Switch profile, current profile ${current.name}`}
+    <RoundButton title={t("profiles.switcherTitle", { name: current.name })} aria-label={t("profiles.switcherAria", { name: current.name })}
       aria-haspopup="menu" aria-expanded={Boolean(menu)}
       className="shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       onClick={event => {
@@ -94,19 +96,19 @@ export function ProfileSwitcher() {
         const offline = connection && (connection.gateway === "unavailable" || connection.status === "offline");
         return {
           label: profile.name,
-          detail: profile.id === current.id ? "Current" : offline ? "Offline" : undefined,
+          detail: profile.id === current.id ? t("common.current") : offline ? t("common.offline") : undefined,
           icon: <span className="relative inline-flex items-center justify-center">
             {profile.id === current.id ? <Check size={14} /> : <UserRound size={14} />}
-            {statusDot(connection)}
+            {statusDot(connection, t)}
           </span>,
           disabled: profile.id === current.id,
           onSelect: () => location.assign(profileDestination(profile)),
         };
       }),
       "divider",
-      { label: "Add profile", icon: <Plus size={14} />, onSelect: () => openManager("add") },
-      { label: "Manage profiles", icon: <Settings2 size={14} />, onSelect: () => openManager("manage") },
+      { label: t("profiles.addTitle"), icon: <Plus size={14} />, onSelect: () => openManager("add") },
+      { label: t("profiles.manageTitle"), icon: <Settings2 size={14} />, onSelect: () => openManager("manage") },
     ]} />}
-    {pane && <ProfileManager onFail={() => { toast("Profiles need a connection the first time they open."); setPane(null); }} pane={pane} setPane={setPane} directory={directory} setDirectory={setDirectory} startup={startup} setStartup={toggleStartup} />}
+    {pane && <ProfileManager onFail={() => { toast(t("profiles.firstOpenConnectionRequired")); setPane(null); }} pane={pane} setPane={setPane} directory={directory} setDirectory={setDirectory} startup={startup} setStartup={toggleStartup} />}
   </>;
 }

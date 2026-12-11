@@ -29,6 +29,8 @@ const bundle = await buildOnce({
     load: (id) => id === "\0context-meter" ? `
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
+      export { I18nProvider } from ${JSON.stringify(join(src, "i18n/index.tsx"))};
+      export { default as zhCN } from ${JSON.stringify(join(src, "../../shared/i18n/locales/zh-CN.mts"))};
       export * from ${JSON.stringify(join(src, "components/ContextMeter.tsx"))};` : undefined,
   }],
   ssr: { noExternal: true },
@@ -43,6 +45,8 @@ const {
   createElement: h,
   act,
   createRoot,
+  I18nProvider,
+  zhCN,
   ContextMeter,
   evaluateContextUsage,
 } = mod;
@@ -192,5 +196,34 @@ test("Compact and Start fresh actions trigger callbacks with expected payloads a
     assert.equal(failing.container.querySelector("[role='dialog']"), null);
   } finally {
     await failing.unmount();
+  }
+});
+
+test("ContextMeter renders localized zh-CN strings when wrapped in I18nProvider", async () => {
+  const view = await render(
+    h(
+      I18nProvider,
+      { initialLocale: "zh-CN", persist: false, syncDocument: false, loaders: { "zh-CN": async () => zhCN } },
+      h(ContextMeter, {
+        usage: { usedTokens: 130_000, maxTokens: 200_000 },
+        onCompact: () => {},
+        onStartFresh: () => {},
+      }),
+    ),
+  );
+  try {
+    await act(async () => { await Promise.resolve(); });
+    const trigger = view.container.querySelector<HTMLButtonElement>("[data-context-meter]")!;
+    assert.equal(trigger.getAttribute("aria-label"), "上下文用量：130k / 200k tokens (65%)");
+    await act(async () => { trigger.click(); });
+    const dialog = view.container.querySelector("[role='dialog']")!;
+    assert.equal(dialog.getAttribute("aria-label"), "上下文窗口使用情况");
+    const text = dialog.textContent ?? "";
+    assert.match(text, /上下文窗口/);
+    assert.match(text, /已用 130k \/ 200k/);
+    assert.match(text, /压缩/);
+    assert.match(text, /重新开始/);
+  } finally {
+    await view.unmount();
   }
 });

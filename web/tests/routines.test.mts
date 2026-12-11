@@ -12,15 +12,15 @@ const window = domWindow(new Window({ url: 'http://routines.test' }));
 for (const key of ['window','document','navigator','HTMLElement','Element','Node','Event','MouseEvent','localStorage','requestAnimationFrame','cancelAnimationFrame','IntersectionObserver']) Object.defineProperty(globalThis,key,{configurable:true,value:window[key]});
 globalThis.getComputedStyle = window.getComputedStyle.bind(window); globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const src = fileURLToPath(new URL('../src/',import.meta.url));
-const bundle = await buildOnce({ configFile:false,logLevel:'silent',define:{'process.env.NODE_ENV':'"development"'}, plugins:[{name:'routine-tests',resolveId:id=>id.endsWith('virtual:routines')?'\0routines':undefined,load:id=>id==='\0routines'?`export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; export * from ${JSON.stringify(src+'lib/routines.ts')}; export * from ${JSON.stringify(src+'lib/routineReports.ts')}; export * from ${JSON.stringify(src+'lib/routineAlerts.ts')}; export {chatDraft} from ${JSON.stringify(src+'lib/chatDrafts.ts')}; export {Details, RoutineDetail, RoutineRow} from ${JSON.stringify(src+'components/Details.tsx')}; export {useApp, refreshRoutineRuns} from ${JSON.stringify(src+'store.ts')}; export {t3, T3RpcError, environmentT3} from ${JSON.stringify(src+'lib/t3.ts')};`:undefined}],ssr:{noExternal:true},build:{ssr:'virtual:routines',write:false, rollupOptions: { output: { codeSplitting: false } } }});
+const bundle = await buildOnce({ configFile:false,logLevel:'silent',define:{'process.env.NODE_ENV':'"development"'}, plugins:[{name:'routine-tests',resolveId:id=>id.endsWith('virtual:routines')?'\0routines':undefined,load:id=>id==='\0routines'?`export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; export * from ${JSON.stringify(src+'lib/routines.ts')}; export * from ${JSON.stringify(src+'lib/routineReports.ts')}; export * from ${JSON.stringify(src+'lib/routineAlerts.ts')}; export {chatDraft} from ${JSON.stringify(src+'lib/chatDrafts.ts')}; export {Details, RoutineDetail, RoutineRow} from ${JSON.stringify(src+'components/Details.tsx')}; export {useApp, refreshRoutineRuns} from ${JSON.stringify(src+'store.ts')}; export {t3, T3RpcError, environmentT3} from ${JSON.stringify(src+'lib/t3.ts')}; export {resetT3Features} from ${JSON.stringify(src+'lib/t3Extensions.ts')};`:undefined}],ssr:{noExternal:true},build:{ssr:'virtual:routines',write:false, rollupOptions: { output: { codeSplitting: false } } }});
 const temp = await mkdtemp(join(tmpdir(),'bot-routine-tests-')); const file=join(temp,'test.mjs'); await writeFile(file,entryChunk(bundle).code);
-const {createElement:h,act,createRoot,chatDraft,Details,RoutineDetail,RoutineRow,useApp,t3,T3RpcError,...r} = await import(pathToFileURL(file).href);
+const {createElement:h,act,createRoot,chatDraft,Details,RoutineDetail,RoutineRow,useApp,t3,T3RpcError,resetT3Features,...r} = await import(pathToFileURL(file).href);
 after(async()=>{for(const c of channels){c.port1.close();c.port2.close();}await window.happyDOM.close();await rm(temp,{recursive:true,force:true});});
 const model={instanceId:'provider',model:'example',options:[{id:'effort',value:'high'}]};
 const bot={slug:'lab',name:'Lab',projectId:'project',mainThreadId:'thread',model};
 const original={id:'routine-1',title:'Check example',prompt:'Read example data',enabled:false,schedule:{type:'fixed_time',timeOfDay:'09:00',weekdays:[1,2,3,4,5]},projectId:'project',threadId:null,workspaceStrategy:{type:'worktree',baseRef:'main',branch:'example',startFromOrigin:true},modelSelection:model,runtimeMode:'auto',interactionMode:'plan',runCount:4,lastRunAt:'2026-10-30T08:00:00Z',lastRunStatus:'succeeded',lastRunError:null,nextRunAt:null};
 let root,host,calls,transport;
-beforeEach(()=>{calls=[];transport=async(tag,payload)=>({task:{...original,...payload}});t3.call=async(tag,payload)=>{calls.push({tag,payload});return transport(tag,payload);};t3.dispatch=async command=>{calls.push({tag:'dispatch',payload:command});return {sequence:1};};chatDraft(bot,bot.mainThreadId).setText('');globalThis.fetch=async()=>new Response('{}',{status:404});useApp.setState({bots:{lab:bot},threads:{},tasks:[structuredClone(original)],detailsTab:'details',settings:{...useApp.getState().settings,timezone:'Europe/Madrid'}});host=document.createElement('main');document.body.append(host);root=createRoot(host);});
+beforeEach(()=>{calls=[];transport=async(tag,payload)=>({task:{...original,...payload}});t3.call=async(tag,payload)=>{calls.push({tag,payload});return transport(tag,payload);};t3.dispatch=async command=>{calls.push({tag:'dispatch',payload:command});return {sequence:1};};chatDraft(bot,bot.mainThreadId).setText('');globalThis.fetch=async()=>new Response('{}',{status:404});resetT3Features({});useApp.setState({bots:{lab:bot},threads:{},tasks:[structuredClone(original)],detailsTab:'details',runtimeFeatures:{...useApp.getState().runtimeFeatures,scheduledTaskGateScripts:false},settings:{...useApp.getState().settings,timezone:'Europe/Madrid'}});host=document.createElement('main');document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());document.body.replaceChildren();});
 const click=async(el)=>{assert.ok(el);await act(async()=>el.click());};
 // What the app does: the open routine follows the store, so a move changes its own view.
@@ -1056,4 +1056,91 @@ test('non-integer inherited sub-minute interval survives untouched schedule save
  await mount({...original,schedule:{type:'interval',everyMs:90_000}});
  await click(document.querySelector('[aria-label="Edit schedule"]'));
  assert.equal((document.querySelector('[aria-label="Unit"]') as HTMLSelectElement|null)?.value,'seconds','a 90-second interval displays Seconds, not Minutes');
+});
+
+test('gate script UI tracks scheduledTaskGateScripts, hides on webhooks, omits gateTimeoutSeconds, and clears with null',async()=>{
+ const features=useApp.getState().runtimeFeatures;
+ // Older T3 without scheduledTaskGateScripts: Advanced section stays hidden when routine has no gateScript.
+ await mount(original);
+ assert.equal(document.querySelector('[aria-label="Edit advanced options"]'),null);
+
+ // Webhook routines hide gate scripts even when T3 advertises scheduledTaskGateScripts.
+ const webhookTask={...original,schedule:{type:'webhook',signature:null}};
+ useApp.setState({runtimeFeatures:{...features,scheduledTaskGateScripts:true}});
+ await mount(webhookTask);
+ assert.equal(document.querySelector('[aria-label="Edit advanced options"]'),null);
+
+ // Timed routine on T3 with scheduledTaskGateScripts shows gate editor with no timeout control.
+ transport=async(_tag,payload)=>{
+  const next={...original,...payload};
+  if(payload.gateScript===null)delete next.gateScript;
+  return {task:next};
+ };
+ await mount(original);
+ await click(document.querySelector('[aria-label="Edit advanced options"]'));
+ const textarea=document.querySelector('[aria-label="Gate script"]') as HTMLTextAreaElement|null;
+ assert.ok(textarea,'gate script textarea shown');
+ assert.equal(document.querySelector('input[type="number"]'),null,'no no-op gate timeout input');
+ assert.doesNotMatch(host.textContent,/T3_GATE_STATE_FILE/);
+ await typeInto(textarea,'  test -n "$(git status --porcelain)"  ');
+ await click(button('Save'));
+ assert.equal(upserts().length,1);
+ assert.equal(upserts()[0].payload.gateScript,'test -n "$(git status --porcelain)"');
+ assert.equal('gateTimeoutSeconds' in upserts()[0].payload,false);
+ assert.equal(useApp.getState().tasks[0].gateScript,'test -n "$(git status --porcelain)"');
+
+ // Clearing the gate script sends null so T3 removes it.
+ await click(document.querySelector('[aria-label="Edit advanced options"]'));
+ await typeInto(document.querySelector('[aria-label="Gate script"]'),'   ');
+ await click(button('Save'));
+ assert.equal(upserts().length,2);
+ assert.equal(upserts()[1].payload.gateScript,null);
+ assert.equal('gateTimeoutSeconds' in upserts()[1].payload,false);
+ assert.equal('gateScript' in useApp.getState().tasks[0],false);
+});
+
+test('gate script capability and learned refusals are scoped per owning environment',async()=>{
+ const baseMachine={status:'online' as const,lastSeenAt:null,t3Version:'0.1.16',threebotVersion:'0.1.46',laptop:false,paired:true,lastError:null};
+ const localMachine={...baseMachine,environmentId:'env-local',label:'Local',local:true,route:'local' as const,scheduledTaskGateScripts:true};
+ const remoteOld={...baseMachine,environmentId:'env-remote-old',label:'Old Remote',local:false,route:'direct' as const,scheduledTaskGateScripts:false};
+ const remoteNew={...baseMachine,environmentId:'env-remote-new',label:'New Remote',local:false,route:'direct' as const,scheduledTaskGateScripts:true};
+ const features=useApp.getState().runtimeFeatures;
+
+ // Local supports gate scripts, remote-old does not -> remote-old hides the gate editor.
+ useApp.setState({machines:[localMachine,remoteOld,remoteNew],runtimeFeatures:{...features,scheduledTaskGateScripts:true}});
+ resetT3Features({routineGateScript:'supported'});
+ await mount({...original,environmentId:'env-remote-old'});
+ assert.equal(document.querySelector('[aria-label="Edit advanced options"]'),null,'local support must not expose gate editor on older remote machine');
+
+ // Local does NOT support gate scripts, remote-new does -> remote-new shows the gate editor.
+ useApp.setState({machines:[{...localMachine,scheduledTaskGateScripts:false},remoteOld,remoteNew],runtimeFeatures:{...features,scheduledTaskGateScripts:false}});
+ resetT3Features({routineGateScript:'unsupported'});
+ await mount({...original,environmentId:'env-remote-new'});
+ assert.ok(document.querySelector('[aria-label="Edit advanced options"]'),'capable remote machine shows gate editor even when local T3 lacks it');
+
+ // A dropped save on a remote machine refuses only that remote machine, keeping local support intact.
+ useApp.setState({machines:[localMachine,remoteOld,remoteNew],runtimeFeatures:{...features,scheduledTaskGateScripts:true}});
+ resetT3Features({routineGateScript:'supported'});
+ const remoteClient=r.environmentT3('env-remote-new');
+ const prevRemoteCall=remoteClient.call;
+ remoteClient.call=(async(_tag,payload)=>{
+  const next: Record<string,unknown>={...original,...(payload as Record<string,unknown>)};
+  delete next.gateScript;
+  return {task:next};
+ }) as typeof remoteClient.call;
+ try{
+  await mount({...original,environmentId:'env-remote-new'});
+  await click(document.querySelector('[aria-label="Edit advanced options"]'));
+  await typeInto(document.querySelector('[aria-label="Gate script"]'),'test -n "$(git status --porcelain)"');
+  await click(button('Save'));
+  assert.match(host.textContent,/didn't save those advanced routine options/);
+  // Closing the failed editor hides the unsupported Advanced section for remote-new, while local still shows it.
+  await click(button('Cancel'));
+  await click(button('Discard'));
+  assert.equal(document.querySelector('[aria-label="Edit advanced options"]'),null,'dropped remote save hides gate editor for that remote machine');
+  await mount(original);
+  assert.ok(document.querySelector('[aria-label="Edit advanced options"]'),'dropped remote save must not disable local gate support');
+ }finally{
+  remoteClient.call=prevRemoteCall;
+ }
 });

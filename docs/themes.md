@@ -7,7 +7,8 @@ Open **Settings → Appearance** on desktop or mobile to configure all visual op
 ## Built-In Modes & Match T3 Code Theme
 
 - **Theme:** One **System / Light / Dark** control. System follows your OS appearance automatically.
-- **Color theme:** One picker lists the built-in palettes and every theme you've installed from Open VSX or imported from VS Code.
+- **Color theme:** One picker lists the built-in palettes (including **Grok Bot**, with adaptive Light and Dark modes) and every theme you've installed from Open VSX, imported from VS Code, or imported as a Threebot theme package.
+- **Interface style:** Choose **Match theme**, **Threebot**, or **Grok Bot** to switch between Threebot's default layout and Grok Bot's full structural UI — flat 3-column split, pinned 3-column sidebar, floating frosted header with **Share**, `Message <Bot>` capsule composer, **Activity / Library** right panel with **Manage** gear, frameless 6-tab Settings with expandable **More**, inline 13-shape / 12-color New Bot modal, and mobile Grok Bot layouts.
 - **Match T3 Code theme:** Turn on **Match T3 Code theme** to mirror the theme, appearance, and fonts you already use in T3 Code, keeping side-by-side Bot chats and T3 threads visually seamless.
 
 ## Open VSX Theme Browser
@@ -20,14 +21,15 @@ Browse and install community color themes straight from the **Open VSX Registry*
 
 Installed Open VSX themes are cached locally so Threebot remains **100% offline-capable** and never depends on Open VSX at startup.
 
-## VS Code Theme JSON Import
+## VS Code Theme JSON & Threebot Theme Package Import/Export
 
-Already love a custom VS Code or Cursor theme? Import it directly:
+Already love a custom VS Code or Cursor theme — or want to customize and share a full Light & Dark Threebot theme?
 
 1. In **Settings → Appearance**, click **Browse or import themes…** and open the **VS Code file** tab.
-2. Drop a `.json` or `.jsonc` VS Code color theme file, choose one, or paste its JSON and click **Import**.
-3. Threebot maps standard VS Code theme keys (`editor.background`, `sideBar.background`, `panel.background`, `editor.foreground`, `focusBorder`, `button.background`, `badge.background`, and `tokenColors`) onto Threebot's CSS design tokens and code-block highlighting.
-4. The theme applies right away; switch back to any built-in palette from the **Color theme** picker.
+2. Drop a `.json` or `.jsonc` VS Code color theme or Threebot theme package (`"format": "threebot-theme"`), choose a file, or paste its JSON and click **Import**.
+3. VS Code themes map standard keys (`editor.background`, `sideBar.background`, `panel.background`, `editor.foreground`, `focusBorder`, `button.background`, `badge.background`, and `tokenColors`) onto Threebot's CSS design tokens and code-block highlighting.
+4. Threebot theme packages additionally support dual `modes.light` and `modes.dark` token maps (adapting automatically to System / Light / Dark), an optional `uiStyle` (`"default"` or `"grokbot"`), and sanitized bundled `customCss`.
+5. To export your active theme (including built-in **Grok Bot** and any custom CSS) as a portable JSON package, open **Settings → Appearance → Advanced → Theme package → Export JSON…**.
 
 ## Sanitized Custom CSS (up to 100 KB)
 

@@ -40,23 +40,32 @@ Long-running schedules shouldn't break just because one provider hits a rate lim
 - When a run fails due to a transient provider error, rate limit, or usage cap, the runner advances down the chain to the next available model and records which model executed the run.
 - **Consecutive failure recovery:** If a routine accumulates three or more consecutive observed failures (`consecutiveObservedFailures`), **Bot Details → Routines** surfaces a recovery card showing the latest error with quick actions: **Try another model** (updates the model without triggering an immediate run), **View history**, **Open conversation**, and **Run now**.
 
-## Zero-Token Gate Scripts (`T3_GATE_STATE_FILE`)
+## Zero-Token Gate Scripts
 
-A **Zero-Token Gate Script** runs a fast local command *before* waking up an AI model. If nothing has changed, the run exits early and spends **zero tokens**.
+A **Zero-Token Gate Script** runs a fast local shell command *before* waking up an AI model on timed scheduled runs. If nothing has changed, the run exits early and spends **zero tokens**.
 
 ### How the Gate Contract Works
 
-1. Threebot/T3 executes your gate command on the schedule tick with a persistent per-routine state path exported in **`T3_GATE_STATE_FILE`**.
-2. **Proceed (wake the Bot):** Exit `0` when work needs to happen. Anything printed to `stdout` is passed to the routine as fresh context so the Bot does not have to re-run the same check.
-3. **Skip (zero tokens):** Exit non-zero (quiet skip) when there is nothing new. No model session is started and no tokens are consumed.
+1. Before a timed scheduled run, T3 Code executes your gate script via `/bin/sh -c <script>` (`cmd.exe /d /s /c <script>` on Windows) in the routine's bound thread worktree (falling back to the project root), with a fixed **60-second timeout**.
+2. **Proceed (wake the Bot):** Exit `0` when work needs to happen. T3 starts the routine normally; stdout from the gate script is **not** injected into the prompt.
+3. **Skip (zero tokens):** Exit with **any non-zero code** when there is nothing new. No model session is started, no tokens are consumed, and T3 reschedules for the next slot.
+4. **Timeout or launch error (fails closed):** If the command times out after 60 seconds or cannot spawn, T3 records the error on the routine and reschedules **without** waking the model.
+5. **Timed runs only:** Manual **Test** / **Run now** triggers and **webhook** routines bypass the gate script (webhook routines do not expose a gate script field). Requires T3 Code with `scheduledTaskGateScripts` capability.
 
-### Example: Stateful RSS / API Change Gate
+### Example: Stateless Git Change Check
 
 ```sh
-#!/bin/sh
-set -eu
+test -n "$(git status --porcelain)"
+```
 
-STATE_FILE="${T3_GATE_STATE_FILE:?T3_GATE_STATE_FILE is required}"
+### Example: Stateful Release / API Change Gate
+
+T3 does not export a special state-file environment variable — if a gate needs to remember a cursor between runs, store it in a local file inside the Bot or project folder (for example `.bot/gate-release-etag`):
+
+```sh
+set -eu
+mkdir -p .bot
+STATE_FILE=".bot/gate-release-etag"
 PREV_ETAG=""
 [ -f "$STATE_FILE" ] && PREV_ETAG="$(cat "$STATE_FILE")"
 
@@ -69,11 +78,10 @@ if [ -n "$NEW_ETAG" ] && [ "$NEW_ETAG" = "$PREV_ETAG" ]; then
 fi
 
 printf '%s\n' "$NEW_ETAG" > "$STATE_FILE"
-printf 'New release detected (ETag %s). Fetch release notes and summarize changes.\n' "$NEW_ETAG"
 exit 0
 ```
 
-Keep gate scripts fast, read-only toward external systems, and secret-free (read API tokens via Vault or environment configuration, never hardcode credentials in the script).
+Keep gate scripts fast (well under the 60-second limit), read-only toward external systems, and secret-free (never hardcode credentials in the script).
 
 ## Progress Notes
 

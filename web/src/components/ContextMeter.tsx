@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { Eraser, Shrink } from "lucide-react";
 import { formatTokens } from "../lib/usageApi";
 import { Pill, Spinner } from "./ui";
+import { useT, type TranslateFn } from "../i18n";
 
 export type ContextTone = "neutral" | "amber" | "red";
 
@@ -46,7 +47,7 @@ const safeNonNegative = (value: unknown): number =>
  * Computes ring utilization, tone (`<60%` neutral, `60–80%` amber, `>80%` red),
  * remaining tokens, and accessible tooltip copy.
  */
-export function evaluateContextUsage(usedTokens: number, maxTokens: number): ContextUtilization {
+export function evaluateContextUsage(usedTokens: number, maxTokens: number, t?: TranslateFn): ContextUtilization {
   const used = safeNonNegative(usedTokens);
   const max = safeNonNegative(maxTokens);
   if (max === 0) {
@@ -58,7 +59,7 @@ export function evaluateContextUsage(usedTokens: number, maxTokens: number): Con
       clampedRatio: 0,
       percent: 0,
       tone: "neutral",
-      summaryLabel: "Context usage unavailable",
+      summaryLabel: t ? t("chat.context.unavailable") : "Context usage unavailable",
     };
   }
   const ratio = used / max;
@@ -66,7 +67,11 @@ export function evaluateContextUsage(usedTokens: number, maxTokens: number): Con
   const exactPercent = ratio * 100;
   const percent = Math.round(clampedRatio * 100);
   const tone: ContextTone = exactPercent > 80 ? "red" : exactPercent >= 60 ? "amber" : "neutral";
-  const summaryLabel = `Context usage: ${formatTokens(used)} / ${formatTokens(max)} tokens (${percent}%)`;
+  const usedLabel = formatTokens(used);
+  const maxLabel = formatTokens(max);
+  const summaryLabel = t
+    ? t("chat.context.summaryAria", { used: usedLabel, max: maxLabel, percent })
+    : `Context usage: ${usedLabel} / ${maxLabel} tokens (${percent}%)`;
   return {
     usedTokens: used,
     maxTokens: max,
@@ -115,6 +120,7 @@ export function ContextMeter({
   size = 22,
   className,
 }: ContextMeterProps) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<"compact" | "fresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -124,8 +130,8 @@ export function ContextMeter({
   const popoverId = useId();
 
   const metrics = useMemo(
-    () => evaluateContextUsage(usage.usedTokens, usage.maxTokens),
-    [usage.usedTokens, usage.maxTokens],
+    () => evaluateContextUsage(usage.usedTokens, usage.maxTokens, t),
+    [usage.usedTokens, usage.maxTokens, t],
   );
 
   useEffect(() => {
@@ -165,7 +171,7 @@ export function ContextMeter({
       await onCompact();
       setOpen(false);
     } catch {
-      setError("Couldn't compact context. Try again.");
+      setError(t("chat.context.compactError"));
     } finally {
       lockRef.current = false;
       setBusyAction(null);
@@ -181,7 +187,7 @@ export function ContextMeter({
       await onStartFresh();
       setOpen(false);
     } catch {
-      setError("Couldn't start a fresh conversation. Try again.");
+      setError(t("chat.context.startFreshError"));
     } finally {
       lockRef.current = false;
       setBusyAction(null);
@@ -241,11 +247,11 @@ export function ContextMeter({
         <div
           id={popoverId}
           role="dialog"
-          aria-label="Context window usage"
+          aria-label={t("chat.context.usageAria")}
           className="context-meter-popover pop-in absolute top-full right-0 z-50 mt-1.5 w-[280px] rounded-2xl border border-line bg-elevated p-3.5 text-fg shadow-[var(--shadow-pop)]"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-semibold">Context window</span>
+            <span className="text-[13px] font-semibold">{t("chat.context.label")}</span>
             <span
               data-context-badge={metrics.tone}
               className={clsx(
@@ -270,14 +276,14 @@ export function ContextMeter({
           </div>
 
           <p className="mt-2 text-[12px] text-muted tabular-nums">
-            {formatTokens(metrics.usedTokens)} of {formatTokens(metrics.maxTokens)} used
+            {t("chat.context.ofUsed", { used: formatTokens(metrics.usedTokens), max: formatTokens(metrics.maxTokens) })}
           </p>
 
           {metrics.tone !== "neutral" && (
             <p className="mt-2.5 text-[11.5px] leading-4 text-muted">
               {metrics.tone === "red"
-                ? "Context is nearly full. Compact or start fresh to avoid dropped details."
-                : "Context is filling up. Compact soon to keep responses fast."}
+                ? t("chat.context.nearlyFull")
+                : t("chat.context.nearLimit")}
             </p>
           )}
 
@@ -290,7 +296,7 @@ export function ContextMeter({
               className="w-full justify-start px-3"
             >
               {isCompacting ? <Spinner size={13} /> : <Shrink size={13} aria-hidden="true" />}
-              <span>{isCompacting ? "Compacting…" : "Compact"}</span>
+              <span>{isCompacting ? t("chat.context.compactingShort") : t("chat.context.compactShort")}</span>
             </Pill>
 
             <Pill
@@ -301,11 +307,11 @@ export function ContextMeter({
               className="w-full justify-start border border-line px-3"
             >
               {isStartingFresh ? <Spinner size={13} /> : <Eraser size={13} aria-hidden="true" />}
-              <span>{isStartingFresh ? "Starting fresh…" : "Start fresh"}</span>
+              <span>{isStartingFresh ? t("chat.context.startingFresh") : t("chat.composer.startFresh")}</span>
             </Pill>
 
             <p className="px-0.5 text-[11px] leading-4 text-faint">
-              Compact summarizes the conversation so far. Start fresh begins a new session with your next message.
+              {t("chat.context.actionsHint")}
             </p>
           </div>
 

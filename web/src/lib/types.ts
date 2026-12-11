@@ -1,4 +1,5 @@
 import type { AvatarMaterialName } from "../../../shared/avatar-material.mts";
+import type { BuiltinPaletteId } from "../../../shared/theme-preferences.mts";
 
 export type DetailsTab = "details" | "instructions" | "library" | "computer" | "memory";
 
@@ -67,6 +68,7 @@ export type Machine = {
   canAutoPair?: boolean;
   canStreamLinked?: boolean;
   canHandoff?: boolean;
+  scheduledTaskGateScripts?: boolean;
   threebotUrl?: string | null;
   tailscaleHost?: string | null;
 };
@@ -86,7 +88,7 @@ export type GithubFeedbackMode = "ask" | "background" | "off";
 export type Settings = {
   userName: string;
   theme: "system" | "light" | "dark";
-  palette: "amoled" | "graphite" | "midnight" | "t3" | "t3-chat" | "grove" | "ocean" | "ember" | "iris";
+  palette: BuiltinPaletteId;
   accent: "bot" | "black";
   locale?: string;
   timezone: string;
@@ -332,11 +334,9 @@ export type ScheduledTask = {
   blockedByPolicy?: string;
   /** Fallback model chain (up to 6 models across 3 provider families). */
   fallbackModels?: { instanceId: string; model: string }[];
-  /** Zero-token gate script run before waking a model (exit 1 skips the run). */
+  /** Zero-token gate script run before each scheduled run (exit 0 runs; any non-zero exit skips). */
   gateScript?: string | null;
-  /** Timeout in seconds for the gate script. */
-  gateTimeoutSeconds?: number;
 };
 
 export type SnoozePreset = { kind: "after"; minutes: number } | { kind: "at"; day: "today" | "tomorrow" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"; time: string };
-export type RuntimeFeatures = { shellOlderSettled: boolean; threadFind: boolean; threadResumeCompletionMarker: boolean; sideChats: boolean; threadForceStop: boolean; voiceTranscription: boolean; freshContext: boolean; scheduledTaskThreadModes: boolean; linkThreadStream?: boolean; htmlPreviewTheme?: boolean };
+export type RuntimeFeatures = { shellOlderSettled: boolean; threadFind: boolean; threadResumeCompletionMarker: boolean; sideChats: boolean; threadForceStop: boolean; voiceTranscription: boolean; freshContext: boolean; scheduledTaskThreadModes: boolean; scheduledTaskGateScripts?: boolean; linkThreadStream?: boolean; htmlPreviewTheme?: boolean };

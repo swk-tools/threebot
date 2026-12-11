@@ -18,6 +18,7 @@ import {
 } from "../lib/t3Cards";
 import type { Entry, TimelineIcon } from "../lib/transcript";
 import type { Bot, TurnItem } from "../lib/types";
+import { useT, type MessageKey } from "../i18n";
 
 type CardProps = { entry: Extract<Entry, { kind: "card" }>; threadId: string };
 
@@ -35,11 +36,12 @@ export function RequestCard({ entry, threadId }: CardProps) {
 const here = (item: TurnItem, threadId: string) => askedHere(item, threadTarget(threadId).threadId);
 
 /** "Open in T3 Code" for what only T3 Code's own UI can do. */
-function OpenInT3({ threadId, children = "Open in T3 Code", className }: { threadId: string; children?: React.ReactNode; className?: string }) {
+function OpenInT3({ threadId, children, className }: { threadId: string; children?: React.ReactNode; className?: string }) {
+  const t = useT();
   const href = useApp(() => t3ThreadHref(threadId));
   if (!href) return null;
   return <a href={href} target="_blank" rel="noopener noreferrer" className={clsx("inline-flex min-h-8 items-center gap-1 text-[12.5px] text-muted underline hover:text-fg", className)}>
-    {children}<ExternalLink size={12} aria-hidden="true" />
+    {children ?? t("cards.openInT3")}<ExternalLink size={12} aria-hidden="true" />
   </a>;
 }
 
@@ -53,20 +55,28 @@ function AnsweredRow({ item, icon, title, state, children }: { item: TurnItem; i
   </div>;
 }
 
-const STATUS_WAITING = "Waiting for you";
+const ACCESS_LABEL_KEY: Record<LinkAccess, MessageKey> = {
+  "read-only": "cards.link.accessReadOnly",
+  "approval-required": "cards.link.accessSupervised",
+  "auto-accept-edits": "cards.link.accessAutoAcceptEdits",
+  auto: "cards.link.accessAuto",
+  "full-access": "cards.link.accessFullAccess",
+};
 
 // ---------- link ----------
 
 function LinkRequestCard({ entry, threadId }: CardProps) {
+  const t = useT();
   const { item } = entry;
   const state = cardState(item, here(item, threadId));
   const named = typeof item.url === "string" && item.url.trim() ? linkDestination(item.url) : null;
-  const title = named ? `Link ${named}` : "Link a machine";
+  const title = named ? t("cards.link.namedTitle", { name: named }) : t("cards.link.title");
   if (state.kind !== "pending") return <AnsweredRow item={item} icon={<Link2 size={14} />} title={title} state={state} />;
   return <PendingLinkRequest item={item} threadId={threadId} title={title} />;
 }
 
 function PendingLinkRequest({ item, threadId, title }: { item: TurnItem; threadId: string; title: string }) {
+  const t = useT();
   const response = useRequestResponse(true);
   const [links, setLinks] = useState<PeerLink[] | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
@@ -93,7 +103,7 @@ function PendingLinkRequest({ item, threadId, title }: { item: TurnItem; threadI
     setError(null);
     return response.send(async () => {
       try { await answerLinkRequest(threadId, item.id, answer); }
-      catch (cause) { setError(cause instanceof Error ? cause.message : "Could not answer the request. Try again."); throw cause; }
+      catch (cause) { setError(cause instanceof Error ? cause.message : t("cards.response.answerError")); throw cause; }
     }, () => { if (code.current) code.current.value = ""; setHasCode(false); });
   };
   const link = () => {
@@ -104,56 +114,56 @@ function PendingLinkRequest({ item, threadId, title }: { item: TurnItem; threadI
   return (
     <CardShell>
       <div data-card-type={item.type} data-card-state="pending">
-        <CardHeader icon={<Link2 size={14} />} title={title} status={STATUS_WAITING} />
+        <CardHeader icon={<Link2 size={14} />} title={title} status={t("cards.status.waiting")} />
         <div className="flex flex-col gap-2.5 rounded-[13px] bg-card-inner px-3.5 py-3 [overflow-wrap:anywhere]">
           {typeof item.reason === "string" && item.reason.trim() && <p className="text-[13.5px]">{item.reason}</p>}
-          <p className="text-[12.5px] text-muted">Agents here can then launch, message and wait on threads there. Revoke it in that machine's Sharing &amp; access.</p>
+          <p className="text-[12.5px] text-muted">{t("cards.link.description")}</p>
           {(typeof item.hint === "string" && item.hint.trim()) || item.requestedAccess ? (
             <div className="flex flex-wrap gap-1.5 text-[12px] text-muted">
-              {typeof item.hint === "string" && item.hint.trim() && <span className="rounded-full bg-active px-2 py-0.5">Asked for “{item.hint.trim()}”</span>}
-              {typeof item.requestedAccess === "string" && item.requestedAccess in ACCESS_LABEL && <span className="rounded-full bg-active px-2 py-0.5">Suggests {ACCESS_LABEL[item.requestedAccess as LinkAccess]}</span>}
+              {typeof item.hint === "string" && item.hint.trim() && <span className="rounded-full bg-active px-2 py-0.5">{t("cards.link.askedFor", { hint: item.hint.trim() })}</span>}
+              {typeof item.requestedAccess === "string" && item.requestedAccess in ACCESS_LABEL && <span className="rounded-full bg-active px-2 py-0.5">{t("cards.link.suggestsAccess", { access: t(ACCESS_LABEL_KEY[item.requestedAccess as LinkAccess]) })}</span>}
             </div>
           ) : null}
-          {links === null && !fixedUrl && <p className="text-[12.5px] text-muted">Checking linked machines…</p>}
+          {links === null && !fixedUrl && <p className="text-[12.5px] text-muted">{t("cards.link.checking")}</p>}
           {!newLink && (
             <fieldset className="flex flex-col gap-1.5" disabled={response.disabled}>
-              <legend className="mb-1 text-[12.5px] text-muted">Already linked here</legend>
+              <legend className="mb-1 text-[12.5px] text-muted">{t("cards.link.alreadyLinked")}</legend>
               {existing.map((machine) => (
                 <label key={machine.environmentId} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-[10px] bg-card px-2.5 text-[13.5px]">
                   <input type="radio" name={`${formId}-machine`} checked={selected === machine.environmentId} onChange={() => setChoice(machine.environmentId)} />
                   <span className="min-w-0 flex-1 truncate">{machine.label}</span>
-                  {machine.access && machine.access in ACCESS_LABEL && <span className="shrink-0 text-[12px] text-muted">{ACCESS_LABEL[machine.access as LinkAccess]}</span>}
+                  {machine.access && machine.access in ACCESS_LABEL && <span className="shrink-0 text-[12px] text-muted">{t(ACCESS_LABEL_KEY[machine.access as LinkAccess])}</span>}
                 </label>
               ))}
-              <button type="button" onClick={() => setManual(true)} className="self-start text-[12.5px] text-muted underline hover:text-fg">Link another machine instead</button>
+              <button type="button" onClick={() => setManual(true)} className="self-start text-[12.5px] text-muted underline hover:text-fg">{t("cards.link.anotherMachine")}</button>
             </fieldset>
           )}
           {newLink && links !== null && (
             <form id={formId} onSubmit={(event) => { event.preventDefault(); link(); }} className="flex flex-col gap-2">
-              <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">Address of the other machine
+              <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">{t("cards.link.addressLabel")}
                 <input value={address} onChange={(event) => setAddress(event.target.value)} readOnly={!!fixedUrl} disabled={response.disabled} inputMode="url" autoComplete="off" spellCheck={false}
                   placeholder="https://my-machine.example:3773" className="h-9 min-w-0 rounded-[10px] bg-card px-2.5 text-[13.5px] text-fg outline-none placeholder:text-faint" />
               </label>
-              <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">What agents here may do there
+              <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">{t("cards.link.accessLabel")}
                 <select value={access} onChange={(event) => setAccess(event.target.value as LinkAccess)} disabled={response.disabled} className="h-9 min-w-0 rounded-[10px] bg-card px-2 text-[13.5px] text-fg">
-                  {LINK_ACCESS.map((level) => <option key={level} value={level}>{ACCESS_LABEL[level]}</option>)}
+                  {LINK_ACCESS.map((level) => <option key={level} value={level}>{t(ACCESS_LABEL_KEY[level])}</option>)}
                 </select>
               </label>
-              <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">Pairing code from that machine
+              <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">{t("cards.link.pairingCodeLabel")}
                 <input ref={code} type="password" autoComplete="off" spellCheck={false} disabled={response.disabled} onChange={(event) => setHasCode(event.target.value.trim().length > 0)}
-                  placeholder="Run t3 pair there, or open its Connections settings" className="h-9 min-w-0 rounded-[10px] bg-card px-2.5 text-[13.5px] text-fg outline-none placeholder:text-faint" />
+                  placeholder={t("cards.link.pairingCodePlaceholder")} className="h-9 min-w-0 rounded-[10px] bg-card px-2.5 text-[13.5px] text-fg outline-none placeholder:text-faint" />
               </label>
-              {existing.length > 0 && <button type="button" onClick={() => { setManual(false); setHasCode(false); }} className="self-start text-[12.5px] text-muted underline hover:text-fg">Use a machine already linked</button>}
+              {existing.length > 0 && <button type="button" onClick={() => { setManual(false); setHasCode(false); }} className="self-start text-[12.5px] text-muted underline hover:text-fg">{t("cards.link.useExisting")}</button>}
             </form>
           )}
         </div>
         {error && <p role="alert" className="px-2.5 pt-2 text-[12.5px] text-danger">{error}</p>}
         <div className="flex flex-wrap items-center gap-2 px-1.5 pt-2 pb-1">
           {newLink
-            ? <Pill type="submit" form={formId} disabled={response.disabled || (links === null && !fixedUrl) || !address.trim() || !hasCode}>Link</Pill>
-            : <Pill onClick={() => picked && void send({ type: "use-existing", environmentId: picked.environmentId })} disabled={response.disabled || !picked}>{picked ? `Use ${picked.label}` : "Choose a machine"}</Pill>}
-          <OpenInT3 threadId={threadId} className="px-1.5">Link in T3 Code</OpenInT3>
-          <Pill variant="ghost" className="ml-auto" disabled={response.disabled} onClick={() => void send({ type: "decline" })}>Decline</Pill>
+            ? <Pill type="submit" form={formId} disabled={response.disabled || (links === null && !fixedUrl) || !address.trim() || !hasCode}>{t("cards.link.linkAction")}</Pill>
+            : <Pill onClick={() => picked && void send({ type: "use-existing", environmentId: picked.environmentId })} disabled={response.disabled || !picked}>{picked ? t("cards.link.useMachine", { machine: picked.label }) : t("cards.link.chooseMachine")}</Pill>}
+          <OpenInT3 threadId={threadId} className="px-1.5">{t("cards.link.linkInT3")}</OpenInT3>
+          <Pill variant="ghost" className="ml-auto" disabled={response.disabled} onClick={() => void send({ type: "decline" })}>{t("cards.link.decline")}</Pill>
         </div>
         {!error && <ResponseFeedback pending state={response.state} />}
       </div>
@@ -164,16 +174,17 @@ function PendingLinkRequest({ item, threadId, title }: { item: TurnItem; threadI
 // ---------- handoff ----------
 
 function HandoffRequestCard({ entry, threadId }: CardProps) {
+  const t = useT();
   const { item } = entry;
   const state = cardState(item, here(item, threadId));
   const shell = useApp((s) => s.threads[threadId]);
   const progress = state.kind === "answered" && state.outcome === "done" ? handoffProgress(shell) : null;
   if (state.kind !== "pending") {
     const moved = progress?.state === "departed" && progress.threadId ? `/api/thread-link?environmentId=${encodeURIComponent(progress.environmentId)}&threadId=${encodeURIComponent(progress.threadId)}` : null;
-    return <AnsweredRow item={item} icon={<MonitorUp size={14} />} title="Move this thread" state={state}>
+    return <AnsweredRow item={item} icon={<MonitorUp size={14} />} title={t("cards.handoff.title")} state={state}>
       {progress && <span data-handoff-state={progress.state} className={clsx("w-full pl-[22px] text-[12.5px]", progress.state === "failed" ? "text-danger" : "text-muted")}>
         {progress.label}{progress.error ? `: ${progress.error}` : ""}
-        {moved && <> · <a className="underline hover:text-fg" href={moved}>Open it there</a></>}
+        {moved && <> · <a className="underline hover:text-fg" href={moved}>{t("cards.handoff.openThere")}</a></>}
       </span>}
     </AnsweredRow>;
   }
@@ -181,6 +192,7 @@ function HandoffRequestCard({ entry, threadId }: CardProps) {
 }
 
 function PendingHandoffRequest({ item, threadId }: { item: TurnItem; threadId: string }) {
+  const t = useT();
   const response = useRequestResponse(true);
   const [options, setOptions] = useState<HandoffOption[] | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -202,41 +214,41 @@ function PendingHandoffRequest({ item, threadId }: { item: TurnItem; threadId: s
     setError(null);
     return response.send(async () => {
       try { await action(); }
-      catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : "The thread could not be moved."); throw cause; }
+      catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : t("cards.handoff.moveError")); throw cause; }
     });
   };
   const move = () => target && (!needsProject || projectId) && void run(() => acceptHandoffRequest(threadId, item.id, target.environmentId, projectId));
   return (
     <CardShell>
       <div data-card-type={item.type} data-card-state="pending">
-        <CardHeader icon={<MonitorUp size={14} />} title="Move this thread to another machine?" status={STATUS_WAITING} />
+        <CardHeader icon={<MonitorUp size={14} />} title={t("cards.handoff.question")} status={t("cards.status.waiting")} />
         <div className="flex flex-col gap-2.5 rounded-[13px] bg-card-inner px-3.5 py-3 [overflow-wrap:anywhere]">
-          <p className="text-[12.5px] text-muted">It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.</p>
-          {typeof item.continuationPrompt === "string" && item.continuationPrompt.trim() && <p className="text-[13px]"><span className="text-muted">Then it continues with: </span>{item.continuationPrompt.trim()}</p>}
-          <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">Machine to continue on
+          <p className="text-[12.5px] text-muted">{t("cards.handoff.description")}</p>
+          {typeof item.continuationPrompt === "string" && item.continuationPrompt.trim() && <p className="text-[13px]"><span className="text-muted">{t("cards.handoff.continuesWith")} </span>{item.continuationPrompt.trim()}</p>}
+          <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">{t("cards.handoff.machineLabel")}
             <select value={target?.environmentId ?? ""} disabled={response.disabled || options === null || list.length === 0} onChange={(event) => { setPicked(event.target.value || null); setProject(""); }}
               className="h-9 min-w-0 rounded-[10px] bg-card px-2 text-[13.5px] text-fg">
-              <option value="">{options === null ? "Asking linked machines…" : list.length ? "Choose a machine" : "No linked machine can take it"}</option>
+              <option value="">{options === null ? t("cards.handoff.askingMachines") : list.length ? t("cards.link.chooseMachine") : t("cards.handoff.noMachineAvailable")}</option>
               {list.map((option) => <option key={option.environmentId} value={option.environmentId} disabled={!handoffSelectable(option)}>
                 {handoffSelectable(option) ? option.label : `${option.label}: ${option.reason}`}
               </option>)}
             </select>
           </label>
           {needsProject && (
-            <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">Project there
+            <label className="flex min-w-0 flex-col gap-1 text-[12.5px] text-muted">{t("cards.handoff.projectLabel")}
               <select value={project} disabled={response.disabled} onChange={(event) => setProject(event.target.value)} className="h-9 min-w-0 rounded-[10px] bg-card px-2 text-[13.5px] text-fg">
-                <option value="">Choose a project</option>
+                <option value="">{t("cards.handoff.chooseProject")}</option>
                 {(target?.projectChoices ?? []).map((choice) => <option key={choice.id} value={choice.id}>{choice.title}</option>)}
               </select>
             </label>
           )}
-          {options !== null && list.length === 0 && <p className="text-[12.5px] text-muted">{loadError ? "Couldn't ask which machines can take it." : "Link a machine first."} T3 Code can link one and move the thread in one step.</p>}
+          {options !== null && list.length === 0 && <p className="text-[12.5px] text-muted">{loadError ? t("cards.handoff.askMachinesError") : t("cards.handoff.linkFirstHint")}</p>}
         </div>
         {error && <p role="alert" className="px-2.5 pt-2 text-[12.5px] text-danger">{error}</p>}
         <div className="flex flex-wrap items-center gap-2 px-1.5 pt-2 pb-1">
-          <Pill onClick={move} disabled={response.disabled || !target || (needsProject && !projectId)}>Move</Pill>
+          <Pill onClick={move} disabled={response.disabled || !target || (needsProject && !projectId)}>{t("common.move")}</Pill>
           <OpenInT3 threadId={threadId} className="px-1.5" />
-          <Pill variant="ghost" className="ml-auto" disabled={response.disabled} onClick={() => void run(() => declineHandoffRequest(threadId, item.id))}>Not now</Pill>
+          <Pill variant="ghost" className="ml-auto" disabled={response.disabled} onClick={() => void run(() => declineHandoffRequest(threadId, item.id))}>{t("cards.handoff.notNow")}</Pill>
         </div>
         {!error && <ResponseFeedback pending state={response.state} />}
       </div>
@@ -247,13 +259,15 @@ function PendingHandoffRequest({ item, threadId }: { item: TurnItem; threadId: s
 // ---------- feedback ----------
 
 function FeedbackRequestCard({ entry, threadId }: CardProps) {
+  const t = useT();
   const { item } = entry;
   const state = cardState(item, here(item, threadId));
-  if (state.kind !== "pending") return <AnsweredRow item={item} icon={<MessageSquare size={14} />} title="Feedback report" state={state} />;
+  if (state.kind !== "pending") return <AnsweredRow item={item} icon={<MessageSquare size={14} />} title={t("cards.feedback.title")} state={state} />;
   return <PendingFeedbackRequest item={item} threadId={threadId} />;
 }
 
 function PendingFeedbackRequest({ item, threadId }: { item: TurnItem; threadId: string }) {
+  const t = useT();
   const response = useRequestResponse(true);
   const [includeConversation, setIncludeConversation] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -263,18 +277,18 @@ function PendingFeedbackRequest({ item, threadId }: { item: TurnItem; threadId: 
     setError(null);
     return response.send(async () => {
       try { await answerFeedbackRequest(threadId, item.id, reply, includeConversation); }
-      catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : "Could not send your answer. Try again."); throw cause; }
+      catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : t("cards.feedback.sendError")); throw cause; }
     });
   };
   return (
     <CardShell>
-      <section data-card-type={item.type} data-card-state="pending" aria-label="Feedback report">
-        <CardHeader icon={<MessageSquare size={14} />} title="Send this report to the T3 team?" status={STATUS_WAITING} />
+      <section data-card-type={item.type} data-card-state="pending" aria-label={t("cards.feedback.title")}>
+        <CardHeader icon={<MessageSquare size={14} />} title={t("cards.feedback.question")} status={t("cards.status.waiting")} />
         <div className="flex flex-col gap-2.5 rounded-[13px] bg-card-inner px-3.5 py-3 [overflow-wrap:anywhere]">
-          <p className="text-[12.5px] text-muted">This is everything that leaves your machine. Nothing is sent unless you press Send.</p>
+          <p className="text-[12.5px] text-muted">{t("cards.feedback.description")}</p>
           {hint && (
             <label className="flex min-w-0 items-center justify-between gap-3">
-              <span className="flex min-w-0 flex-col"><span className="text-[13.5px]">Include the conversation</span><span className="text-[12px] text-muted">{hint}</span></span>
+              <span className="flex min-w-0 flex-col"><span className="text-[13.5px]">{t("cards.feedback.includeConversation")}</span><span className="text-[12px] text-muted">{hint}</span></span>
               <input type="checkbox" className="size-4 shrink-0" checked={includeConversation} disabled={response.disabled} onChange={(event) => setIncludeConversation(event.target.checked)} />
             </label>
           )}
@@ -293,13 +307,13 @@ function PendingFeedbackRequest({ item, threadId }: { item: TurnItem; threadId: 
                 </details>
               )}
             </>
-          ) : <p className="text-[13px] text-muted">This report can't be shown here. Review it in T3 Code.</p>}
+          ) : <p className="text-[13px] text-muted">{t("cards.feedback.reviewInT3")}</p>}
         </div>
         {error && <p role="alert" className="px-2.5 pt-2 text-[12.5px] text-danger">{error}</p>}
         <div className="flex flex-wrap items-center gap-2 px-1.5 pt-2 pb-1">
-          <Pill onClick={() => void answer("send")} disabled={response.disabled || !preview}>Send</Pill>
+          <Pill onClick={() => void answer("send")} disabled={response.disabled || !preview}>{t("common.send")}</Pill>
           {!preview && <OpenInT3 threadId={threadId} className="px-1.5" />}
-          <Pill variant="ghost" className="ml-auto" disabled={response.disabled} onClick={() => void answer("decline")}>Don't send</Pill>
+          <Pill variant="ghost" className="ml-auto" disabled={response.disabled} onClick={() => void answer("decline")}>{t("cards.feedback.dontSend")}</Pill>
         </div>
         {!error && <ResponseFeedback pending state={response.state} />}
       </section>
@@ -313,6 +327,7 @@ const firstText = (item: TurnItem, keys: string[]) => keys.map((key) => item[key
 
 /** A request newer than this client: what it asks, and where to answer it. Never invisible. */
 function UnknownRequestCard({ entry, threadId }: CardProps) {
+  const t = useT();
   const { item } = entry;
   const state = cardState(item, here(item, threadId));
   const title = firstText(item, ["title", "label"]) ?? humanizeType(item.type);
@@ -321,10 +336,10 @@ function UnknownRequestCard({ entry, threadId }: CardProps) {
   return (
     <CardShell>
       <div data-card-type={item.type} data-card-state="pending">
-        <CardHeader icon={<CircleHelp size={14} />} title={title} status={STATUS_WAITING} />
+        <CardHeader icon={<CircleHelp size={14} />} title={title} status={t("cards.status.waiting")} />
         <div className="rounded-[13px] bg-card-inner px-3.5 py-3 text-[13px] [overflow-wrap:anywhere]">
           {detail && <p className="mb-1.5 text-[13.5px]">{detail}</p>}
-          <p className="text-muted">This kind of request needs T3 Code to answer. Update Threebot, or answer it in T3 Code.</p>
+          <p className="text-muted">{t("cards.unknown.note")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 px-1.5 pt-2 pb-1"><OpenInT3 threadId={threadId} className="px-1.5" /></div>
       </div>
@@ -344,6 +359,7 @@ const TIMELINE_ICON: Record<TimelineIcon, React.ReactNode> = {
 
 /** T3's dividers between messages: a thread an agent created, a fork, a context handoff, a compaction, a notice. */
 export function TimelineLine({ entry, bot, threadId }: { entry: Extract<Entry, { kind: "timeline" }>; bot: Bot; threadId: string }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const long = !!entry.detail && (entry.detail.length > 90 || entry.detail.includes("\n"));
@@ -354,31 +370,41 @@ export function TimelineLine({ entry, bot, threadId }: { entry: Extract<Entry, {
         <span className="shrink-0 opacity-80" aria-hidden="true">{TIMELINE_ICON[entry.icon]}</span>
         <span className="min-w-0 [overflow-wrap:anywhere]">{entry.text}</span>
         {entry.strong && <span className="min-w-0 text-fg [overflow-wrap:anywhere]">· {entry.strong}</span>}
-        {entry.detail && !long && <span className="min-w-0 [overflow-wrap:anywhere]">· {entry.detail}{entry.truncated && " (shortened; the full text is in T3 Code)"}</span>}
-        {long && <button type="button" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)} className="underline hover:text-fg">{open ? "Hide details" : "Details"}</button>}
+        {entry.detail && !long && <span className="min-w-0 [overflow-wrap:anywhere]">· {entry.detail}{entry.truncated && ` ${t("cards.timeline.shortenedInline")}`}</span>}
+        {long && <button type="button" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)} className="underline hover:text-fg">{open ? t("common.hideDetails") : t("common.details")}</button>}
         {entry.open && target && <a className="md-link shrink-0" href={`?bot=${encodeURIComponent(botReferenceKey(bot))}&thread=${encodeURIComponent(entry.open.threadId)}${threadTarget(threadId).environmentId ? `&environment=${encodeURIComponent(threadTarget(threadId).environmentId!)}` : ""}`} onClick={(event) => {
           if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); selectThread(bot, target); }
         }}>{entry.open.label}</a>}
       </div>
       {long && open && <div id={detailId} className="mt-1.5 w-full max-w-[560px] min-w-0 rounded-[14px] bg-card px-3.5 py-2.5 text-left text-[12.5px] whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">
-        {entry.detail}{entry.truncated && <span className="mt-1 block text-muted">Shortened. The full text is in T3 Code.</span>}
+        {entry.detail}{entry.truncated && <span className="mt-1 block text-muted">{t("cards.timeline.shortened")}</span>}
       </div>}
     </div>
   );
 }
 
-const STATUS_WORD: Record<string, string> = { pending: "Waiting", waiting: "Waiting", running: "Working", completed: "Done", failed: "Failed", cancelled: "Cancelled", interrupted: "Stopped" };
+const STATUS_WORD_KEY: Record<string, MessageKey> = {
+  pending: "common.waiting",
+  waiting: "common.waiting",
+  running: "common.working",
+  completed: "common.done",
+  failed: "common.failed",
+  cancelled: "common.cancelled",
+  interrupted: "common.stopped",
+};
 
 /** An item kind newer than this client, shown as what it is instead of nothing. */
 export function UnknownItemLine({ entry, threadId }: { entry: Extract<Entry, { kind: "unknown" }>; threadId: string }) {
+  const t = useT();
   const { item } = entry;
   const title = firstText(item, ["title", "summary", "label", "message"]) ?? humanizeType(item.type);
+  const statusKey = STATUS_WORD_KEY[item.status];
   return (
     <div data-unknown-item={item.type} className="fade-up flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 px-2 py-2 text-center text-[13px] text-muted">
       <CircleHelp size={12} aria-hidden="true" className="shrink-0 opacity-80" />
       <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
-      {STATUS_WORD[item.status] && <span>· {STATUS_WORD[item.status]}</span>}
-      <OpenInT3 threadId={threadId} className="min-h-0">Details in T3 Code</OpenInT3>
+      {statusKey && <span>· {t(statusKey)}</span>}
+      <OpenInT3 threadId={threadId} className="min-h-0">{t("cards.detailsInT3")}</OpenInT3>
     </div>
   );
 }

@@ -67,12 +67,12 @@ test("a Bot's workspace skills are read without caching, and an old gateway answ
       return respond(200, { available: true, skills: [{ name: 'demo', title: 'Demo', description: 'Does it.', folder: '.pi/skills', path: '.pi/skills/demo/SKILL.md' }, { name: 'escape', folder: '/etc', path: 'x' }, { name: 'bad-folder', folder: '.other/skills', path: 'y' }], incomplete: true });
     });
     const controller = new AbortController();
-    assert.deepEqual(await readBotSkills('alpha', controller.signal), { available: true, skills: [{ name: 'demo', title: 'Demo', description: 'Does it.', folder: '.pi/skills', path: '.pi/skills/demo/SKILL.md' }], incomplete: true, canonical: [], manifestError: false });
+    assert.deepEqual(await readBotSkills('alpha', controller.signal), { available: true, skills: [{ name: 'demo', title: 'Demo', description: 'Does it.', folder: '.pi/skills', path: '.pi/skills/demo/SKILL.md' }], incomplete: true, canonical: [], manifestError: false, shared: [], sharedIncomplete: false });
     assert.deepEqual(calls.slice(0, 3), ['/api/bots/alpha/skills', 'no-store', true]);
     globalThis.fetch = async () => respond(404, { error: 'not found' });
-    assert.deepEqual(await readBotSkills('alpha'), { available: false, reason: 'unsupported', skills: [], incomplete: false, canonical: [], manifestError: false });
+    assert.deepEqual(await readBotSkills('alpha'), { available: false, reason: 'unsupported', skills: [], incomplete: false, canonical: [], manifestError: false, shared: [], sharedIncomplete: false });
     globalThis.fetch = async () => respond(200, { available: false, reason: 'remote' });
-    assert.deepEqual(await readBotSkills('alpha'), { available: false, reason: 'remote', skills: [], incomplete: false, canonical: [], manifestError: false });
+    assert.deepEqual(await readBotSkills('alpha'), { available: false, reason: 'remote', skills: [], incomplete: false, canonical: [], manifestError: false, shared: [], sharedIncomplete: false });
     globalThis.fetch = async () => respond(500, { error: 'boom' });
     await assert.rejects(readBotSkills('alpha'), /Couldn't check this Bot's workspace/);
   } finally { globalThis.fetch = original; }

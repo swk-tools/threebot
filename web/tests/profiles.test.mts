@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
+import zhCnCatalog from "../../shared/i18n/locales/zh-CN.mts";
 import { buildOnce, domWindow, entryChunk } from "./support.mts";
 
 type ProfileDirectory = {
@@ -62,6 +63,7 @@ const bundle = await buildOnce({
       export { ProfileManager } from ${JSON.stringify(`${src}components/ProfileManager.tsx`)};
       export { RemoteAccessPane } from ${JSON.stringify(`${src}components/RemoteAccessPane.tsx`)};
       export { MobileDialog } from ${JSON.stringify(`${src}components/MobileDialog.tsx`)};
+      export { I18nProvider, useLocale } from ${JSON.stringify(`${src}i18n/index.tsx`)};
       export { api } from ${JSON.stringify(`${src}lib/api.ts`)};
       export { useApp } from ${JSON.stringify(`${src}store/context.ts`)};` : undefined,
   }],
@@ -72,7 +74,7 @@ const bundle = await buildOnce({
 const testDir = await mkdtemp(join(tmpdir(), "bot-profiles-web-"));
 const testEntry = join(testDir, "components.mjs");
 await writeFile(testEntry, entryChunk(bundle).code);
-const { createElement: h, act, useState, createRoot, ProfileSwitcher, ProfileManager, RemoteAccessPane, MobileDialog, useApp } =
+const { createElement: h, act, useState, createRoot, ProfileSwitcher, ProfileManager, RemoteAccessPane, MobileDialog, I18nProvider, useLocale, useApp } =
   await import(pathToFileURL(testEntry).href);
 
 after(async () => {
@@ -267,7 +269,8 @@ test("ProfileManager renders connection states, Open T3 Code links, and Renew to
       return Response.json({
         connections: {
           personal: { url: "http://127.0.0.1:3773", label: "Main", version: "0.1.9", status: "token-required", gateway: "available" },
-          work: { url: "http://127.0.0.1:4773", label: "Work", status: "connected", gateway: "available" },
+          work: { url: "http://127.0.0.1:4773", label: "Work", status: "connected", gateway: "available",
+            unreadyProviders: [{ id: "antigravity", name: "Antigravity", status: "needs-sign-in", message: "Sign in with Google to use Antigravity" }] },
           lab: { url: "http://127.0.0.1:5773", status: "offline", gateway: "available" },
           moved: { url: "http://127.0.0.1:6773", status: "different-environment", gateway: "available" },
           old: { url: "http://127.0.0.1:7773", status: "archived", gateway: "archived" },
@@ -290,6 +293,7 @@ test("ProfileManager renders connection states, Open T3 Code links, and Renew to
   assert.match(dialogText, /Offline/);
   assert.match(dialogText, /Environment changed/);
   assert.match(dialogText, /Archived/);
+  assert.match(dialogText, /Providers needing sign-in: Antigravity \(needs-sign-in\) — Sign in with Google to use Antigravity/);
 
   // Open T3 Code only appears for personal (token-required) and work (connected), not offline/different-environment/archived.
   const t3Links = [...document.querySelectorAll("a")].filter((a) => a.textContent?.includes("Open T3 Code"));
@@ -668,4 +672,132 @@ test("ProfileManager submits new t3Token alongside style edits without changing 
   });
   assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Manage profiles/);
   assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Work Reauthed/);
+});
+
+test("ProfileSwitcher and ProfileManager render localized strings when switched to zh-CN", async () => {
+  const richDirectory: ProfileDirectory = {
+    current: "personal",
+    entries: [
+      { id: "personal", name: "Personal", url: "http://127.0.0.1:3780" },
+      { id: "work", name: "Work", url: "http://work.threebot.localhost:3781", color: "blue", avatar: "work" },
+      { id: "lab", name: "Lab", url: "http://lab.threebot.localhost:3782" },
+      { id: "moved", name: "Moved", url: "http://moved.threebot.localhost:3783" },
+      { id: "old", name: "Old", url: "http://old.threebot.localhost:3784", archived: true },
+    ],
+  };
+  handler = async (url) => {
+    if (url === "/api/profiles") return Response.json(richDirectory);
+    if (url === "/api/profile-connections") {
+      return Response.json({
+        connections: {
+          personal: { url: "http://127.0.0.1:3773", status: "connected", gateway: "available" },
+          work: { url: "http://127.0.0.1:4773", status: "token-required", gateway: "available" },
+          lab: { url: "http://127.0.0.1:5773", status: "offline", gateway: "unavailable", retryInMs: 5000 },
+          moved: { url: "http://127.0.0.1:6773", status: "different-environment", gateway: "available" },
+          old: { url: "http://127.0.0.1:7773", status: "archived", gateway: "archived" },
+        },
+      });
+    }
+    throw new Error(`Unexpected ${url}`);
+  };
+
+  let switchLocale: ((next: string) => void) | null = null;
+  function LocaleHarness() {
+    const { setLocale } = useLocale();
+    switchLocale = setLocale;
+    return h(ProfileSwitcher);
+  }
+
+  await render(
+    h(
+      I18nProvider,
+      { initialLocale: "en", loaders: { "zh-CN": async () => zhCnCatalog }, persist: false, syncDocument: false },
+      h(LocaleHarness),
+    ),
+  );
+
+  // Initially renders in English.
+  assert.ok(document.querySelector('[aria-label="Switch profile, current profile Personal"]'));
+
+  // Switch dynamically to zh-CN.
+  await act(async () => {
+    switchLocale?.("zh-CN");
+  });
+  await flush();
+
+  const trigger = document.querySelector('[aria-label="切换配置文件，当前配置文件 Personal"]');
+  assert.ok(trigger, "switcher aria-label is translated to zh-CN");
+  assert.equal(trigger.getAttribute("title"), "配置文件 · Personal");
+
+  await click(trigger);
+  const items = [...document.querySelectorAll('[role="menuitem"]')];
+  const menuText = items.map((el) => el.textContent ?? "").join("\n");
+  assert.match(menuText, /当前/);
+  assert.match(menuText, /离线/);
+  assert.match(menuText, /添加配置文件/);
+  assert.match(menuText, /管理配置文件/);
+  assert.ok(document.querySelector('[data-status="online"][aria-label="在线"]'));
+  assert.ok(document.querySelector('[data-status="attention"][aria-label="需要关注"]'));
+  assert.ok(document.querySelector('[data-status="offline"][aria-label="离线"]'));
+
+  // Open Manage profiles modal and verify all localized statuses and actions.
+  await click(items.find((el) => el.textContent?.includes("管理配置文件")));
+  const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+  assert.match(dialogText, /管理配置文件/);
+  assert.match(dialogText, /检查连接/);
+  assert.match(dialogText, /当前配置文件/);
+  assert.match(dialogText, /打开 T3 Code/);
+  assert.match(dialogText, /新标签页/);
+  assert.match(dialogText, /重启/);
+  assert.match(dialogText, /更新令牌/);
+  assert.match(dialogText, /启动时显示/);
+  assert.match(dialogText, /添加配置文件/);
+  assert.match(dialogText, /已连接/);
+  assert.match(dialogText, /令牌被拒绝/);
+  assert.match(dialogText, /离线/);
+  assert.match(dialogText, /环境已更改/);
+  assert.match(dialogText, /已归档/);
+  assert.match(dialogText, /Threebot 不可用/);
+  assert.match(dialogText, /5 秒后重试/);
+
+  // Edit pane: localized title, back button works, form labels, color & avatar aria-labels.
+  await click(document.querySelector('button[aria-label="编辑 Work"]'));
+  const editDialog = document.querySelector('[role="dialog"]');
+  assert.match(editDialog?.textContent ?? "", /编辑配置文件/);
+  assert.match(editDialog?.textContent ?? "", /配置文件名称/);
+  assert.match(editDialog?.textContent ?? "", /配置文件颜色/);
+  assert.match(editDialog?.textContent ?? "", /配置文件头像/);
+  assert.ok(document.querySelector('input[name="profile-color"][aria-label="紫色"]'));
+  assert.ok(document.querySelector('input[name="profile-avatar"][aria-label="代码"]'));
+  assert.ok(findButton("保存"));
+  assert.ok(findButton("取消"));
+
+  // Navigate back to Manage profiles via the Cancel button, then test Delete & Archive confirmations.
+  await click(findButton("取消"));
+  assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /管理配置文件/);
+
+  await click(document.querySelector('button[aria-label="归档 Work"]'));
+  const archiveText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+  assert.match(archiveText, /归档配置文件/);
+  assert.match(archiveText, /归档 Work 后/);
+  await click(findButton("取消"));
+
+  const oldRow = [...document.querySelectorAll("li")].find((li) => li.textContent?.includes("Old"));
+  await click(findButton("删除", oldRow));
+  const deleteText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+  assert.match(deleteText, /删除配置文件/);
+  assert.match(deleteText, /确定要永久删除 Old 吗？/);
+  assert.ok(findButton("永久删除"));
+  await click(findButton("取消"));
+
+  // Add pane: localized labels while CLI commands and URL example remain untranslated.
+  await click(findButton("添加配置文件"));
+  const addDialog = document.querySelector('[role="dialog"]');
+  const addText = addDialog?.textContent ?? "";
+  assert.match(addText, /T3 Code URL/);
+  assert.match(addText, /T3 Code 访问令牌/);
+  assert.match(addText, /设置独立的 T3 环境/);
+  assert.match(addText, /t3 serve --base-dir "\$HOME\/\.t3-extra" --host 127\.0\.0\.1 --port 4773 --no-browser/);
+  assert.match(addText, /t3 auth session issue --base-dir "\$HOME\/\.t3-extra" --ttl 365d --token-only/);
+  assert.equal(inputByLabel("T3 Code URL")?.getAttribute("placeholder"), "http://127.0.0.1:4773");
 });

@@ -15,7 +15,7 @@
 <meta property="og:description" content="Automate recurring Bot work on top of T3 Code&#39;s scheduler — with natural-language schedules, quiet (pass) runs, Fallback Model Chains, Zero-Token Gate Scripts, persistent progress notes, and inline editing." />
 <meta property="og:type" content="article" />
 <meta property="og:url" content="https://threebot.dev/docs/routines/" />
-<meta property="og:image" content="https://threebot.dev/welcome/img/og.png" />
+<meta property="og:image" content="https://threebot.dev/welcome/img/og.png?v=2" />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
 <link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />
@@ -156,9 +156,10 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
     <a href="#natural-language-schedules">Natural-Language Schedules</a>
     <a href="#quiet-pass-runs">Quiet (pass) Runs</a>
     <a href="#fallback-model-chains">Fallback Model Chains</a>
-    <a href="#zero-token-gate-scripts-t3-gate-state-file">Zero-Token Gate Scripts (T3_GATE_STATE_FILE)</a>
+    <a href="#zero-token-gate-scripts">Zero-Token Gate Scripts</a>
     <a class="sub" href="#how-the-gate-contract-works">How the Gate Contract Works</a>
-    <a class="sub" href="#example-stateful-rss-api-change-gate">Example: Stateful RSS / API Change Gate</a>
+    <a class="sub" href="#example-stateless-git-change-check">Example: Stateless Git Change Check</a>
+    <a class="sub" href="#example-stateful-release-api-change-gate">Example: Stateful Release / API Change Gate</a>
     <a href="#progress-notes">Progress Notes</a>
     <a href="#inline-editing-alerts-run-history">Inline Editing, Alerts &amp; Run History</a>
     <div class="toc-sep"></div>
@@ -206,15 +207,17 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
 <h2 id="fallback-model-chains">Fallback Model Chains</h2>
 <p>Long-running schedules shouldn&#39;t break just because one provider hits a rate limit, quota cap, or outage.</p>
 <ul><li>Configure a <strong>Fallback Model Chain</strong> per routine in <strong>Bot Details → Routines</strong> with up to <strong>6 models</strong> across up to <strong>3 provider families</strong> (for example: Claude → Codex → Gemini via Antigravity → local Ollama).</li><li>When a run fails due to a transient provider error, rate limit, or usage cap, the runner advances down the chain to the next available model and records which model executed the run.</li><li><strong>Consecutive failure recovery:</strong> If a routine accumulates three or more consecutive observed failures (<code>consecutiveObservedFailures</code>), <strong>Bot Details → Routines</strong> surfaces a recovery card showing the latest error with quick actions: <strong>Try another model</strong> (updates the model without triggering an immediate run), <strong>View history</strong>, <strong>Open conversation</strong>, and <strong>Run now</strong>.</li></ul>
-<h2 id="zero-token-gate-scripts-t3-gate-state-file">Zero-Token Gate Scripts (<code>T3_GATE_STATE_FILE</code>)</h2>
-<p>A <strong>Zero-Token Gate Script</strong> runs a fast local command <em>before</em> waking up an AI model. If nothing has changed, the run exits early and spends <strong>zero tokens</strong>.</p>
+<h2 id="zero-token-gate-scripts">Zero-Token Gate Scripts</h2>
+<p>A <strong>Zero-Token Gate Script</strong> runs a fast local shell command <em>before</em> waking up an AI model on timed scheduled runs. If nothing has changed, the run exits early and spends <strong>zero tokens</strong>.</p>
 <h3 id="how-the-gate-contract-works">How the Gate Contract Works</h3>
-<ol><li>Threebot/T3 executes your gate command on the schedule tick with a persistent per-routine state path exported in <strong><code>T3_GATE_STATE_FILE</code></strong>.</li><li><strong>Proceed (wake the Bot):</strong> Exit <code>0</code> when work needs to happen. Anything printed to <code>stdout</code> is passed to the routine as fresh context so the Bot does not have to re-run the same check.</li><li><strong>Skip (zero tokens):</strong> Exit non-zero (quiet skip) when there is nothing new. No model session is started and no tokens are consumed.</li></ol>
-<h3 id="example-stateful-rss-api-change-gate">Example: Stateful RSS / API Change Gate</h3>
-<pre><code class="language-sh">#!/bin/sh
-set -eu
-
-STATE_FILE=&quot;${T3_GATE_STATE_FILE:?T3_GATE_STATE_FILE is required}&quot;
+<ol><li>Before a timed scheduled run, T3 Code executes your gate script via <code>/bin/sh -c &lt;script&gt;</code> (<code>cmd.exe /d /s /c &lt;script&gt;</code> on Windows) in the routine&#39;s bound thread worktree (falling back to the project root), with a fixed <strong>60-second timeout</strong>.</li><li><strong>Proceed (wake the Bot):</strong> Exit <code>0</code> when work needs to happen. T3 starts the routine normally; stdout from the gate script is <strong>not</strong> injected into the prompt.</li><li><strong>Skip (zero tokens):</strong> Exit with <strong>any non-zero code</strong> when there is nothing new. No model session is started, no tokens are consumed, and T3 reschedules for the next slot.</li><li><strong>Timeout or launch error (fails closed):</strong> If the command times out after 60 seconds or cannot spawn, T3 records the error on the routine and reschedules <strong>without</strong> waking the model.</li><li><strong>Timed runs only:</strong> Manual <strong>Test</strong> / <strong>Run now</strong> triggers and <strong>webhook</strong> routines bypass the gate script (webhook routines do not expose a gate script field). Requires T3 Code with <code>scheduledTaskGateScripts</code> capability.</li></ol>
+<h3 id="example-stateless-git-change-check">Example: Stateless Git Change Check</h3>
+<pre><code class="language-sh">test -n &quot;$(git status --porcelain)&quot;</code></pre>
+<h3 id="example-stateful-release-api-change-gate">Example: Stateful Release / API Change Gate</h3>
+<p>T3 does not export a special state-file environment variable — if a gate needs to remember a cursor between runs, store it in a local file inside the Bot or project folder (for example <code>.bot/gate-release-etag</code>):</p>
+<pre><code class="language-sh">set -eu
+mkdir -p .bot
+STATE_FILE=&quot;.bot/gate-release-etag&quot;
 PREV_ETAG=&quot;&quot;
 [ -f &quot;$STATE_FILE&quot; ] &amp;&amp; PREV_ETAG=&quot;$(cat &quot;$STATE_FILE&quot;)&quot;
 
@@ -227,9 +230,8 @@ if [ -n &quot;$NEW_ETAG&quot; ] &amp;&amp; [ &quot;$NEW_ETAG&quot; = &quot;$PREV
 fi
 
 printf &#39;%s\n&#39; &quot;$NEW_ETAG&quot; &gt; &quot;$STATE_FILE&quot;
-printf &#39;New release detected (ETag %s). Fetch release notes and summarize changes.\n&#39; &quot;$NEW_ETAG&quot;
 exit 0</code></pre>
-<p>Keep gate scripts fast, read-only toward external systems, and secret-free (read API tokens via Vault or environment configuration, never hardcode credentials in the script).</p>
+<p>Keep gate scripts fast (well under the 60-second limit), read-only toward external systems, and secret-free (never hardcode credentials in the script).</p>
 <h2 id="progress-notes">Progress Notes</h2>
 <p>Because routines commonly start in fresh sessions (<code>freshSession</code>), multi-part workflows keep one compact progress note per routine in the Bot&#39;s folder (<code>.bot/routines/&lt;safe-id&gt;.md</code>):</p>
 <ul><li><strong>Bot tools (<code>bot</code> MCP server):</strong><div class="sub-item">• <code>routine_progress_read</code> — read the current checkpoint at the start of a run.</div><div class="sub-item">• <code>routine_progress_save</code> — replace the entire note with the updated position (passing <code>&quot;&quot;</code> clears it).</div></li><li><strong>Guardrails:</strong> Capped at <strong>8 KB</strong> (~2,000 tokens), stripped/rejected if it contains control characters or secrets (passwords, keys, tokens belong in the Vault), and strictly scoped to the owning Bot&#39;s folder.</li><li><strong>Best practice:</strong> Store a cursor/position (<em>&quot;Triaged issues up to #264; #261 waiting on CI&quot;</em>), not a full history log — every run&#39;s report already stays in chat and routine history.</li><li><strong>Inspect &amp; clear in the UI:</strong> View or clear a routine&#39;s progress note directly in <strong>Bot Details → Routines</strong> (backed by <code>GET</code> and <code>DELETE /api/bots/&lt;slug&gt;/routines/&lt;id&gt;/progress</code>, with optimistic conflict protection if a run just updated it).</li></ul>

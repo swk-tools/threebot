@@ -4,55 +4,78 @@ import { ArrowLeft, ChevronRight } from "lucide-react";
 import { botReferenceKey, selectThread, useApp } from "../store";
 import { isSettled } from "../store/botsSlice";
 import { readThreadGroupsSetting } from "../store/threadsSlice";
-import { timeAgo } from "../lib/projects";
 import { threadTarget } from "../lib/t3";
 import { groupedList, placeDifferences, placeOf } from "../lib/threadGroups";
 import type { ThreadGroup } from "../lib/types";
-import { WORK_DAY, type WorkRow } from "../lib/workOverview";
+import { WORK_DAY, type WorkRow, type WorkState } from "../lib/workOverview";
 import { Avatar } from "./Avatar";
 import { useWorkRows } from "./useWorkOverview";
 import { PendingThreadCards } from "./RunControls";
 import { ThreadGroupHeading, ThreadPlaceDetail } from "./ThreadGroupHeading";
+import { useFormat, useT, type Formatters, type MessageKey, type TranslateFn } from "../i18n";
 
 const groups = [
-  { id: "needs", label: "Needs you" },
-  { id: "working", label: "Working" },
-  { id: "done", label: "Done" },
-] as const;
+  { id: "needs", labelKey: "nav.needsYou" },
+  { id: "working", labelKey: "common.working" },
+  { id: "done", labelKey: "common.done" },
+] as const satisfies ReadonlyArray<{ id: "needs" | "working" | "done"; labelKey: MessageKey }>;
 type Filter = "all" | (typeof groups)[number]["id"];
-const filters: { id: Filter; label: string }[] = [{ id: "all", label: "All" }, ...groups];
+const filters: { id: Filter; labelKey: MessageKey }[] = [{ id: "all", labelKey: "common.all" }, ...groups];
 const step = (key: string) => key === "j" || key === "ArrowDown" ? 1 : key === "k" || key === "ArrowUp" ? -1 : 0;
 
-function elapsed(at: string, now: number) {
+const STATUS_KEY: Record<WorkState["status"], MessageKey> = {
+  "Needs you": "nav.needsYou",
+  Failed: "common.failed",
+  Working: "common.working",
+  Completed: "common.completed",
+  Cancelled: "common.cancelled",
+};
+
+function formatTimeAgo(iso: string, now: number, t: TranslateFn, format: Formatters) {
+  const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (seconds < 45) return t("projects.timeAgo.justNow");
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return t("projects.timeAgo.minutes", { count: minutes });
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return t("projects.timeAgo.hours", { count: hours });
+  const days = Math.round(hours / 24);
+  if (days < 7) return t("projects.timeAgo.days", { count: days });
+  return format.formatDate(iso, { month: "short", day: "numeric" });
+}
+
+function elapsed(at: string, now: number, t: TranslateFn) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
   if (!Number.isFinite(minutes)) return null;
-  if (minutes === 0) return "<1m";
+  if (minutes === 0) return t("work.elapsed.underMinute");
   const hours = Math.floor(minutes / 60);
-  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+  return hours ? t("work.elapsed.hoursMinutes", { hours, minutes: minutes % 60 }) : t("work.elapsed.minutes", { minutes });
 }
 
 /** A T3 thread group's rows in one section. Each row shows only what differs from its siblings. */
 function WorkGroup({ group, rows, now }: { group: ThreadGroup; rows: WorkRow[]; now: number }) {
+  const t = useT();
   const threads = useApp((s) => s.threads);
   const show = placeDifferences(rows.map((row) => row.place ?? placeOf(undefined)));
   // Settle leaves a Bot's own conversation open.
   const settle = rows.filter((row) => threadTarget(row.id).threadId !== row.bot.mainThreadId && !isSettled(threads[row.id])).map((row) => row.id);
   return <li data-work-group={group.id} className="min-w-0 border-b border-line last:border-b-0">
     <ThreadGroupHeading group={group} rows={rows.map((row) => ({ key: row.id, title: row.title }))} settle={settle} />
-    <ul aria-label={`Group ${group.name}`} className="ml-3.5 min-w-0 border-l border-line pl-1">
+    <ul aria-label={t("work.groupAria", { name: group.name })} className="ml-3.5 min-w-0 border-l border-line pl-1">
       {rows.map((row) => <WorkItem key={row.id} row={row} now={now} place={row.place && <ThreadPlaceDetail place={row.place} show={show} />} />)}
     </ul>
   </li>;
 }
 
 function WorkItem({ row, now, place }: { row: WorkRow; now: number; place?: ReactNode }) {
+  const t = useT();
+  const format = useFormat();
   const { bot, id, title, status, at } = row;
   const target = threadTarget(id);
   const route = new URLSearchParams({ bot: botReferenceKey(bot), thread: target.threadId });
   if (target.environmentId) route.set("environment", target.environmentId);
   const threadLink = `/api/thread-link?environmentId=${encodeURIComponent(target.environmentId ?? "")}&threadId=${encodeURIComponent(target.threadId)}`;
   const href = row.inApp ? `?${route}` : threadLink;
-  const detail = row.group === "working" && at ? elapsed(at, now) : row.group === "done" || row.status === "Failed" ? timeAgo(row.at, now) : null;
+  const detail = row.group === "working" && at ? elapsed(at, now, t) : row.group === "done" || row.status === "Failed" ? formatTimeAgo(row.at, now, t, format) : null;
   return <li className="min-w-0 border-b border-line last:border-b-0">
     <a href={href} target={row.inApp ? undefined : "_blank"} rel={row.inApp ? undefined : "noreferrer"} data-work-row className="flex min-h-14 min-w-0 items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent" onClick={(event) => {
       if (row.inApp && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -68,7 +91,7 @@ function WorkItem({ row, now, place }: { row: WorkRow; now: number; place?: Reac
           : <span className="block truncate text-[12.5px] leading-[18px] text-muted">{bot.name}</span>}
       </span>
       <span className="flex shrink-0 flex-col items-end text-[12px]">
-        <span className={clsx(status === "Needs you" ? "text-attention" : status === "Failed" ? "text-danger" : status === "Completed" ? "text-success" : "text-muted")}>{status}</span>
+        <span className={clsx(status === "Needs you" ? "text-attention" : status === "Failed" ? "text-danger" : status === "Completed" ? "text-success" : "text-muted")}>{t(STATUS_KEY[status])}</span>
         {detail && <time dateTime={at ?? undefined} className="tabular-nums text-muted">{detail}</time>}
       </span>
       <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-muted" />
@@ -76,11 +99,12 @@ function WorkItem({ row, now, place }: { row: WorkRow; now: number; place?: Reac
     {row.group === "needs" && row.request && (row.request.kind === "inline"
       ? <PendingThreadCards bot={bot} threadId={id} requestId={row.request.id} />
       : <a className="mx-3 mb-2 inline-flex min-h-10 items-center text-[13px] text-accent underline" target="_blank" rel="noreferrer"
-          href={`${threadLink}&handoff=t3`}>Respond in T3 Code</a>)}
+          href={`${threadLink}&handoff=t3`}>{t("nav.workRespondInT3")}</a>)}
   </li>;
 }
 
 export function WorkPage({ onBack }: { onBack?: () => void }) {
+  const t = useT();
   const rows = useWorkRows();
   const [now, setNow] = useState(Date.now);
   const [filter, setFilter] = useState<Filter>("all");
@@ -116,23 +140,23 @@ export function WorkPage({ onBack }: { onBack?: () => void }) {
   const shown = groups.filter(({ id }) => filter === "all" || filter === id);
   return <div className="flex min-w-0 flex-1 flex-col">
     <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 sm:px-6">
-      {onBack && <button className="grid size-10 place-items-center rounded-full hover:bg-hover" aria-label="Back" onClick={onBack}><ArrowLeft size={20} aria-hidden="true" /></button>}
-      <h1 className="text-[20px] font-medium">Work</h1>
+      {onBack && <button className="grid size-10 place-items-center rounded-full hover:bg-hover" aria-label={t("common.back")} onClick={onBack}><ArrowLeft size={20} aria-hidden="true" /></button>}
+      <h1 className="text-[20px] font-medium">{t("nav.work")}</h1>
     </header>
     <div ref={list} aria-keyshortcuts="j k ArrowDown ArrowUp" className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-8 sm:px-6 sm:pt-6">
       <div className="mx-auto flex max-w-[720px] flex-col gap-5">
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
-          {filters.map(({ id, label }) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("work.filterAria")}>
+          {filters.map(({ id, labelKey }) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
             className={clsx("rounded-full px-3 py-1 text-[13px]", filter === id ? "bg-pill text-pill-fg" : "bg-hover text-muted")}>
-            {label} <span className="tabular-nums opacity-70">{count(id)}</span>
+            {t(labelKey)} <span className="tabular-nums opacity-70">{count(id)}</span>
           </button>)}
         </div>
-        {!shown.some(({ id }) => count(id)) && <p className="px-1 text-[13.5px] text-muted">{filter === "needs" ? "Nothing needs you." : "No work to show."}</p>}
-        {shown.map(({ id, label }) => {
+        {!shown.some(({ id }) => count(id)) && <p className="px-1 text-[13.5px] text-muted">{filter === "needs" ? t("nav.needsYouSummary", { count: 0 }) : t("nav.workEmpty")}</p>}
+        {shown.map(({ id, labelKey }) => {
           const items = visible.filter((row) => row.group === id);
           if (!items.length) return null;
           return <section key={id} aria-labelledby={`work-${id}`}>
-            <h2 id={`work-${id}`} className={clsx("mb-2 px-1 text-[13.5px] font-medium", filter !== "all" && "sr-only")}>{label}</h2>
+            <h2 id={`work-${id}`} className={clsx("mb-2 px-1 text-[13.5px] font-medium", filter !== "all" && "sr-only")}>{t(labelKey)}</h2>
             <ul className="rounded-2xl border border-line bg-card p-1">
               {groupedList(items, (row) => row.threadGroup ?? null).map((entry) => entry.kind === "row"
                 ? <WorkItem key={entry.row.id} row={entry.row} now={now} />

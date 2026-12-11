@@ -16,6 +16,8 @@ import { RoutineDetail, RoutineRow } from "./details/DetailsRoutinesTab";
 import { DetailsMemoryTab } from "./details/DetailsMemoryTab";
 import { DetailsInstructionsTab } from "./details/DetailsInstructionsTab";
 import { DetailsLibraryTab } from "./details/DetailsLibraryTab";
+import { GrokBotDetailsPanel } from "./details/GrokBotDetailsPanel";
+import { useGrokBotUi } from "../lib/useUiStyle";
 import { useT } from "../i18n";
 
 export { scheduleText } from "../lib/routines";
@@ -36,6 +38,7 @@ const DETAILS_TABS = [
 
 export function Details({ bot, threadId }: { bot: Bot; threadId: string | null }) {
   const t = useT();
+  const grokBotUi = useGrokBotUi();
   const threads = useApp((s) => s.threads);
   useApp((s) => s.threadData);
   const width = useApp((s) => s.detailsWidth);
@@ -155,7 +158,7 @@ export function Details({ bot, threadId }: { bot: Bot; threadId: string | null }
     if (!showSkills) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (document.querySelector("[data-bot-modal]")) return;
+      if (document.querySelector("[data-bot-modal], [data-skills-confirm]")) return;
       if (document.activeElement?.closest?.("[role='dialog']")) return;
       // Marked as used in capture phase, so the app's double-Esc Stop (registered earlier in bubble phase) never arms on it.
       event.preventDefault();
@@ -166,12 +169,40 @@ export function Details({ bot, threadId }: { bot: Bot; threadId: string | null }
     return () => window.removeEventListener("keydown", onKey, true);
   }, [showSkills]);
 
+  const closePanel = () => {
+    const hide = () => setDetailsOpen(false);
+    if (openRoutine && leaveRoutine.current) leaveRoutine.current(hide);
+    else hide();
+  };
+
   return (
     <aside ref={drawer} className={clsx("bot-details flex h-full shrink-0 flex-col border-l border-line bg-details", (showRoutines || openRoutine) && "routine-page")} style={{ width }} aria-label={t("bots.details.aria")}>
+      {grokBotUi && !openRoutine && !showSkills ? (
+        <GrokBotDetailsPanel
+          bot={bot}
+          threadId={threadId}
+          archived={archived}
+          identity={identity}
+          tasks={tasks}
+          editing={editing}
+          draft={draft}
+          onStartEditName={() => { setEditing("name"); setDraft(bot.name); }}
+          onDraftChange={setDraft}
+          onCommitEdit={commit}
+          onOpenAvatar={() => setPicker(true)}
+          onOpenSkills={openSkills}
+          onOpenRoutine={setRoutine}
+          onCreateRoutine={() => routineChat("Set up a routine")}
+          onClose={closePanel}
+          desktopSkillsRef={desktopSkills}
+          mobileSkillsRef={mobileSkills}
+        />
+      ) : (
+        <>
       <div className="details-header flex h-[52px] shrink-0 items-center justify-end px-3">
         <IconButton onClick={() => { if (openRoutine) { const go = () => setRoutine(null); if (leaveRoutine.current) leaveRoutine.current(go); else go(); return; } if (showSkills) { backToDetails(); return; } if (tab !== "details" || showRoutines) { useApp.setState({ detailsTab: "details" }); setShowRoutines(false); } else setDetailsOpen(false); }} title={t("common.back")} aria-label={t("common.back")} className="details-back mr-auto hidden"><ChevronLeft size={20} /></IconButton>
         <span className="details-page-title hidden flex-1 text-center text-[17px] font-medium">{openRoutine ? t("bots.routines.singular") : tab === "library" ? t("bots.tabs.library") : tab === "computer" ? t("bots.tabs.computer") : tab === "memory" ? t("bots.tabs.memory") : tab === "instructions" ? t("bots.tabs.instructions") : showSkills ? t("bots.skills.title") : showRoutines ? t("bots.routines.title") : ""}</span>
-        <IconButton onClick={() => { const hide = () => setDetailsOpen(false); if (openRoutine && leaveRoutine.current) leaveRoutine.current(hide); else hide(); }} title={t("common.hideDetails")} className="details-close"><ChevronsRight size={16} /></IconButton>
+        <IconButton onClick={closePanel} title={t("common.hideDetails")} className="details-close"><ChevronsRight size={16} /></IconButton>
       </div>
       {openRoutine ? (
         <RoutineDetail key={`routine-detail:${openRoutine.id}`} bot={bot} task={openRoutine} onBack={() => setRoutine(null)} onEdit={() => routineChat(`Edit your routine: ${openRoutine.title}`)} leaveRef={leaveRoutine} />
@@ -250,6 +281,8 @@ export function Details({ bot, threadId }: { bot: Bot; threadId: string | null }
             {tab === "memory" && <DetailsMemoryTab bot={bot} />}
           </div>
         </div>
+      )}
+        </>
       )}
       {picker && <AvatarDialog key={bot.slug} bot={bot} onClose={() => setPicker(false)} />}
     </aside>

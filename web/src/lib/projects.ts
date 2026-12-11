@@ -1,6 +1,8 @@
 // The Projects board in the browser: one snapshot, then a live stream of every change made by
 // the user (on any device) or by a Bot. Saves are sent to the gateway and confirmed by the stream.
 import { create } from "zustand";
+// Types only: the React i18n runtime is injected by callers, so this module stays usable without a provider.
+import type { Formatters, MessageKey, TranslateFn } from "../i18n";
 
 export const KINDS = ["project", "task", "machine", "service", "repo", "note", "link"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -21,6 +23,31 @@ export const STATUS_LABEL: Record<string, string> = {
   running: "Running", stopped: "Stopped", failing: "Failing", archived: "Archived",
 };
 export const PRIORITIES = ["high", "normal", "low"] as const;
+
+/** Translated counterparts of KIND_LABEL, for the callers that pass a translator. */
+const KIND_KEYS: Record<Kind, MessageKey> = {
+  project: "projects.kind.project",
+  task: "projects.kind.task",
+  machine: "projects.kind.machine",
+  service: "projects.kind.service",
+  repo: "projects.kind.repo",
+  note: "projects.kind.note",
+  link: "projects.kind.link",
+};
+
+const ACTIVITY_KEYS: Record<Activity["action"], MessageKey> = {
+  created: "projects.activity.created",
+  updated: "projects.activity.updated",
+  completed: "projects.activity.completed",
+  archived: "projects.activity.archived",
+  restored: "projects.activity.restored",
+  deleted: "projects.activity.deleted",
+};
+
+/** Format a date with the page's locale when it has one, and with the runtime default when it does not. */
+function localeDate(value: Date | string, options: Intl.DateTimeFormatOptions, format?: Formatters): string {
+  return format ? format.formatDate(value, options) : new Date(value).toLocaleDateString([], options);
+}
 
 export type Actor = { type: "user" } | { type: "bot"; name?: string; slug?: string };
 export type BoardLink =
@@ -96,7 +123,10 @@ export const boardApi = {
   remove: (ids: string[]) => request<{ version: number; removed: string[] }>("/api/projects/delete", { method: "POST", body: JSON.stringify({ ids }) }),
 };
 
-export const actorName = (actor: Actor | undefined) => (!actor || actor.type === "user" ? "You" : actor.name || actor.slug || "A Bot");
+export const actorName = (actor: Actor | undefined, t?: TranslateFn) => {
+  if (!actor || actor.type === "user") return t ? t("common.you") : "You";
+  return actor.name || actor.slug || (t ? t("projects.aBot") : "A Bot");
+};
 
 const FLASH_MS = 2600;
 function flash(ids: string[], who: string) {
@@ -130,8 +160,9 @@ async function reload() {
       // A server whose version went back (a restart, a restored file) still wins after a few tries.
       for (let tries = 1; snap.version < get().version && tries < 3; tries++) snap = await boardApi.snapshot();
       set({ status: "ready", error: null, version: snap.version, items: Object.fromEntries(snap.items.map((item) => [item.id, item])), activity: snap.activity });
-    } catch (error) {
-      if (get().status !== "ready") set({ status: "error", error: error instanceof Error ? error.message : "Couldn't load the board" });
+    } catch {
+      // No message here: the page says "Couldn't load the board." in the user's own language.
+      if (get().status !== "ready") set({ status: "error", error: null });
     }
   })().finally(() => { loading = null; });
   return loading;
@@ -211,10 +242,14 @@ export function inArea(item: BoardItem, area: string | null, items: Record<strin
   return false;
 }
 
-export function matchesSearch(item: BoardItem, query: string) {
+/**
+ * Match a search query against an item. `extraTerms` carries the page's translated kind, status and
+ * priority words, so a search for "机器" or "High" finds what the row shows in that language.
+ */
+export function matchesSearch(item: BoardItem, query: string, extraTerms: readonly string[] = []) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = [item.title, item.body, item.area, item.status, KIND_LABEL[item.kind], ...(item.fields.tags ?? []), item.fields.url, item.fields.path, item.fields.host, item.fields.branch].filter(Boolean).join(" ").toLowerCase();
+  const hay = [item.title, item.body, item.area, item.status, KIND_LABEL[item.kind], ...(item.fields.tags ?? []), item.fields.url, item.fields.path, item.fields.host, item.fields.branch, ...extraTerms].filter(Boolean).join(" ").toLowerCase();
   return words.every((word) => hay.includes(word));
 }
 
@@ -237,28 +272,52 @@ export function today(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-export function dueLabel(due: string | undefined, now = new Date()) {
+/** A due date as a short label. With a translator it speaks the page's language; without one, English. */
+export function dueLabel(due: string | undefined, now: Date = new Date(), t?: TranslateFn, format?: Formatters) {
   if (!due) return null;
-  const t = today(now);
-  const days = Math.round((Date.parse(`${due}T00:00:00`) - Date.parse(`${t}T00:00:00`)) / 86_400_000);
+  const tDay = today(now);
+  const days = Math.round((Date.parse(`${due}T00:00:00`) - Date.parse(`${tDay}T00:00:00`)) / 86_400_000);
   const tone = days < 0 ? "late" : days <= 1 ? "soon" : "later";
-  const text = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days === -1 ? "Yesterday" : days < 0 ? `${-days} days late` : days < 7 ? new Date(`${due}T00:00:00`).toLocaleDateString([], { weekday: "long" }) : new Date(`${due}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
+  if (t) {
+    const text = days === 0
+      ? t("common.today")
+      : days === 1
+        ? t("projects.due.tomorrow")
+        : days === -1
+          ? t("common.yesterday")
+          : days < 0
+            ? t("projects.due.daysLate", { count: -days })
+            : days < 7
+              ? localeDate(`${due}T00:00:00`, { weekday: "long" }, format)
+              : localeDate(`${due}T00:00:00`, { month: "short", day: "numeric" }, format);
+    return { text, tone } as const;
+  }
+  const text = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days === -1 ? "Yesterday" : days < 0 ? `${-days} days late` : days < 7 ? localeDate(`${due}T00:00:00`, { weekday: "long" }, format) : localeDate(`${due}T00:00:00`, { month: "short", day: "numeric" }, format);
   return { text, tone } as const;
 }
 
-export function timeAgo(iso: string, now = Date.now()) {
+/** How long ago, in words. With a translator it speaks the page's language; without one, English. */
+export function timeAgo(iso: string, now: number = Date.now(), t?: TranslateFn, format?: Formatters) {
   const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
-  if (seconds < 45) return "just now";
+  if (seconds < 45) return t ? t("projects.timeAgo.justNow") : "just now";
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60) return t ? t("projects.timeAgo.minutes", { count: minutes }) : `${minutes}m ago`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return t ? t("projects.timeAgo.hours", { count: hours }) : `${hours}h ago`;
   const days = Math.round(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+  if (days < 7) return t ? t("projects.timeAgo.days", { count: days }) : `${days}d ago`;
+  return localeDate(iso, { month: "short", day: "numeric" }, format);
 }
 
-export function activityText(entry: Activity) {
+/** One line from the board's history. With a translator it speaks the page's language; without one, English. */
+export function activityText(entry: Activity, t?: TranslateFn) {
+  if (t) {
+    return t(ACTIVITY_KEYS[entry.action], {
+      actor: actorName(entry.actor, t),
+      kind: t(KIND_KEYS[entry.kind]).toLowerCase(),
+      title: entry.title,
+    });
+  }
   const verb = { created: "added", updated: "changed", completed: "finished", archived: "archived", restored: "restored", deleted: "deleted" }[entry.action];
   return `${actorName(entry.actor)} ${verb} ${entry.kind === "task" ? "to-do" : KIND_LABEL[entry.kind].toLowerCase()} “${entry.title}”`;
 }
@@ -282,7 +341,11 @@ export function parseItemLink(href: string, origin = typeof location === "undefi
 }
 
 /** A message a Bot can act on, pointing at the item by link. */
-export function askAboutText(item: BoardItem) {
+export function askAboutText(item: BoardItem, t?: TranslateFn) {
+  if (t) {
+    const thing = t(KIND_KEYS[item.kind]).toLowerCase();
+    return t("projects.askAbout", { what: t("projects.askAboutThis", { thing }), title: item.title, url: itemUrl(item.id) });
+  }
   const what = item.kind === "task" ? "this to-do" : `this ${KIND_LABEL[item.kind].toLowerCase()}`;
   return `About ${what}: [${item.title}](${itemUrl(item.id)}) `;
 }
@@ -294,3 +357,8 @@ export const SETUP_REQUEST = [
   "- Link the threads that belong to each project.",
   "Tell me what you added and what you couldn't work out.",
 ].join("\n");
+
+/** The setup request a Bot receives, in the page's language when it has one. */
+export function setupRequestText(t?: TranslateFn): string {
+  return t ? t("projects.setupRequest") : SETUP_REQUEST;
+}

@@ -29,6 +29,8 @@ const bundle = await buildOnce({
     load: (id) => id === "\0turn-recovery" ? `
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
+      export { I18nProvider } from ${JSON.stringify(join(src, "i18n/index.tsx"))};
+      export { default as zhCN } from ${JSON.stringify(join(src, "../../shared/i18n/locales/zh-CN.mts"))};
       export * from ${JSON.stringify(join(src, "components/TurnRecovery.tsx"))};` : undefined,
   }],
   ssr: { noExternal: true },
@@ -43,6 +45,8 @@ const {
   createElement: h,
   act,
   createRoot,
+  I18nProvider,
+  zhCN,
   EmptyTurnCard,
   OutputVerificationBar,
   isEmptyCompletedTurn,
@@ -247,5 +251,40 @@ test("OutputVerificationBar shows verified files, flags missing files, and invok
     assert.match(allGood.container.textContent ?? "", /1 file verified/);
   } finally {
     await allGood.unmount();
+  }
+});
+
+test("EmptyTurnCard and OutputVerificationBar render localized zh-CN strings", async () => {
+  const view = await render(
+    h(
+      I18nProvider,
+      { initialLocale: "zh-CN", persist: false, syncDocument: false, loaders: { "zh-CN": async () => zhCN } },
+      h(
+        "div",
+        null,
+        h(EmptyTurnCard, { runId: "run-zh-1", onRetry: () => {} }),
+        h(OutputVerificationBar, {
+          files: [
+            { path: "a.txt", exists: true, size: 100, action: "created" },
+            { path: "b.txt", exists: false, size: 0 },
+          ],
+          onRedo: () => {},
+        }),
+      ),
+    ),
+  );
+  try {
+    await act(async () => { await Promise.resolve(); });
+    const card = view.container.querySelector("[data-empty-turn-card]")!;
+    assert.match(card.textContent ?? "", /返回了空响应/);
+    assert.equal(card.querySelector("[data-empty-turn-retry]")!.textContent, "再试一次");
+    const bar = view.container.querySelector("[data-output-verification]")!;
+    assert.match(bar.textContent ?? "", /我的操作/);
+    assert.match(bar.textContent ?? "", /1 个已验证 · 1 个缺失/);
+    assert.match(bar.textContent ?? "", /已创建/);
+    assert.match(bar.textContent ?? "", /缺失/);
+    assert.equal(bar.querySelector("[data-output-redo]")!.textContent, "重做");
+  } finally {
+    await view.unmount();
   }
 });

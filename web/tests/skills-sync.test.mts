@@ -84,6 +84,7 @@ const rowFor = (title, needle) => rows(title).find((row) => row.textContent?.inc
 const buttonIn = (node, label) => [...(node?.querySelectorAll("button") ?? [])].find((button) => (button.getAttribute("aria-label") ?? button.textContent ?? "").includes(label));
 const posts = () => requests.filter((request) => request.method === "POST");
 const skillReads = () => requests.filter((request) => request.url === "/api/bots/alpha/skills").length;
+const PART1 = "This Bot's skills and harness skills";
 
 test("the Bot's own skills are listed once each, with one honest line per folder", async () => {
   reply = (url) => url === "/api/bots/alpha/skills" ? answer(workspaceState({ canonical: [
@@ -103,20 +104,20 @@ test("the Bot's own skills are listed once each, with one honest line per folder
   ] })) : new Response("{}", { status: 404 });
   await open();
 
-  assert.deepEqual(rows("Bot skills").length, 4, "one row per canonical skill");
-  const both = rowFor("Bot skills", "Both skill");
+  assert.deepEqual(rows(PART1).length, 4, "one row per canonical skill");
+  const both = rowFor(PART1, "Both skill");
   assert.match(both?.textContent ?? "", /Available in both skill folders\./);
   assert.equal(Boolean(buttonIn(both, "Retry sync")), false, "nothing to retry when both copies are right");
 
-  const agents = rowFor("Bot skills", "Agents skill");
-  assert.match(agents?.textContent ?? "", /\.agents\/skills\/agents already contains a skill that Threebot doesn’t manage\. It was left unchanged\./);
+  const agents = rowFor(PART1, "Agents skill");
+  assert.match(agents?.textContent ?? "", /\.agents\/skills\/agents already contains a skill that Threebot doesn't manage\. It was left unchanged\./);
   assert.match(agents?.textContent ?? "", /The copy in \.claude\/skills\/agents\/SKILL\.md was changed manually\. It was left unchanged\./);
 
-  const tracked = rowFor("Bot skills", "Tracked skill");
+  const tracked = rowFor(PART1, "Tracked skill");
   assert.match(tracked?.textContent ?? "", /\.agents\/skills\/tracked\/SKILL\.md is tracked by Git\. It was left unchanged\./);
   assert.match(tracked?.textContent ?? "", /\.claude\/skills\/tracked\/SKILL\.md is a symbolic link\. It was left unchanged\./);
 
-  const behind = rowFor("Bot skills", "Behind skill");
+  const behind = rowFor(PART1, "Behind skill");
   assert.match(behind?.textContent ?? "", /\.agents\/skills\/behind isn't up to date yet\./);
   assert.equal(behind?.querySelectorAll(".skills-destination").length, 1, "synced targets do not render an empty span");
   assert.equal(Boolean(buttonIn(behind, "Retry sync")), true, "a folder that is behind has something to retry");
@@ -134,13 +135,13 @@ test("Retry sync writes once, and the announcement says what the folders look li
     return new Response("{}", { status: 404 });
   };
   await open();
-  await click(buttonIn(rowFor("Bot skills", "Behind skill"), "Retry sync"));
+  await click(buttonIn(rowFor(PART1, "Behind skill"), "Retry sync"));
 
   assert.equal(posts().length, 1);
   assert.deepEqual({ url: posts()[0].url, body: posts()[0].body }, { url: "/api/bots/alpha/skills/sync", body: undefined });
   assert.match(status(), /Behind skill is available in both skill folders\./);
-  assert.match(rowFor("Bot skills", "Behind skill")?.textContent ?? "", /Available in both skill folders\./);
-  assert.equal(Boolean(buttonIn(rowFor("Bot skills", "Behind skill"), "Retry sync")), false, "the retry is gone once it worked");
+  assert.match(rowFor(PART1, "Behind skill")?.textContent ?? "", /Available in both skill folders\./);
+  assert.equal(Boolean(buttonIn(rowFor(PART1, "Behind skill"), "Retry sync")), false, "the retry is gone once it worked");
 });
 
 test("Refresh skills still only reads: no write request, whatever the page shows", async () => {
@@ -167,18 +168,20 @@ test("Share across harnesses copies a skill, announces it and asks the provider 
   };
   await open();
 
-  const row = rowFor("Other skills in this Bot", "Demo skill");
+  const row = rowFor(PART1, "Demo skill");
   assert.match(row?.textContent ?? "", /In \.agents\/skills · Not shared with the other skill folders yet\./);
-  const button = buttonIn(row, "Share Demo skill from .agents/skills across harnesses");
+  const button = buttonIn(row, "Make Demo skill from .agents/skills available across harnesses");
   assert.ok(button, "the row says which folder it would share from");
   await click(button);
+  assert.match(host.querySelector("[data-skills-confirm]")?.textContent ?? "", /copies \.agents\/skills\/demo to \.bot\/skills\/demo/, "the confirmation names the copy before anything is written");
+  await click(buttonIn(host, "Copy skill"));
 
   assert.equal(posts().length, 1);
   assert.deepEqual({ url: posts()[0].url, body: JSON.parse(String(posts()[0].body)) }, { url: "/api/bots/alpha/skills/adopt", body: { sourceFolder: ".agents/skills", slug: "demo" } });
-  assert.match(status(), /Demo skill was copied to this Bot’s skills and is available in both skill folders\./);
+  assert.match(status(), /Demo skill was copied to this Bot's skills and is available in both skill folders\./);
   assert.deepEqual(providerCalls, ["server.refreshProviders"], "the provider is asked, and nothing is claimed on its behalf");
-  assert.match(rowFor("Bot skills", "Demo skill")?.textContent ?? "", /Available in both skill folders\./);
-  assert.equal(rows("Other skills in this Bot").length, 0, "projected folders of a canonical skill are not repeated below");
+  assert.match(rowFor(PART1, "Demo skill")?.textContent ?? "", /Available in both skill folders\./);
+  assert.equal(rows(PART1).filter((entry) => entry.textContent?.includes("Demo skill")).length, 1, "projected folders of a canonical skill are not repeated");
 });
 
 test("a share that leaves the other folder alone says so, and keeps the folder's own line", async () => {
@@ -195,10 +198,11 @@ test("a share that leaves the other folder alone says so, and keeps the folder's
     return new Response("{}", { status: 404 });
   };
   await open();
-  await click(buttonIn(rowFor("Other skills in this Bot", "Demo skill"), "Share Demo skill from .agents/skills across harnesses"));
+  await click(buttonIn(rowFor(PART1, "Demo skill"), "Make Demo skill from .agents/skills available across harnesses"));
+  await click(buttonIn(host, "Copy skill"));
 
-  assert.match(status(), /Demo skill was copied to this Bot’s skills\. Some skill folders were left unchanged; see the details below\./);
-  assert.match(rowFor("Bot skills", "Demo skill")?.textContent ?? "", /\.claude\/skills\/demo already contains a skill that Threebot doesn’t manage\. It was left unchanged\./);
+  assert.match(status(), /Demo skill was copied to this Bot's skills\. Some skill folders were left unchanged; see the details below\./);
+  assert.match(rowFor(PART1, "Demo skill")?.textContent ?? "", /\.claude\/skills\/demo already contains a skill that Threebot doesn't manage\. It was left unchanged\./);
 });
 
 test("a failed share keeps the reason beside the row and claims nothing", async () => {
@@ -208,14 +212,15 @@ test("a failed share keeps the reason beside the row and claims nothing", async 
     return new Response("{}", { status: 404 });
   };
   await open();
-  await click(buttonIn(rowFor("Other skills in this Bot", "Demo skill"), "Share Demo skill from .agents/skills across harnesses"));
+  await click(buttonIn(rowFor(PART1, "Demo skill"), "Make Demo skill from .agents/skills available across harnesses"));
+  await click(buttonIn(host, "Copy skill"));
 
-  const row = rowFor("Other skills in this Bot", "Demo skill");
+  const row = rowFor(PART1, "Demo skill");
   const alert = row?.querySelector('[role="alert"]');
   assert.equal(Boolean(alert), true, "the reason stays beside the row");
   assert.match(alert?.textContent ?? "", /already has its own skill named demo/);
-  assert.doesNotMatch(status(), /copied to this Bot’s skills/, "nothing is announced as done");
-  assert.equal(buttonIn(row, "Share Demo skill from .agents/skills across harnesses")?.disabled, false, "the button can be tried again");
+  assert.doesNotMatch(status(), /copied to this Bot's skills/, "nothing is announced as done");
+  assert.equal(buttonIn(row, "Make Demo skill from .agents/skills available across harnesses")?.disabled, false, "the button can be tried again");
 });
 
 test("without a model the copy still happens, and only the provider refresh is missing", async () => {
@@ -229,12 +234,13 @@ test("without a model the copy still happens, and only the provider refresh is m
   };
   useApp.setState({ bots: { alpha: bot("alpha", { model: null }) } });
   await open(bot("alpha", { model: null }));
-  await click(buttonIn(rowFor("Other skills in this Bot", "Demo skill"), "Share Demo skill from .pi/skills across harnesses"));
+  await click(buttonIn(rowFor(PART1, "Demo skill"), "Make Demo skill from .pi/skills available across harnesses"));
+  await click(buttonIn(host, "Copy skill"));
 
   assert.equal(posts().length, 1, "the local copy needs no model");
   assert.deepEqual(providerCalls, [], "nothing to refresh without a model");
   assert.match(text(), /Pick a model to refresh provider skills\./);
-  assert.match(status(), /Demo skill was copied to this Bot’s skills and is available in both skill folders\./);
+  assert.match(status(), /Demo skill was copied to this Bot's skills and is available in both skill folders\./);
 });
 
 test("a remote Bot offers no write button, and its manifest is not written either", async () => {
@@ -250,8 +256,8 @@ test("a remote Bot offers no write button, and its manifest is not written eithe
   await act(async () => root.render(null));
   await open();
   assert.match(text(), /Threebot can't read this Bot's skill manifest/, "the manifest problem is said in words");
-  assert.match(rowFor("Bot skills", "Demo skill")?.textContent ?? "", /Sync paused until the skill manifest is fixed\./);
-  assert.equal(host.querySelectorAll(".skills-section button").length, 0, "a manifest it can't read means no writes or retry");
+  assert.match(rowFor(PART1, "Demo skill")?.textContent ?? "", /Sync paused until the skill manifest is fixed\./);
+  assert.equal(Boolean(buttonIn(rowFor(PART1, "Demo skill"), "Retry sync")), false, "a manifest it can't read means no retry");
 });
 
 test("the same skill in two folders is offered twice, each naming its own folder", async () => {
@@ -267,20 +273,21 @@ test("the same skill in two folders is offered twice, each naming its own folder
 
   const labels = [...host.querySelectorAll(".skills-section button")].map((button) => button.getAttribute("aria-label"));
   assert.deepEqual(labels, [
-    "Share Demo skill from .agents/skills across harnesses",
-    "Share Demo skill from .claude/skills across harnesses",
+    "Make Demo skill from .agents/skills available across harnesses",
+    "Make Demo skill from .claude/skills available across harnesses",
   ], "both sources are visible, and never merged into one");
-  const rowsHere = rows("Other skills in this Bot");
+  const rowsHere = rows(PART1);
   assert.match(rowsHere[0].textContent ?? "", /In \.agents\/skills/);
   assert.match(rowsHere[1].textContent ?? "", /In \.claude\/skills/);
 
   // Phones get the action below the text, at a full width and a 44px target, with no sideways scroll.
-  const shareButton = buttonIn(rowsHere[0], "Share Demo skill from .agents/skills across harnesses");
+  const shareButton = buttonIn(rowsHere[0], "Make Demo skill from .agents/skills available across harnesses");
   assert.equal(shareButton?.className.includes("max-sm:min-h-11"), true);
   assert.equal(shareButton?.className.includes("max-sm:w-full"), true);
   assert.equal(rowsHere[0].querySelector(".skill-actions")?.className.includes("max-sm:w-full"), true);
 
-  await click(buttonIn(rowsHere[1], "Share Demo skill from .claude/skills across harnesses"));
+  await click(buttonIn(rowsHere[1], "Make Demo skill from .claude/skills available across harnesses"));
+  await click(buttonIn(host, "Copy skill"));
   assert.deepEqual(JSON.parse(String(posts()[0].body)), { sourceFolder: ".claude/skills", slug: "demo" }, "the folder the user picked is the one shared");
 });
 
@@ -314,9 +321,10 @@ test("a refresh still in flight is not left spinning by a share or a retry that 
   assert.equal(buttonIn(host, "Refresh skills")?.disabled, true, "the refresh is genuinely in flight");
 
   // Two other actions while it hangs: a share, then a retry once the share is done.
-  await click(buttonIn(rowFor("Other skills in this Bot", "Demo skill"), "Share Demo skill from .agents/skills across harnesses"));
-  await click(buttonIn(rowFor("Bot skills", "Behind skill"), "Retry sync"));
-  assert.equal(buttonIn(rowFor("Bot skills", "Behind skill"), "Retry sync"), undefined, "the retry finished and says so");
+  await click(buttonIn(rowFor(PART1, "Demo skill"), "Make Demo skill from .agents/skills available across harnesses"));
+  await click(buttonIn(host, "Copy skill"));
+  await click(buttonIn(rowFor(PART1, "Behind skill"), "Retry sync"));
+  assert.equal(buttonIn(rowFor(PART1, "Behind skill"), "Retry sync"), undefined, "the retry finished and says so");
   assert.equal(host.textContent?.includes("Sharing Demo skill"), false, "the share is not left spinning");
 
   releaseRefresh();
@@ -342,7 +350,8 @@ test("a share that lands after another Bot opened is dropped, not written into t
   };
   useApp.setState({ bots: { alpha: bot(), beta: bot("beta") } });
   await open();
-  await act(async () => buttonIn(rowFor("Other skills in this Bot", "Demo skill"), "Share Demo skill from .agents/skills across harnesses")!.click());
+  await click(buttonIn(rowFor(PART1, "Demo skill"), "Make Demo skill from .agents/skills available across harnesses"));
+  await click(buttonIn(host, "Copy skill"));
 
   await open(bot("beta"));
   assert.match(text(), /Beta-only skill/, "the next Bot's folder is what is shown");

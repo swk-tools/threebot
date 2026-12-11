@@ -348,7 +348,7 @@ Threebot does not sell AI subscriptions or host your data. Everything runs on yo
 - **Bots are T3 threads:** Create a Bot (14 shapes, 11 colours, or Petdex animated avatars); it opens as a long-lived T3 Code thread wearing the same face. Open it in T3 Code any time and keep going.
 - **Always-current local docs & \`threebot_docs\` MCP:** Every running Threebot build bundles its matching Markdown docs offline at \`/api/docs\` and exposes the read-only \`threebot_docs\` MCP tool so Bots answer setup, mobile, MCP, routine, and troubleshooting questions accurately.
 - **Markdown memory + \`memory_search\`:** Per-Bot \`MEMORY.md\` plus shared memory, editable in the Memory tab with snapshot budget warnings and read-only \`memory_search\`.
-- **Routines:** Natural-language schedules, quiet \`(pass)\` runs, Fallback Model Chains (up to 6 models / 3 provider families), Zero-Token Gate Scripts (\`T3_GATE_STATE_FILE\`), progress notes, and inline editing.
+- **Routines:** Natural-language schedules, quiet \`(pass)\` runs, Fallback Model Chains (up to 6 models / 3 provider families), Zero-Token Gate Scripts, progress notes, and inline editing.
 - **Themes & customizability:** Open VSX theme browser, VS Code Theme JSON import, up to 100 KB sanitized custom CSS, typography/density, per-Bot accent tinting, and Match T3 Code theme.
 - **Settings → Apps, public catalog & Bot Templates:** One Settings → Apps screen (Connected and Browse) for hosted and MCP apps; Official Verified HTTP OAuth and reviewed Community stdio servers from \`swk-tools/threebot-catalog\`, browsable at ${SITE_ORIGIN}/catalog/ with 18 brand logos, shareable card links and community submissions; \`threebot-template-v2\` sharing (Share as Template → Submit to threebot.dev/catalog); and importers for MCP configs, sessions, OpenClaw, and Hermes Agent (\`~/.hermes\` plus every profile).
 - **Skills sync across harnesses:** Each Bot keeps skills in a canonical \`.bot/skills/\` folder projected into Claude, Codex, Antigravity, and Pi.
@@ -721,7 +721,7 @@ ${GENERATED_MARKER}
 <meta property="og:description" content="What is Threebot, Threebot vs Grok Bot, install steps, iOS &amp; Android PWA setup, routines, themes, MCP, architecture, and FAQ." />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="${SITE_ORIGIN}/docs/" />
-<meta property="og:image" content="${SITE_ORIGIN}/welcome/img/og.png" />
+<meta property="og:image" content="${SITE_ORIGIN}/welcome/img/og.png?v=2" />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
 <link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />
@@ -949,7 +949,7 @@ npm start</code></pre>
         <li><strong>Messaging app (PWA):</strong> Built for phones and desktop with push notifications, Share Target, search, voice/file attachments, and <code>@</code> mentions between Bots.</li>
         <li><strong>Always-current local docs &amp; <code>threebot_docs</code> MCP:</strong> Bundled offline Markdown guides at <code>/api/docs</code> and a read-only MCP tool so Bots never guess Threebot setup or troubleshooting steps.</li>
         <li><strong>Persistent Markdown memory &amp; <code>memory_search</code>:</strong> Per-Bot <code>memory/MEMORY.md</code>, topic notes, and shared memory with snapshot budget warnings and ranked search.</li>
-        <li><strong>Routines:</strong> Natural-language schedules, quiet <code>(pass)</code> runs, Fallback Model Chains (up to 6 models / 3 provider families), Zero-Token Gate Scripts (<code>T3_GATE_STATE_FILE</code>), progress notes, and inline editing. See <a href="/docs/routines/">Routines</a>.</li>
+        <li><strong>Routines:</strong> Natural-language schedules, quiet <code>(pass)</code> runs, Fallback Model Chains (up to 6 models / 3 provider families), Zero-Token Gate Scripts, progress notes, and inline editing. See <a href="/docs/routines/">Routines</a>.</li>
         <li><strong>Themes &amp; customizability:</strong> Open VSX theme browser, VS Code Theme JSON import, 100 KB sanitized custom CSS, typography/density, per-Bot accent tinting, and Match T3 Code theme. See <a href="/docs/themes/">Themes</a>.</li>
         <li><strong>MCP Store, T3 Labs MCP Gateway &amp; Templates:</strong> Curated catalog (<code>swk-tools/threebot-catalog</code>), <code>threebot-template-v2</code> sharing, and importers for MCP configs, sessions, OpenClaw, and Hermes Agent. See <a href="/docs/catalog-templates/">MCP Store &amp; Templates</a>.</li>
         <li><strong>Encrypted Vault &amp; Connected Apps:</strong> AES-256-GCM Vault filled through T3 secure requests, plus Gmail, Calendar, GitHub, Linear, Slack, Notion, and Stripe via <a href="https://executor.sh/" rel="noopener">Executor</a>.</li>
@@ -1050,7 +1050,7 @@ ${GENERATED_MARKER}
 <meta property="og:description" content="${escapeHtml(doc.summary || `${doc.title} documentation for Threebot.`)}" />
 <meta property="og:type" content="article" />
 <meta property="og:url" content="${escapeHtml(pageUrl)}" />
-<meta property="og:image" content="${SITE_ORIGIN}/welcome/img/og.png" />
+<meta property="og:image" content="${SITE_ORIGIN}/welcome/img/og.png?v=2" />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="/welcome/img/favicon-32.png" type="image/png" sizes="32x32" />
 <link rel="apple-touch-icon" href="/welcome/img/apple-touch-icon.png" />

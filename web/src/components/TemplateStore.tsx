@@ -581,7 +581,6 @@ function TemplateDetailModal({
                     {routine.gateScript && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-pill-soft px-2 py-0.5 text-[11px] font-medium text-success">
                         <Zap size={11} aria-hidden="true" /> Zero-token gate
-                        {routine.gateTimeoutSeconds ? ` · ${routine.gateTimeoutSeconds}s` : ""}
                       </span>
                     )}
                   </div>

@@ -147,7 +147,7 @@ export type State = {
 };
 
 export const useApp = create<State>(() => ({
-  runtimeFeatures: { shellOlderSettled: false, threadFind: false, threadResumeCompletionMarker: false, sideChats: false, threadForceStop: false, voiceTranscription: false, freshContext: false, scheduledTaskThreadModes: false, htmlPreviewTheme: false },
+  runtimeFeatures: { shellOlderSettled: false, threadFind: false, threadResumeCompletionMarker: false, sideChats: false, threadForceStop: false, voiceTranscription: false, freshContext: false, scheduledTaskThreadModes: false, scheduledTaskGateScripts: false, htmlPreviewTheme: false },
   snoozePresets: [],
   fallbackModel: null,
   sideChat: null,

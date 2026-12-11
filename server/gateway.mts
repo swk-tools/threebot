@@ -13,9 +13,10 @@ import { busyBotThreads } from "./auto-update.mts";
 import { createBotEnvironments } from "./bot-environments.mts";
 import { botBadgePng, botFace } from "./bot-icons.mts";
 import { archivedBotIdentities } from "./bot-identities.mts";
-import { inspectBotSkillsSync, isSkillSlug, skillsLock, syncBotSkills } from "./bot-skills-sync.mts";
+import { inspectBotSkillsSync, isSkillSlug, sharedSkillsLock, skillsLock, syncBotSkills } from "./bot-skills-sync.mts";
 import { createBotWorkspace } from "./bot-workspace.mts";
 import type { Bot } from "./main-bot.mts";
+import { sanitizeSharedSkills } from "./main-bot.mts";
 import { createCatalogService } from "./catalog.mts";
 import { createDatabase, type AuditInput } from "./db.mts";
 import { createDevServerScanner } from "./dev-servers.mts";
@@ -272,13 +273,16 @@ const { nodeSync, syncAfter } = createGatewayNodeSync({
   applyFile: async (rel, write) => {
     if (rel === ".botapp/projects.json") return projects.reload(write);
     if (rel === ".botapp/rooms.json") { const applied = await rooms.reload(write); if (applied) events.emit("rooms"); return applied; }
-    // A canonical skill file lands under the lock a projection of this Bot takes, so a sync on this machine never
+    // A canonical or shared skill file lands under the lock a projection takes, so a sync on this machine never
     // reads it half written. The lock is released before projecting: `syncBotSkills` takes that very same one.
+    const isSharedSkill = rel.startsWith(".botapp/skills/");
     const skillSlug = rel.includes("/.bot/skills/") ? rel.split("/")[0] : null;
     const skillBot = skillSlug ? await botWorkspace.getBot(skillSlug).catch(() => null) : null;
-    const applied = skillSlug
-      ? await withFileLock(skillsLock(skillBot?.workspaceRoot ?? path.join(cfg.botsRoot, skillSlug)), write)
-      : await write();
+    const applied = isSharedSkill
+      ? await withFileLock(sharedSkillsLock(appDir), write)
+      : skillSlug
+        ? await withFileLock(skillsLock(skillBot?.workspaceRoot ?? path.join(cfg.botsRoot, skillSlug)), write)
+        : await write();
     if (!applied) return false;
     if (rel === "vault.enc") { await vault.reload().catch(() => {}); void secretMasker?.refresh().catch(() => {}); }
     if (rel.endsWith("bot.json") || rel.endsWith("AGENTS.md") || rel.includes("/memory/")) events.emit("bots", { action: "synced" });
@@ -286,6 +290,18 @@ const { nodeSync, syncAfter } = createGatewayNodeSync({
     // so each node writes its own copies. Both a pulled file and `PUT /api/cluster/file` land here.
     if (skillBot) await projectBotSkills(skillBot).catch((error) => console.error(`skills: projecting ${skillBot.slug}'s synced skills failed`, error));
     return true;
+  },
+  // A shared-library file or Bot metadata that arrived from a peer re-projects only the affected Bots. This runs
+  // after node-sync has released its file lock, so `syncBotSkills` (shared lock → skills lock) cannot deadlock it.
+  onApplied: async (paths) => {
+    const sharedSlugs = new Set(paths.flatMap((rel) => rel.startsWith(".botapp/skills/") ? [rel.slice(".botapp/skills/".length).split("/")[0]] : []));
+    const botSlugs = new Set(paths.flatMap((rel) => rel.endsWith("/.bot/bot.json") ? [rel.split("/")[0]] : []));
+    if (sharedSlugs.size === 0 && botSlugs.size === 0) return;
+    for (const bot of await botWorkspace.listBots().catch(() => [])) {
+      const usesChangedShared = sharedSlugs.size > 0 && sanitizeSharedSkills(bot.sharedSkills).some((slug) => sharedSlugs.has(slug));
+      if (!usesChangedShared && !botSlugs.has(bot.slug)) continue;
+      await projectBotSkills(bot).catch((error) => console.error(`skills: projecting ${bot.slug}'s shared skills failed`, error));
+    }
   },
 });
 
@@ -661,7 +677,7 @@ const adoptedEntry = async (slug: string) => (await readAdopted(cfg.botsRoot)).f
 const projectBotSkills = async (bot: Bot) => {
   const hostedOn = bot.activeEnvironmentId ?? bot.environmentId ?? "local";
   if (hostedOn !== "local" && hostedOn !== (await localEnvironmentId().catch(() => null))) return;
-  await syncBotSkills({ workspaceRoot: bot.workspaceRoot, adopted: await adoptedEntry(bot.slug) });
+  await syncBotSkills({ workspaceRoot: bot.workspaceRoot, adopted: await adoptedEntry(bot.slug), appDir, sharedSlugs: sanitizeSharedSkills(bot.sharedSkills) });
 };
 const botSkillsRoutes = createBotSkillsRoutes({
   getBot: botWorkspace.getBot,
@@ -670,6 +686,10 @@ const botSkillsRoutes = createBotSkillsRoutes({
     return hostedOn === "local" || hostedOn === (await localEnvironmentId().catch(() => null));
   },
   adoptedEntry,
+  appDir,
+  listBots: botWorkspace.listBots,
+  saveBot: botWorkspace.saveBot,
+  onSync: nodeSync.scheduleSync,
   readBody,
   requireJson,
   send,
@@ -694,7 +714,7 @@ const botRoutes = createBotRoutes({
   getBudgetConfig: async () => (await settingsStore.settingsOrDefaults()).budgets,
   getUsageRows: (opts) => monitors.usagePass.rows(opts),
   getTimeZone: async () => (await settingsStore.settingsOrDefaults()).timezone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone,
-  managedSkillPaths: async (bot) => (await inspectBotSkillsSync({ workspaceRoot: bot.workspaceRoot, adopted: await adoptedEntry(bot.slug) }).catch(() => null))?.managedPaths ?? [],
+  managedSkillPaths: async (bot) => (await inspectBotSkillsSync({ workspaceRoot: bot.workspaceRoot, adopted: await adoptedEntry(bot.slug), appDir, sharedSlugs: sanitizeSharedSkills(bot.sharedSkills) }).catch(() => null))?.managedPaths ?? [],
   projectBotSkills,
 });
 

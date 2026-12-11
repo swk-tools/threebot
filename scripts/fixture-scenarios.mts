@@ -545,11 +545,11 @@ export function seedLatestT3({ threads, items, runs, projects, model, stamp }: {
       { provider: 'claudeAgent', sourcePath: '~/.claude-work/projects/-fixture-beta', totals: { uncachedInputTokens: 20000, cachedInputTokens: 300000, cacheCreationTokens: 0, outputTokens: 8000 }, costUsd: 1.1, unpricedRecords: 2 },
       { provider: 'codex', sourcePath: '/elsewhere/fixture-user/.codex/sessions/2026', totals: { uncachedInputTokens: 5000, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 1000 }, costUsd: 0.05, unpricedRecords: 0 },
     ] },
-    capabilities: { sideChats: true, threadForceStop: true, voiceTranscription: true, freshContext: true, scheduledTaskThreadModes: true, threadGroups: true },
+    capabilities: { sideChats: true, threadForceStop: true, voiceTranscription: true, freshContext: true, scheduledTaskThreadModes: true, scheduledTaskGateScripts: true, threadGroups: true },
     voiceStatus: { supported: true, state: 'ready', modelId: 'fixture/speech', model: 'Fixture speech (no model)', size: 0, supportsStreaming: false, supportsTranslation: false,
       languages: ['en', 'es'], supportsLanguageDetection: false, acceleration: 'auto', modelUnloadTimeout: 'min_5', gpuDevices: [] },
     transcribe: fixtureTranscribe,
-    inspect: () => ({ fixtureOnly: true, scenario: 'latest-t3', liveDelivery: false, request: request.status, decision: request.decision ?? null, run: run.status, gammaArchived: !!projects.find((p) => p.id === 'project-gamma')!.archivedAt, tasks: tasks.map(({ id, enabled, threadMode }) => ({ id, enabled, threadMode })), calls,
+    inspect: () => ({ fixtureOnly: true, scenario: 'latest-t3', liveDelivery: false, request: request.status, decision: request.decision ?? null, run: run.status, gammaArchived: !!projects.find((p) => p.id === 'project-gamma')!.archivedAt, tasks: tasks.map(({ id, enabled, threadMode, gateScript }: any) => ({ id, enabled, threadMode, gateScript: gateScript ?? null })), calls,
       cards: { link: linkCard.linkStatus, feedback: feedbackCard.feedbackStatus, move: moveCard.handoffStatus } }),
     armFailure: () => false,
     respond(tag: string, payload: any): FixtureResponse | null {
@@ -623,9 +623,14 @@ export function seedLatestT3({ threads, items, runs, projects, model, stamp }: {
         const found = tasks.find((t) => t.id === payload?.id);
         if (!found || payload.requireExisting !== true) return { error: 'Fixture routines can only be edited.' };
         if (payload.threadMode !== undefined && !['new_thread', 'continue', 'fresh_session'].includes(payload.threadMode)) return { error: 'Unknown thread mode.' };
-        // Like T3: an omitted mode keeps the stored one.
+        if (payload.gateScript !== undefined && payload.gateScript !== null && (typeof payload.gateScript !== 'string' || !payload.gateScript.trim())) {
+          return { error: 'Gate script must be a non-empty string or null.' };
+        }
+        // Like T3: omitted threadMode or gateScript keeps the stored value; null clears gateScript.
         Object.assign(found, { title: payload.title, prompt: payload.prompt, enabled: payload.enabled, schedule: payload.schedule, threadMode: payload.threadMode ?? found.threadMode });
-        calls.push({ tag, id: found.id, threadMode: payload.threadMode ?? null });
+        if (payload.gateScript === null) delete (found as Record<string, unknown>).gateScript;
+        else if (typeof payload.gateScript === 'string') (found as Record<string, unknown>).gateScript = payload.gateScript.trim();
+        calls.push({ tag, id: found.id, threadMode: payload.threadMode ?? null, gateScript: payload.gateScript === undefined ? undefined : (found as Record<string, unknown>).gateScript ?? null });
         return { ok: true, value: { task: found }, tasks: true };
       }
       if (tag === 'scheduledTasks.setEnabled') {

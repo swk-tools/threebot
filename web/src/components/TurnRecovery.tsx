@@ -4,6 +4,7 @@ import { AlertTriangle, Check, FileCheck2, FileWarning, RotateCcw } from "lucide
 import type { Run, RunStatus, TurnItem } from "../lib/types";
 import { formatSize } from "../lib/fileCards";
 import { Pill, Spinner } from "./ui";
+import { useT } from "../i18n";
 
 // ---------- Empty-Turn Detection & Recovery ----------
 
@@ -138,15 +139,18 @@ type RetryState = "idle" | "retrying" | "retried" | "error";
 export function EmptyTurnCard({
   runId,
   turn,
-  message = "The response came back empty.",
-  detail = "No reply was received for this turn. Try again to resend it.",
+  message,
+  detail,
   onRetry,
   disabled = false,
   className,
 }: EmptyTurnCardProps) {
+  const t = useT();
   const [state, setState] = useState<RetryState>("idle");
   const inFlightRef = useRef(false);
   const completedRunRef = useRef<string | null>(null);
+  const heading = message ?? t("chat.emptyTurn.defaultMessage");
+  const description = detail ?? t("chat.emptyTurn.defaultDetail");
 
   useEffect(() => {
     inFlightRef.current = false;
@@ -192,13 +196,13 @@ export function EmptyTurnCard({
         <AlertTriangle size={15} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="font-medium text-fg">{message}</div>
+        <div className="font-medium text-fg">{heading}</div>
         <div className="mt-0.5 text-[12.5px] text-muted">
-          {state === "retried" ? "Retry sent. Waiting for a response…" : detail}
+          {state === "retried" ? t("chat.emptyTurn.retriedDetail") : description}
         </div>
         {state === "error" && (
           <div role="alert" className="mt-1 text-[12px] text-danger">
-            Couldn't retry this turn. Try again.
+            {t("chat.emptyTurn.retryError")}
           </div>
         )}
       </div>
@@ -212,17 +216,17 @@ export function EmptyTurnCard({
         {state === "retrying" ? (
           <>
             <Spinner size={13} />
-            <span>Retrying…</span>
+            <span>{t("chat.emptyTurn.retrying")}</span>
           </>
         ) : state === "retried" ? (
           <>
             <Check size={13} aria-hidden="true" />
-            <span>Retried</span>
+            <span>{t("chat.emptyTurn.retried")}</span>
           </>
         ) : (
           <>
             <RotateCcw size={13} aria-hidden="true" />
-            <span>Try again</span>
+            <span>{t("common.tryAgain")}</span>
           </>
         )}
       </Pill>
@@ -265,13 +269,15 @@ export function OutputVerificationBar({
   files,
   onOpenFile,
   onRedo,
-  label = "What I did",
+  label,
   disabled = false,
   className,
 }: OutputVerificationBarProps) {
+  const t = useT();
   const [redoing, setRedoing] = useState(false);
   const [redoError, setRedoError] = useState<string | null>(null);
   const redoLockRef = useRef(false);
+  const heading = label ?? t("chat.verification.title");
 
   const { verified, missing } = useMemo(() => {
     const ok: VerifiedOutputFile[] = [];
@@ -287,10 +293,10 @@ export function OutputVerificationBar({
 
   const missingPaths = missing.map((file) => file.path);
   const summaryText = missing.length === 0
-    ? `${verified.length} ${verified.length === 1 ? "file" : "files"} verified`
+    ? t("chat.verification.filesVerified", { count: verified.length })
     : verified.length > 0
-      ? `${verified.length} verified · ${missing.length} missing`
-      : `${missing.length} claimed ${missing.length === 1 ? "file" : "files"} missing`;
+      ? t("chat.verification.verifiedAndMissing", { verified: verified.length, missing: missing.length })
+      : t("chat.verification.filesMissing", { count: missing.length });
 
   const triggerRedo = async () => {
     if (!onRedo || missingPaths.length === 0 || disabled || redoLockRef.current) return;
@@ -300,7 +306,7 @@ export function OutputVerificationBar({
     try {
       await onRedo(missingPaths);
     } catch {
-      setRedoError("Couldn't request a redo. Try again.");
+      setRedoError(t("chat.verification.redoError"));
     } finally {
       redoLockRef.current = false;
       setRedoing(false);
@@ -309,7 +315,7 @@ export function OutputVerificationBar({
 
   return (
     <section
-      aria-label={label}
+      aria-label={heading}
       data-output-verification=""
       data-missing-count={String(missing.length)}
       className={clsx(
@@ -325,7 +331,7 @@ export function OutputVerificationBar({
           ) : (
             <FileCheck2 size={14} aria-hidden="true" className="text-success" />
           )}
-          <span>{label}</span>
+          <span>{heading}</span>
         </span>
         <span className={clsx("text-[12px]", missing.length > 0 ? "text-danger" : "text-muted")}>
           {summaryText}
@@ -342,12 +348,12 @@ export function OutputVerificationBar({
             {redoing ? (
               <>
                 <Spinner size={12} />
-                <span>Redoing…</span>
+                <span>{t("chat.verification.redoing")}</span>
               </>
             ) : (
               <>
                 <RotateCcw size={12} aria-hidden="true" />
-                <span>Redo</span>
+                <span>{t("chat.verification.redo")}</span>
               </>
             )}
           </Pill>
@@ -358,7 +364,7 @@ export function OutputVerificationBar({
         {files.map((file) => {
           const name = baseName(file.path);
           const sizeLabel = file.exists ? formatSize(file.size) : null;
-          const verb = file.action === "created" ? "Created" : file.action === "updated" ? "Updated" : null;
+          const verb = file.action === "created" ? t("chat.verification.created") : file.action === "updated" ? t("chat.verification.updated") : null;
           const content = (
             <>
               <span aria-hidden="true" className={clsx("shrink-0", file.exists ? "text-success" : "text-danger")}>
@@ -370,7 +376,7 @@ export function OutputVerificationBar({
                   {[verb, sizeLabel].filter(Boolean).join(" · ")}
                 </span>
               ) : (
-                <span className="shrink-0 text-[11px] font-medium text-danger">Missing</span>
+                <span className="shrink-0 text-[11px] font-medium text-danger">{t("chat.verification.missing")}</span>
               )}
             </>
           );

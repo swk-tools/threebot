@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import clsx from "clsx";
-import { ArrowUp, AudioLines, Eraser, MessageCircle, Mic, TriangleAlert, X } from "lucide-react";
+import { ArrowUp, AudioLines, Eraser, GraduationCap, MessageCircle, Mic, TriangleAlert, X } from "lucide-react";
 import { PendingAttachments } from "./ChatAttachments";
 import { ComposerActions, type ComposerAction } from "./ComposerActions";
-import { ComposerModelPicker } from "./ComposerModelPicker";
 import { useVoiceSettings } from "./voiceSettings";
 import { requestMicrophone, readVoiceSettings, voiceLang } from "../lib/voiceChat";
 import { appendDictation, dictationEngine, speechLanguage, speechProblem, speechStatus, SPEECH_SAMPLE_RATE, startRecording, transcribe, type Recording } from "../lib/t3Speech";
@@ -16,8 +15,7 @@ import { t3 } from "../lib/t3";
 import { chatModelFrom } from "../lib/routines";
 import { evaluateVisionGuard } from "../lib/visionGuard";
 import { canStartSideChat, parseSideCommand } from "../lib/sideChats";
-import type { Bot, ModelSelection } from "../lib/types";
-import type { PermissionMode } from "../lib/effortPicker";
+import type { Bot } from "../lib/types";
 import { composerFocusBehavior, isClearCommand, listNewline, replaceText } from "../lib/chatBehavior";
 import { useMobileChat } from "../lib/useMobileChat";
 import { chatDraft } from "../lib/chatDrafts";
@@ -29,9 +27,11 @@ import { MentionMenu } from "./MentionMenu";
 import { activeMentionQuery, mentionCaret, mentionEdit, mentionSuggestions, type MentionBot } from "../lib/mentionMenu";
 import "../mobile-chat.css";
 import { useT } from "../i18n";
+import { useGrokBotUi } from "../lib/useUiStyle";
 
 export function ChatComposer({ bot, threadId, citeTo, restoreTo, working, embedded, offline, inVoiceChat, onVoiceChat, availableBots }: { bot: Bot; threadId: string | null; citeTo?: { current: ((quote: string) => void) | null }; restoreTo?: { current: ((text: string) => boolean) | null }; working: boolean; embedded: boolean; offline: boolean; inVoiceChat: boolean; onVoiceChat: () => void; availableBots?: MentionBot[] }) {
   const t = useT();
+  const grokBotUi = useGrokBotUi();
   const draft = chatDraft(bot, threadId);
   const { text, attachments: atts, sending, failed, replyTo, fresh } = useSyncExternalStore(draft.subscribe, draft.getSnapshot, draft.getSnapshot);
   const { setText, addFiles, setReply, setFresh } = draft;
@@ -71,16 +71,6 @@ export function ChatComposer({ bot, threadId, citeTo, restoreTo, working, embedd
   const [visionDismissedKey, setVisionDismissedKey] = useState<string | null>(null);
   const [switchingVisionModel, setSwitchingVisionModel] = useState(false);
   const showVisionWarning = visionGuard.shouldWarn && Boolean(visionGuard.warning) && visionDismissedKey !== visionKey;
-  // A side chat keeps its own model; the main chat's model is the Bot's, so it changes the project default too.
-  const applyModel = async (selection: ModelSelection) => {
-    if (threadId && threadId !== bot.mainThreadId) await t3.dispatch({ type: "thread.model-selection.set", threadId, modelSelection: selection });
-    else await setBotModel(bot.slug, selection);
-  };
-  const pickModel = (selection: ModelSelection) => void applyModel(selection).catch((error) => toast(error instanceof Error ? error.message : "Couldn't switch model"));
-  const setPermissions = (mode: PermissionMode) => {
-    if (!threadId) return;
-    void t3.dispatch({ type: "thread.runtime-mode.set", threadId, runtimeMode: mode }).catch((error) => toast(error instanceof Error ? error.message : "Couldn't change permissions"));
-  };
   const switchVisionModel = async () => {
     const suggested = visionGuard.warning?.actions[0].suggestedModel;
     if (!suggested) {
@@ -89,7 +79,11 @@ export function ChatComposer({ bot, threadId, citeTo, restoreTo, working, embedd
     }
     setSwitchingVisionModel(true);
     try {
-      await applyModel(suggested.selection);
+      if (threadId && threadId !== bot.mainThreadId) {
+        await t3.dispatch({ type: "thread.model-selection.set", threadId, modelSelection: suggested.selection });
+      } else {
+        await setBotModel(bot.slug, suggested.selection);
+      }
       toast(`Switched to ${suggested.displayName}`);
     } catch (error) {
       toast(error instanceof Error ? error.message : "Couldn't switch model");
@@ -98,8 +92,17 @@ export function ChatComposer({ bot, threadId, citeTo, restoreTo, working, embedd
     }
   };
   const startFresh = () => { setFresh(true); ta.current?.focus({ preventScroll: true }); };
+  const teachTask = () => {
+    const cur = draft.getSnapshot().text.trim();
+    if (!cur) setText("Teach you a task: ");
+    requestAnimationFrame(() => {
+      const el = ta.current;
+      if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }
+    });
+  };
   // The screen's own lines in the composer's menu; the files belong to the shared component.
   const composerActions: ComposerAction[] = [
+    ...(grokBotUi && !embedded ? [{ key: "teach-task", label: "Teach a task", icon: GraduationCap, onSelect: teachTask }] : []),
     ...(sideChatsOn ? [{ key: "side-chat", label: t("chat.composer.sideChat"), icon: MessageCircle, onSelect: () => void startSideChat(bot, threadId!) }] : []),
     ...(freshOn && !fresh ? [{ key: "start-fresh", label: t("chat.composer.startFresh"), icon: Eraser, onSelect: startFresh }] : []),
   ];
@@ -538,10 +541,10 @@ export function ChatComposer({ bot, threadId, citeTo, restoreTo, working, embedd
                   submit();
                 }
               }}
-              placeholder={embedded ? t("chat.composer.sidePlaceholder") : t("chat.composer.placeholder", { bot: bot.name })}
+              placeholder={embedded ? t("chat.composer.sidePlaceholder") : grokBotUi ? `Message ${bot.name}` : t("chat.composer.placeholder", { bot: bot.name })}
               className="scroll-thin max-h-[120px] min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[7px] text-[14px] leading-[22px] outline-none placeholder:text-faint"
             />
-            {!inVoiceChat && <IconButton onClick={dictate} aria-pressed={listening} aria-busy={transcribing} disabled={transcribing} className={clsx("composer-dictate size-9", listening ? "bg-danger text-white hover:bg-danger hover:text-white animate-pulse" : "bg-hover text-muted")} title={transcribing ? t("chat.voice.transcribing") : t("chat.voice.startInput")} aria-label={transcribing ? "Transcribing" : t("chat.voice.startInputWithLang", { lang: voiceLang(settings) })}>
+            {!inVoiceChat && <IconButton onClick={dictate} aria-pressed={listening} aria-busy={transcribing} disabled={transcribing} className={clsx("composer-dictate size-9", listening ? "bg-danger text-white hover:bg-danger hover:text-white animate-pulse" : grokBotUi ? "bg-transparent text-muted hover:bg-hover hover:text-fg" : "bg-hover text-muted")} title={transcribing ? t("chat.voice.transcribing") : t("chat.voice.startInput")} aria-label={transcribing ? "Transcribing" : t("chat.voice.startInputWithLang", { lang: voiceLang(settings) })}>
               {transcribing ? <Spinner /> : <Mic size={16} />}
             </IconButton>}
             {threadId && <ComposerRunAction threadId={threadId} working={working} hasDraft={!!text.trim() || atts.length > 0} inVoiceChat={inVoiceChat || embedded} onVoiceChat={onVoiceChat} />}
@@ -549,7 +552,6 @@ export function ChatComposer({ bot, threadId, citeTo, restoreTo, working, embedd
               <ArrowUp size={17} />
             </IconButton>}
           </div>
-          {threadId && !archived && <ComposerModelPicker value={currentModel} onModel={pickModel} runtimeMode={shell?.runtimeMode ?? null} onRuntimeMode={setPermissions} mobile={mobile} disabled={offline} />}
         </div>
       </div>
     </div>

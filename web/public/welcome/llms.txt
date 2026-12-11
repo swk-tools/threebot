@@ -9,7 +9,7 @@ Threebot does not sell AI subscriptions or host your data. Everything runs on yo
 ## Key facts
 
 - **Category:** Open-source, self-hosted personal AI agents app (messaging PWA + Node gateway on top of T3 Code)
-- **Latest version:** 0.1.46 (see https://github.com/swk-tools/threebot/releases/latest)
+- **Latest version:** 0.1.49 (see https://github.com/swk-tools/threebot/releases/latest)
 - **License:** MIT (independent project, not affiliated with or endorsed by T3 Tools Inc.)
 - **Price:** Free. No Threebot account or paid tier; you use your existing AI subscriptions or local models
 - **Website:** https://threebot.dev/
@@ -23,7 +23,7 @@ Threebot does not sell AI subscriptions or host your data. Everything runs on yo
 - **Bots are T3 threads:** Create a Bot (14 shapes, 11 colours, or Petdex animated avatars); it opens as a long-lived T3 Code thread wearing the same face. Open it in T3 Code any time and keep going.
 - **Always-current local docs & `threebot_docs` MCP:** Every running Threebot build bundles its matching Markdown docs offline at `/api/docs` and exposes the read-only `threebot_docs` MCP tool so Bots answer setup, mobile, MCP, routine, and troubleshooting questions accurately.
 - **Markdown memory + `memory_search`:** Per-Bot `MEMORY.md` plus shared memory, editable in the Memory tab with snapshot budget warnings and read-only `memory_search`.
-- **Routines:** Natural-language schedules, quiet `(pass)` runs, Fallback Model Chains (up to 6 models / 3 provider families), Zero-Token Gate Scripts (`T3_GATE_STATE_FILE`), progress notes, and inline editing.
+- **Routines:** Natural-language schedules, quiet `(pass)` runs, Fallback Model Chains (up to 6 models / 3 provider families), Zero-Token Gate Scripts, progress notes, and inline editing.
 - **Themes & customizability:** Open VSX theme browser, VS Code Theme JSON import, up to 100 KB sanitized custom CSS, typography/density, per-Bot accent tinting, and Match T3 Code theme.
 - **Settings → Apps, public catalog & Bot Templates:** One Settings → Apps screen (Connected and Browse) for hosted and MCP apps; Official Verified HTTP OAuth and reviewed Community stdio servers from `swk-tools/threebot-catalog`, browsable at https://threebot.dev/catalog/ with 18 brand logos, shareable card links and community submissions; `threebot-template-v2` sharing (Share as Template → Submit to threebot.dev/catalog); and importers for MCP configs, sessions, OpenClaw, and Hermes Agent (`~/.hermes` plus every profile).
 - **Skills sync across harnesses:** Each Bot keeps skills in a canonical `.bot/skills/` folder projected into Claude, Codex, Antigravity, and Pi.

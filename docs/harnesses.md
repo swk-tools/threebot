@@ -23,6 +23,33 @@ All harnesses receive the `bot` server — Vault (`vault_*`), Memory (`memory_se
 
 Global provider files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.codex/config.toml`) are not mutated by default; see [SANDBOX.md](SANDBOX.md) for workspace-scoped defaults and `THREEBOT_ALLOW_GLOBAL_CONFIG=1`.
 
+## Skills: what Threebot controls, and what it does not
+
+Skills belong to the harnesses, and each harness reads its own folders. Threebot's part is the Bot's
+workspace and the machine-wide shared library; your user-level harness folders are the harness's own
+territory, and Threebot does not isolate a Bot from them.
+
+| Scope | Where it lives | Who controls it |
+|---|---|---|
+| This Bot's skills | `.bot/skills/<slug>/` in the Bot's workspace, projected as real copies into `.agents/skills/` and `.claude/skills/` | Threebot (Details › Skills) |
+| Shared library | `.botapp/skills/<slug>/` beside the app settings, turned on per Bot by slug | Threebot (Details › Skills, Settings › Skills) |
+| Loose workspace skills | A harness folder in the workspace Threebot did not project (`unmanaged`) | Left alone; `Make available across harnesses` copies one into `.bot/skills/` |
+| Global harness skills | Your user-level folders (for example `~/.claude/skills`, `~/.codex/skills`, `~/.pi/agent/skills`) | The harness itself — **not** Threebot |
+
+A global skill in your user-level folders may therefore also be available to every Bot that harness
+serves, even if it never appears in the Bot's workspace. Details › Skills says this plainly
+("Global harness skills may also be available to this Bot…") rather than claiming per-Bot isolation
+it cannot enforce. When a provider reports a skill's scope, Threebot only separates workspace skills
+from verified globals when the provider's snapshot for that workspace says so; anything else stays
+an unknown-origin provider report, and the globe marker is reserved for verified globals.
+
+The shared library is validated exactly like a Bot's own canonical folder (no links, size and depth
+limits, valid slugs). A Bot's own `.bot/skills/<slug>/` always wins over a shared copy of the same
+slug. If the exact skill folder in a harness folder is a symbolic link, Threebot can replace just
+that link with its managed copy (Details › Skills → `Replace symlink`, with a confirmation naming
+the path); parent-folder links and Git-tracked paths are never touched, and the link's target is
+not changed.
+
 ## Pi
 
 For every Bot the gateway writes `.pi/mcp.json` next to `.mcp.json` and `.codex/config.toml`:

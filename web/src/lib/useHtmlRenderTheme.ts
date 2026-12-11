@@ -8,7 +8,7 @@ import {
   DEFAULT_SANS_FAMILY,
   sanitizeFontFamily,
 } from "../../../shared/theme-preferences.mts";
-import { CUSTOM_THEME_STYLE_ID } from "./themeEngine";
+import { CUSTOM_THEME_STYLE_ID, THEME_PACKAGE_STYLE_ID } from "./themeEngine";
 import {
   buildAccessibleChartPalette,
   buildHtmlPreviewThemeFromTokens,
@@ -63,6 +63,30 @@ const BUILTIN_PALETTE_FALLBACKS: Readonly<Record<string, BuiltinPaletteFallback>
     accent: "#4d9bff",
     danger: "#e5484d",
     success: "#3fa45b",
+  },
+  "dark:grokbot": {
+    bg: "#121212",
+    surface: "#0e0e0e",
+    elevated: "#1f1f1f",
+    fg: "#f5f5f5",
+    muted: "#f5f5f5a8",
+    border: "#f5f5f50f",
+    borderStrong: "#f5f5f51a",
+    accent: "#4d9bff",
+    danger: "#ff6463",
+    success: "#00ba69",
+  },
+  "light:grokbot": {
+    bg: "#fcfcfc",
+    surface: "#f5f5f5",
+    elevated: "#ffffff",
+    fg: "#1c1c1c",
+    muted: "#1c1c1cad",
+    border: "#1c1c1c14",
+    borderStrong: "#1c1c1c1f",
+    accent: "#1680f3",
+    danger: "#e72e3b",
+    success: "#10ab61",
   },
   "dark:midnight": {
     bg: "#121020",
@@ -461,6 +485,8 @@ export function subscribeActiveTheme(onChange: () => void, doc?: Document): () =
         "data-palette",
         "data-theme-id",
         "data-theme-source",
+        "data-ui-style",
+        "data-accent",
         "data-density",
         "data-corners",
         "data-bot-accent-tint",
@@ -473,7 +499,7 @@ export function subscribeActiveTheme(onChange: () => void, doc?: Document): () =
         for (const rec of records) {
           if (
             rec.target instanceof HTMLElement &&
-            rec.target.id === CUSTOM_THEME_STYLE_ID
+            (rec.target.id === CUSTOM_THEME_STYLE_ID || rec.target.id === THEME_PACKAGE_STYLE_ID)
           ) {
             onChange();
             return;

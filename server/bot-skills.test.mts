@@ -176,7 +176,7 @@ test("the route answers this machine's Bots and never scans another machine's fo
 
   assert.equal(await call("/api/bots/local-bot/skills"), true);
   assert.equal(answers[0].status, 200);
-  assert.deepEqual(answers[0].body, { available: true, skills: [{ name: "memory", title: "memory", description: "Does memory things.", folder: ".pi/skills", path: ".pi/skills/memory/SKILL.md" }], incomplete: false, canonical: [], manifestError: false });
+  assert.deepEqual(answers[0].body, { available: true, skills: [{ name: "memory", title: "memory", description: "Does memory things.", folder: ".pi/skills", path: ".pi/skills/memory/SKILL.md" }], incomplete: false, canonical: [], manifestError: false, shared: [], sharedIncomplete: false });
   assert.equal(String(answers[0].headers["cache-control"]), "no-store");
 
   await call("/api/bots/adopted-bot/skills");
@@ -186,4 +186,128 @@ test("the route answers this machine's Bots and never scans another machine's fo
   assert.equal(answers[2].status, 404);
 
   assert.equal(await call("/api/bots/local-bot/other"), false, "other paths are left to the rest of the gateway");
+});
+
+test("shared library routes: promote, toggle, replace-symlink and delete reconcile local Bots only", async (t) => {
+  const root = await workspace(t);
+  const appDir = path.join(root, "app");
+  const alphaRoot = path.join(root, "alpha");
+  const betaRoot = path.join(root, "beta");
+  const remoteRoot = path.join(root, "remote");
+  await mkdir(appDir, { recursive: true });
+  for (const dir of [alphaRoot, betaRoot, remoteRoot]) await mkdir(dir, { recursive: true });
+  const put = async (base: string, rel: string, text: string) => {
+    await mkdir(path.join(base, ...rel.split("/").slice(0, -1)), { recursive: true });
+    await writeFile(path.join(base, ...rel.split("/")), text);
+  };
+  const botFor = (slug: string, workspaceRoot: string, environmentId = "local"): Bot => ({
+    slug, workspaceRoot, name: slug === "alpha" ? "Alpha" : slug === "beta" ? "Beta" : "Remote", label: "", shape: "sphere", color: "teal",
+    section: null, pinned: false, hidden: false, primary: false, creator: false, notifications: false, projectId: null, mainThreadId: null,
+    createdAt: "2026-01-01", adopted: false, environmentId, dataDir: workspaceRoot,
+  });
+  const bots = new Map<string, Bot>([
+    ["alpha", botFor("alpha", alphaRoot)],
+    ["beta", botFor("beta", betaRoot)],
+    ["remote", botFor("remote", remoteRoot, "env-elsewhere")],
+  ]);
+  await put(alphaRoot, ".bot/skills/review/SKILL.md", "---\nname: Review\ndescription: Reviews.\n---\n");
+  await put(alphaRoot, ".bot/skills/extra/SKILL.md", "---\nname: Extra\ndescription: Stays.\n---\n");
+  await put(betaRoot, ".bot/skills/notes/SKILL.md", "---\nname: Notes\n---\n");
+
+  const answers: { status: number; body: any }[] = [];
+  let body: unknown = {};
+  let syncs = 0;
+  const routes = createBotSkillsRoutes({
+    getBot: async (slug) => bots.get(slug) ?? null,
+    runsHere: async (bot) => (bot.environmentId ?? "local") === "local",
+    adoptedEntry: async () => null,
+    appDir,
+    listBots: async () => [...bots.values()],
+    saveBot: async (slug, patch) => { const bot = bots.get(slug)!; Object.assign(bot, patch); return bot; },
+    onSync: () => { syncs++; },
+    send: (_res, status, responseBody) => { answers.push({ status, body: responseBody }); },
+    readBody: async () => body,
+    requireJson: () => {},
+  });
+  const call = async (method: string, p: string, payload?: unknown) => {
+    body = payload ?? {};
+    answers.length = 0;
+    const req = { method } as any;
+    try {
+      const handled = await routes.handle(req, {} as any, new URL(`http://x${p}`));
+      return { handled, status: answers[0]?.status, response: answers[0]?.body };
+    } catch (error) {
+      // The gateway turns a thrown {status} into its answer; mirror that here.
+      return { handled: true, status: (error as { status?: number }).status ?? 500, response: { error: (error as Error).message } };
+    }
+  };
+
+  // Promote Alpha's review and extra into the library; a second promote is a conflict.
+  let r = await call("POST", "/api/bots/alpha/skills/promote", { slug: "review" });
+  assert.equal(r.status, 200);
+  assert.equal(r.response.promoted, "review");
+  r = await call("POST", "/api/bots/alpha/skills/promote", { slug: "extra" });
+  assert.equal(r.status, 200);
+  r = await call("POST", "/api/bots/alpha/skills/promote", { slug: "review" });
+  assert.equal(r.status, 409);
+
+  // Enabling a skill not in the library is refused.
+  r = await call("POST", "/api/bots/beta/skills/shared", { slug: "ghost", enabled: true });
+  assert.equal(r.status, 404);
+
+  // Beta turns both on: both are projected, and Alpha's list names Beta as a user.
+  r = await call("POST", "/api/bots/beta/skills/shared", { slug: "review", enabled: true });
+  assert.equal(r.status, 200);
+  r = await call("POST", "/api/bots/beta/skills/shared", { slug: "extra", enabled: true });
+  assert.equal(r.status, 200);
+  assert.deepEqual(bots.get("beta")!.sharedSkills, ["review", "extra"]);
+  assert.equal(await import("node:fs/promises").then((fs) => fs.readFile(path.join(betaRoot, ".agents/skills/review/SKILL.md"), "utf8")), "---\nname: Review\ndescription: Reviews.\n---\n");
+  r = await call("GET", "/api/bots/alpha/skills");
+  const alphaShared = r.response.shared.find((entry: any) => entry.slug === "review");
+  assert.deepEqual(alphaShared.usedBy, [{ slug: "beta", name: "Beta" }], "other Bots are named, not Alpha itself");
+  assert.equal(alphaShared.availability, "available");
+
+  // The library endpoint lists skills, Bots and usage.
+  r = await call("GET", "/api/skills/shared");
+  const reviewEntry = r.response.skills.find((entry: any) => entry.slug === "review");
+  assert.ok(reviewEntry);
+  assert.deepEqual(reviewEntry.usedBy, [{ slug: "beta", name: "Beta" }]);
+  assert.equal(r.response.bots.find((entry: any) => entry.slug === "beta").sharedSkills.includes("review"), true);
+
+  // Remote Bots refuse writes with a 409 naming their host machine.
+  r = await call("POST", "/api/bots/remote/skills/shared", { slug: "review", enabled: true });
+  assert.equal(r.status, 409);
+
+  // Replace a blocking symlink on Beta with the managed copy; the target is untouched.
+  const outside = path.join(root, "outside");
+  await put(outside, "sentinel.txt", "Keep me.\n");
+  await rm(path.join(betaRoot, ".agents/skills/review"), { recursive: true, force: true });
+  try { await symlink(outside, path.join(betaRoot, ".agents/skills/review"), dirLink); }
+  catch { return t.skip("links need extra privileges here"); }
+  r = await call("POST", "/api/bots/beta/skills/replace-symlink", { root: ".agents/skills", slug: "review" });
+  assert.equal(r.status, 200, JSON.stringify(r.response));
+  assert.equal(r.response.shared.find((entry: any) => entry.slug === "review").targets[0].status, "synced");
+  assert.equal(await import("node:fs/promises").then((fs) => fs.readFile(path.join(outside, "sentinel.txt"), "utf8")), "Keep me.\n");
+
+  // Deleting from the library reconciles local Bots and preserves Beta's setting as missing.
+  const before = syncs;
+  r = await call("DELETE", "/api/skills/shared/review");
+  assert.equal(r.status, 200);
+  assert.equal(r.response.removed, true);
+  assert.ok(Array.isArray(r.response.cleanup) && r.response.cleanup.some((entry: any) => entry.slug === "beta"), "local Bots were reconciled");
+  assert.equal(r.response.cleanup.some((entry: any) => entry.slug === "remote"), false, "remote Bots are never mutated");
+  assert.equal(syncs > before, true, "peers are told to sync");
+  assert.deepEqual(bots.get("beta")!.sharedSkills, ["review", "extra"], "the setting survives as missing");
+  assert.equal(r.response.library.skills.some((skill: any) => skill.slug === "review"), false);
+  // Deleting `review` must NOT drop `extra`'s projections on Beta!
+  assert.equal(await import("node:fs/promises").then((fs) => fs.readFile(path.join(betaRoot, ".agents/skills/extra/SKILL.md"), "utf8")), "---\nname: Extra\ndescription: Stays.\n---\n");
+  assert.equal(await import("node:fs/promises").then((fs) => fs.lstat(path.join(betaRoot, ".agents/skills/review/SKILL.md")).then(() => true, () => false)), false, "deleted shared skill copy was removed");
+  r = await call("GET", "/api/bots/beta/skills");
+  assert.equal(r.response.shared.find((entry: any) => entry.slug === "review").availability, "missing");
+  assert.equal(r.response.shared.find((entry: any) => entry.slug === "extra").targets[0].status, "synced");
+  assert.equal(r.response.canonical.some((entry: any) => entry.slug === "review"), false, "nothing was promoted into Beta's own folder");
+  // Disabling a missing shared skill is always allowed so Bots can clear stale entries.
+  r = await call("POST", "/api/bots/beta/skills/shared", { slug: "review", enabled: false });
+  assert.equal(r.status, 200);
+  assert.deepEqual(bots.get("beta")!.sharedSkills, ["extra"]);
 });

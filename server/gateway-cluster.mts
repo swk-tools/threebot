@@ -33,6 +33,8 @@ export interface ClusterNodeSyncDeps {
   onJoined: () => Promise<void>;
   beforeManifest: () => Promise<unknown>;
   applyFile: (rel: string, write: () => Promise<boolean>) => Promise<boolean>;
+  /** Called with applied paths after node-sync's file lock is released (e.g. re-projecting shared skills). */
+  onApplied?: (paths: string[]) => Promise<unknown> | unknown;
 }
 
 export function createGatewayNodeSync(deps: ClusterNodeSyncDeps) {
@@ -45,6 +47,7 @@ export function createGatewayNodeSync(deps: ClusterNodeSyncDeps) {
     onJoined: deps.onJoined,
     beforeManifest: deps.beforeManifest,
     applyFile: deps.applyFile,
+    onApplied: deps.onApplied,
   });
 
   function syncAfter<Args extends unknown[], Result>(change: (...args: Args) => Promise<Result>) {

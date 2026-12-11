@@ -132,7 +132,7 @@ test("docs registry lists, searches, and reads canonical v0.2 docs offline", asy
   const androidSearch = await registry.search("Android Chrome WebAPK Share Target");
   assert.equal(androidSearch[0]?.slug, "mobile-android");
 
-  const gateSearch = await registry.search("T3_GATE_STATE_FILE Fallback Model Chains");
+  const gateSearch = await registry.search("Zero-Token Gate Scripts Fallback Model Chains");
   assert.equal(gateSearch[0]?.slug, "routines");
 
   const themeSearch = await registry.search("Open VSX custom CSS typography");
@@ -203,10 +203,10 @@ test("gateway docs routes serve list, search, Markdown, JSON, and block traversa
   assert.ok(listJson.docs.some((doc) => doc.slug === "mobile-android"));
   assert.ok(listJson.docs.some((doc) => doc.slug === "troubleshooting"));
 
-  const searchRes = await fetch(`${baseUrl}/api/docs?q=${encodeURIComponent("T3_GATE_STATE_FILE")}`);
+  const searchRes = await fetch(`${baseUrl}/api/docs?q=${encodeURIComponent("scheduledTaskGateScripts")}`);
   assert.equal(searchRes.status, 200);
   const searchJson = await searchRes.json() as { query: string; docs: Array<{ slug: string; score: number }> };
-  assert.equal(searchJson.query, "T3_GATE_STATE_FILE");
+  assert.equal(searchJson.query, "scheduledTaskGateScripts");
   assert.equal(searchJson.docs[0]?.slug, "routines");
   assert.ok((searchJson.docs[0]?.score ?? 0) > 0);
 
@@ -310,7 +310,8 @@ test("threebot_docs MCP tool integrates with bot MCP server and enforces bounded
   const readData = JSON.parse(textOf(readRes)) as { slug: string; content: string; truncated: boolean };
   assert.equal(readData.slug, "routines");
   assert.equal(readData.truncated, false);
-  assert.match(readData.content, /T3_GATE_STATE_FILE/u);
+  assert.match(readData.content, /Zero-Token Gate Scripts/u);
+  assert.doesNotMatch(readData.content, /T3_GATE_STATE_FILE is required/u);
 
   const clippedRes = await call({ action: "read", slug: "troubleshooting", maxChars: 600 });
   assert.notEqual(clippedRes.isError, true);
@@ -346,7 +347,8 @@ test("threebot_docs MCP tool integrates with bot MCP server and enforces bounded
   // Bot instructions helper snippet documents threebot_docs cleanly
   assert.equal(docsBotInstructionsSection(), BOT_DOCS_INSTRUCTIONS_SNIPPET);
   assert.match(BOT_DOCS_INSTRUCTIONS_SNIPPET, /threebot_docs/u);
-  assert.match(BOT_DOCS_INSTRUCTIONS_SNIPPET, /T3_GATE_STATE_FILE/u);
+  assert.match(BOT_DOCS_INSTRUCTIONS_SNIPPET, /Zero-Token Gate Scripts/u);
+  assert.doesNotMatch(BOT_DOCS_INSTRUCTIONS_SNIPPET, /T3_GATE_STATE_FILE/u);
   assert.ok(logs.length >= 3);
 });
 

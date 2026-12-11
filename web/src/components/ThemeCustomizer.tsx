@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import clsx from "clsx";
-import { AlertTriangle, ChevronDown, Monitor, Moon, Sun } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Copy, Download, Monitor, Moon, Sun } from "lucide-react";
 import {
   BUILTIN_PALETTE_IDS,
   CODE_FONT_PRESETS,
@@ -8,15 +8,19 @@ import {
   DEFAULT_THEME_TYPOGRAPHY,
   SANS_FONT_PRESETS,
   TYPOGRAPHY_BOUNDS,
+  isAdaptiveImportedTheme,
   normalizeThemePreferences,
   type ThemeAppearance,
   type ThemePreferences,
   type ThemeTypography,
+  type ThemeUiStyle,
 } from "../../../shared/theme-preferences.mts";
+import { exportActiveThemePackage, serializeThemePackage } from "../lib/customThemePackage";
 import { sanitizeCustomCss } from "../lib/themeCssSanitizer";
 import {
   applyThemePreferences,
   loadThemePreferences,
+  resolveImportedThemeVariables,
   saveThemePreferences,
   syncFromT3Preferences,
   type T3ThemeSettingsInput,
@@ -133,15 +137,16 @@ export function ThemeCustomizer({
       saveThemePreferences(next);
     }
     onChange?.(next, previous);
-    if (applyLive) applyThemePreferences(next, { activeBotColor });
+    if (applyLive) applyThemePreferences(next, { activeBotColor, accent });
   };
 
   useEffect(() => {
-    if (applyLive) applyThemePreferences(prefs, { activeBotColor });
-  }, [prefs, activeBotColor, applyLive]);
+    if (applyLive) applyThemePreferences(prefs, { activeBotColor, accent });
+  }, [prefs, activeBotColor, accent, applyLive]);
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [cssOpen, setCssOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const isDarkPreview =
     prefs.appearance === "dark" ||
@@ -153,8 +158,9 @@ export function ThemeCustomizer({
   const activeBuiltin = PALETTES.find((palette) => palette.id === builtinId) ?? PALETTES[0];
   // Dark-only palettes show Midnight in light mode (as the theme engine does), so the swatch shows what is in effect.
   const lightFallback = PALETTES.find((palette) => palette.id === "midnight")?.light ?? activeBuiltin.dark;
-  const [swatchBg, swatchAccent] = activeImported
-    ? [activeImported.cssVariables["--bg-app"] ?? "#18181b", activeImported.cssVariables["--accent"] ?? "#60a5fa"]
+  const activeImportedVars = activeImported ? resolveImportedThemeVariables(activeImported, isDarkPreview) : null;
+  const [swatchBg, swatchAccent] = activeImportedVars
+    ? [activeImportedVars["--bg-app"] ?? "#18181b", activeImportedVars["--accent"] ?? "#60a5fa"]
     : isDarkPreview ? activeBuiltin.dark : (activeBuiltin.light ?? lightFallback);
 
   const pickColorTheme = (value: string) => {
@@ -166,7 +172,13 @@ export function ThemeCustomizer({
     }
     const theme = prefs.importedThemes.find((item) => item.id === id);
     if (theme) {
-      commit((current) => ({ ...current, themeSource: theme.source ?? "vscode", activeThemeId: theme.id, appearance: theme.type, matchT3Theme: false }));
+      commit((current) => ({
+        ...current,
+        themeSource: theme.source ?? "vscode",
+        activeThemeId: theme.id,
+        appearance: isAdaptiveImportedTheme(theme) ? current.appearance : theme.type,
+        matchT3Theme: false,
+      }));
     }
   };
 
@@ -206,6 +218,12 @@ export function ThemeCustomizer({
   const accentOptions: readonly Option<AccentChoice>[] = [
     { id: "black", label: t("settings.appearance.accentBlack"), icon: <span className="appearance-dot appearance-black" aria-hidden="true" /> },
     { id: "bot", label: t("settings.appearance.accentBot"), icon: <span className="appearance-dot appearance-spectrum" aria-hidden="true" /> },
+  ];
+
+  const uiStyleOptions: readonly (readonly [ThemeUiStyle, string])[] = [
+    ["auto", t("settings.appearance.uiStyleAuto")],
+    ["default", t("settings.appearance.uiStyleDefault")],
+    ["grokbot", t("settings.appearance.uiStyleGrokBot")],
   ];
 
   return (
@@ -249,6 +267,14 @@ export function ThemeCustomizer({
               <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted" />
             </span>
           </span>
+        </Row>
+        <Row title={t("settings.appearance.uiStyle")} desc={t("settings.appearance.uiStyleDesc")}>
+          <Select<ThemeUiStyle>
+            label={t("settings.appearance.uiStyle")}
+            value={prefs.uiStyle}
+            options={uiStyleOptions}
+            onChange={(uiStyle) => commit((current) => ({ ...current, uiStyle }))}
+          />
         </Row>
         <Row title={t("settings.appearance.moreThemes")} desc={t("settings.appearance.moreThemesDesc")}>
           <Pill variant="soft" aria-haspopup="dialog" onClick={() => setLibraryOpen(true)}>
@@ -321,11 +347,72 @@ export function ThemeCustomizer({
             {t("settings.appearance.editCss")}
           </Pill>
         </Row>
+        <Row title={t("settings.appearance.themePackage")} desc={t("settings.appearance.themePackageDesc")}>
+          <Pill variant="soft" aria-haspopup="dialog" onClick={() => setExportOpen(true)}>
+            {t("settings.appearance.exportTheme")}
+          </Pill>
+        </Row>
       </Group>
 
       {libraryOpen && <ThemeLibraryDialog prefs={prefs} commit={commit} fetchImpl={fetchImpl} onClose={() => setLibraryOpen(false)} />}
       {cssOpen && <CustomCssDialog value={prefs.customCss} onSave={(customCss) => commit((current) => ({ ...current, customCss }))} onClose={() => setCssOpen(false)} />}
+      {exportOpen && <ExportThemeDialog prefs={prefs} dark={isDarkPreview} onClose={() => setExportOpen(false)} />}
     </div>
+  );
+}
+
+/** Portable Threebot Custom Theme Pack JSON exporter (supports adaptive light+dark modes, UI style, and bundled CSS). */
+function ExportThemeDialog({ prefs, dark, onClose }: { prefs: ThemePreferences; dark: boolean; onClose: () => void }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const pkg = useMemo(() => exportActiveThemePackage(prefs, { dark }), [prefs, dark]);
+  const json = useMemo(() => serializeThemePackage(pkg), [pkg]);
+  const fileName = `${pkg.id.replace(/[^a-z0-9-]+/gi, "-").replace(/^-+|-+$/g, "") || "threebot-theme"}.threebot-theme.json`;
+
+  const copyJson = async () => {
+    try {
+      await navigator.clipboard?.writeText(json);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      /* Clipboard may be unavailable in restricted contexts. */
+    }
+  };
+
+  const downloadJson = () => {
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  return (
+    <Modal onClose={onClose} title={t("settings.appearance.exportThemeTitle")} className="custom-css-modal h-[min(600px,88vh)] w-[min(640px,94vw)]">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+        <textarea
+          aria-label={t("settings.appearance.exportThemeTitle")}
+          readOnly
+          value={json}
+          spellCheck={false}
+          className="settings-input min-h-[240px] w-full flex-1 resize-none py-2 font-mono text-[12px] leading-5"
+        />
+        <p className="text-[12px] text-muted">{t("settings.appearance.exportThemeHint")}</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Pill variant="soft" onClick={() => void copyJson()}>
+            {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+            <span>{copied ? t("settings.appearance.copiedJson") : t("settings.appearance.copyJson")}</span>
+          </Pill>
+          <Pill variant="soft" onClick={downloadJson}>
+            <Download size={14} aria-hidden="true" />
+            <span>{t("settings.appearance.downloadJson")}</span>
+          </Pill>
+          <Pill variant="primary" onClick={onClose}>{t("common.done")}</Pill>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

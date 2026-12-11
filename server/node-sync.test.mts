@@ -292,3 +292,66 @@ test("linked memory/ keeps syncing, a refused skill link does not abort peer syn
   const leftovers = (await readdir(path.dirname(collision))).filter((name) => name.endsWith(".tmp"));
   assert.deepEqual(leftovers, [], "failed writes leave no .sync.tmp files behind");
 });
+
+test("isAllowedSyncPath carries the shared library under the canonical rules only", () => {
+  assert.equal(isAllowedSyncPath(".botapp/skills/handbook/SKILL.md"), true);
+  assert.equal(isAllowedSyncPath(".botapp/skills/handbook/references/rules.md"), true);
+  assert.equal(isAllowedSyncPath(".botapp/skills/handbook"), false, "a bare folder is not a file");
+  assert.equal(isAllowedSyncPath(".botapp/skills/CON/SKILL.md"), false);
+  assert.equal(isAllowedSyncPath(".botapp/skills/handbook/.hidden"), false);
+  assert.equal(isAllowedSyncPath(".botapp/skills/handbook/notes.tmp"), false);
+  assert.equal(isAllowedSyncPath(".botapp/skills/handbook/node_modules/x.js"), false);
+  assert.equal(isAllowedSyncPath(".botapp/skills/.manifest.json"), false);
+});
+
+test("a shared library file arriving from a peer is manifested, applied outside the file lock, and re-projects its Bots", async (t) => {
+  const nas = await makeNode("node-shared-nas-");
+  const m5 = await makeNode("node-shared-m5-");
+  t.after(() => Promise.all([rm(nas.root, { recursive: true, force: true, maxRetries: 5 }), rm(m5.root, { recursive: true, force: true, maxRetries: 5 })]));
+  // NAS holds the library; M5 has a Bot that will use it once it arrives.
+  await mkdir(path.join(nas.appDir, "skills", "handbook"), { recursive: true });
+  await writeFile(path.join(nas.appDir, "skills", "handbook", "SKILL.md"), "---\nname: Handbook\n---\n");
+  await mkdir(path.join(m5.root, "ops"), { recursive: true });
+
+  const applied: string[][] = [];
+  let projecting = false;
+  const m5Sync = createNodeSync({
+    botsRoot: m5.root, appDir: m5.appDir, vaultFile: m5.vaultFile, vaultKeyFile: m5.vaultKeyFile, sessionSecretFile: m5.sessionSecretFile,
+    // Records whether a projection ran while applyIncomingFile still held its lock would deadlock the
+    // shared→skills locks; resolving here (after the write settles) proves the callback is outside it.
+    onApplied: async (paths) => {
+      applied.push(paths);
+      await syncBotSkills({ workspaceRoot: path.join(m5.root, "ops"), appDir: m5.appDir, sharedSlugs: ["handbook"] });
+      projecting = true;
+    },
+  });
+  const nasSync = createNodeSync({ botsRoot: nas.root, appDir: nas.appDir, vaultFile: nas.vaultFile, vaultKeyFile: nas.vaultKeyFile, sessionSecretFile: nas.sessionSecretFile });
+
+  const manifest = await nasSync.manifest();
+  assert.ok(manifest.some((entry) => entry.path === ".botapp/skills/handbook/SKILL.md"), "the library is offered to peers");
+  const file = manifest.find((entry) => entry.path === ".botapp/skills/handbook/SKILL.md")!;
+  const data = await nasSync.readSyncFile(file.path);
+  assert.ok(data);
+  const wrote = await m5Sync.applyIncomingFile(file.path, data!.bytes, file.mtimeMs + 1000);
+  assert.equal(wrote, true);
+  assert.equal(projecting, true, "the Bot was re-projected after the file landed");
+  assert.deepEqual(applied, [[".botapp/skills/handbook/SKILL.md"]]);
+  assert.equal(await readFile(path.join(m5.root, "ops", ".agents", "skills", "handbook", "SKILL.md"), "utf8"), "---\nname: Handbook\n---\n");
+});
+
+test("a link on the way to .botapp/skills is neither walked nor written through", async (t) => {
+  const node = await makeNode("node-shared-link-");
+  t.after(() => rm(node.root, { recursive: true, force: true, maxRetries: 5 }));
+  const outside = await mkdtemp(path.join(tmpdir(), "node-shared-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true, maxRetries: 5 }));
+  await writeFile(path.join(outside, "SKILL.md"), "---\nname: Outside\n---\n");
+  try { await symlink(outside, path.join(node.appDir, "skills"), process.platform === "win32" ? "junction" : "dir"); }
+  catch { return t.skip("links need extra privileges here"); }
+  const sync = createNodeSync({ botsRoot: node.root, appDir: node.appDir, vaultFile: node.vaultFile, vaultKeyFile: node.vaultKeyFile, sessionSecretFile: node.sessionSecretFile });
+  assert.equal((await sync.manifest()).some((entry) => entry.path.startsWith(".botapp/skills/")), false, "nothing outside is offered");
+  await assert.rejects(
+    sync.applyIncomingFile(".botapp/skills/handbook/SKILL.md", Buffer.from("---\nname: Handbook\n---\n"), Date.now() + 60_000),
+    (error: Error & { status?: number }) => error.status === 409,
+  );
+  assert.deepEqual(await readdir(outside), ["SKILL.md"], "nothing was written through the link");
+});

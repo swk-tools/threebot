@@ -23,6 +23,7 @@ import { chatOnScreen, isThreadWorking, threadDot, threadNeedsRead, notification
 import { availableSections } from "../lib/sections";
 import { prefetchIntent } from "../lib/prefetchIntent";
 import { useGlobalShortcutsActive } from "../lib/shortcuts";
+import { useGrokBotUi } from "../lib/useUiStyle";
 import type { Bot, ThreadShell } from "../lib/types";
 import { useT, type TranslateFn } from "../i18n";
 
@@ -96,6 +97,8 @@ export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet
     return key ? threadDot(thread, { viewed: chatOnScreen(surface, bot, key, { visible: documentVisible, narrow: wide }), quiet: !!thread && quietRoutinePass(thread) }) : null;
   };
   const projectsOn = useProjectsOn();
+  const grokBotUi = useGrokBotUi();
+  const hasRooms = useApp((s) => Object.keys(s.rooms).length > 0);
   const shortcutsActive = useGlobalShortcutsActive();
   const [, tick] = useState(0);
   useEffect(() => { const timer = setInterval(() => tick((v) => v + 1), 30_000); return () => clearInterval(timer); }, []);
@@ -170,6 +173,10 @@ export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet
 
   /** One button for both: the choice between a Bot and a Room happens here, not in two pluses. */
   const openCreate = (event: { currentTarget: HTMLButtonElement }) => {
+    if (grokBotUi) {
+      openDialog("new-bot");
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     setMenu({ x: rect.left, y: rect.bottom + 6, items: [
       { label: t("nav.newBot"), icon: <BotIcon size={14} />, detail: t("nav.newBotDetail"), onSelect: () => openDialog("new-bot") },
@@ -244,6 +251,21 @@ export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet
       setMenu({ x: e.clientX, y: e.clientY, items });
       return;
     }
+    if (grokBotUi && !wide) {
+      const lifecycle = lifecycleItems(thread, t);
+      const items: MenuItem[] = [
+        ...(bot.primary ? [] : [pinItem, moveItem]),
+        unreadItem,
+        renameItem,
+        copyIdItem,
+        hideItem,
+        { label: t("common.more"), icon: <Ellipsis size={14} />, items: [...lifecycle, mainBotItem, creatorItem] },
+        "divider",
+        deleteItem,
+      ];
+      setMenu({ x: e.clientX, y: e.clientY, items });
+      return;
+    }
     const [finishItem, ...archiveItems] = lifecycleItems(thread, t);
     const items: MenuItem[] = [
       ...(finishItem ? [finishItem] : []),
@@ -312,20 +334,22 @@ export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet
         {wide
           ? <button className="mobile-account grid size-11 place-items-center rounded-full border border-line bg-elevated text-[18px] font-semibold" aria-label={t("nav.settings")} onClick={() => { useApp.setState({ settingsPane: "overview" }); openDialog("settings"); }}>{(settings?.userName || t("common.you"))[0].toUpperCase()}</button>
           : <>
-              <RoundButton className="new-bot-button" onClick={openCreate} title={t("common.create")} aria-label={t("common.create")}><Plus size={16} /></RoundButton>
-              <RoundButton ref={sidebarToggleRef} className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" onClick={() => setSidebarCompact(true)} title={shortcutsActive ? t("nav.collapseSidebarShortcut", { shortcut: "⌘B" }) : t("nav.collapseSidebar")} aria-label={t("nav.collapseSidebar")} aria-keyshortcuts={shortcutsActive ? "Meta+B" : undefined}><PanelLeftClose size={16} /></RoundButton>
+              <RoundButton className="new-bot-button" onClick={openCreate} title={grokBotUi ? t("nav.newBot") : t("common.create")} aria-label={grokBotUi ? t("nav.newBot") : t("common.create")}><Plus size={16} /></RoundButton>
+              {!grokBotUi && <RoundButton ref={sidebarToggleRef} className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" onClick={() => setSidebarCompact(true)} title={shortcutsActive ? t("nav.collapseSidebarShortcut", { shortcut: "⌘B" }) : t("nav.collapseSidebar")} aria-label={t("nav.collapseSidebar")} aria-keyshortcuts={shortcutsActive ? "Meta+B" : undefined}><PanelLeftClose size={16} /></RoundButton>}
             </>}
       </div>
 
       {wide && attention && <button className="mobile-attention pop-in" aria-label={attention === "above" ? t("nav.jumpToAttentionAbove") : t("nav.jumpToAttentionBelow")} onClick={jumpToAttention}>{t("nav.needsAttention")}{attention === "above" ? <ChevronUp size={18} aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}</button>}
 
       <div ref={list} onScroll={wide ? measureAttention : undefined} className="bot-list scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        <NeedsYouRow large={wide} />
-        <div className={clsx("mb-1 grid gap-1", projectsOn && "grid-cols-2")}>
-          {projectsOn && <ProjectsRow large={wide} current={page === "projects"} short />}
-          <MapRow large={wide} current={page === "map"} />
-          <WorkRow large={wide} current={page === "work"} />
-        </div>
+        {!grokBotUi && <NeedsYouRow large={wide} />}
+        {!grokBotUi && (
+          <div className={clsx("mb-1 grid gap-1", projectsOn && "grid-cols-2")}>
+            {projectsOn && <ProjectsRow large={wide} current={page === "projects"} short />}
+            <MapRow large={wide} current={page === "map"} />
+            <WorkRow large={wide} current={page === "work"} />
+          </div>
+        )}
         {pinned.length > 0 && (
           <div {...dropProps("pinned", { pinned: true })} className={clsx("pinned-bots flex flex-wrap gap-1 rounded-[10px] px-1 pt-1 pb-3", dropZone === "pinned" && "bg-hover")}>
             {pinned.map((b) => {
@@ -345,10 +369,10 @@ export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet
                   className={clsx("pinned-bot flex w-[76px] flex-col items-center gap-1.5 rounded-2xl pt-2.5 pb-2 transition-colors", selected === b.slug ? "bg-active" : "hover:bg-hover")}
                 >
                   <span className="relative">
-                    <ActivityAvatar threadId={b.mainThreadId} status={st} quietWaiting={wide} shape={b.shape} color={b.color} material={b.material} picture={b.avatarImage} petdex={b.avatarPetdex} size={wide ? 52 : 60} role={role} />
+                    <ActivityAvatar threadId={b.mainThreadId} status={st} quietWaiting={wide} shape={b.shape} color={b.color} material={b.material} picture={b.avatarImage} petdex={b.avatarPetdex} size={wide ? (grokBotUi ? 56 : 52) : (grokBotUi ? 52 : 60)} role={role} />
                     {dot && <SemanticDot dot={dot} className="absolute -top-0.5 -right-0.5" />}
                   </span>
-                  <span className="pinned-name w-full truncate px-1 text-center text-[12px] text-fg/90">{b.name}{role && <span className="pinned-role-label block text-[10px] text-muted">{role}</span>}</span>
+                  <span className="pinned-name w-full truncate px-1 text-center text-[12px] text-fg/90">{b.name}{!grokBotUi && role && <span className="pinned-role-label block text-[10px] text-muted">{role}</span>}</span>
                 </RosterButton>
                 <button aria-label={t("nav.optionsForBot", { name: b.name })} title={t("nav.optionsForBot", { name: b.name })} onClick={(event) => openMenu(event, b)} className="absolute -top-1 right-0 grid size-7 place-items-center rounded-full bg-sidebar text-muted hover:bg-hover"><Ellipsis size={16} /></button>
                 </div>
@@ -378,7 +402,7 @@ export function Sidebar({ wide = false, quiet = false }: { wide?: boolean; quiet
         ))}
 
         <HermesSidebar large={wide} />
-        <RoomsSection large={wide} />
+        {(!grokBotUi || hasRooms) && <RoomsSection large={wide} />}
 
         {Object.keys(bots).length === 0 && !hermesAny && (
           <div className="px-3 pt-6 text-center text-[13px] text-muted">
@@ -431,7 +455,7 @@ function ProjectsRow({ large, current, short = false }: { large: boolean; curren
   return (
     <button onClick={() => openProjects()} aria-current={current ? "page" : undefined} className={clsx("projects-nav flex w-full min-w-0 items-center gap-3 rounded-[10px] px-2 text-left transition-colors", large ? "py-[9px]" : "py-[7px]", current ? "bg-active" : "hover:bg-hover")}>
       <span className={clsx("grid shrink-0 place-items-center rounded-[12px] border border-line text-muted", large ? "size-11" : "size-9")}><FolderKanban size={large ? 20 : 17} /></span>
-      <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] leading-5">{t("nav.projects")}</span><span className="block truncate text-[12.5px] leading-[18px] text-muted">{open === null ? short ? t("nav.projectsShortDesc") : t("nav.projectsDesc") : open ? `${open}${short ? "" : " open"} to-do${open === 1 ? "" : "s"}` : t("nav.projectsOpenTodos", { count: 0 })}</span></span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] leading-5">{t("nav.projects")}</span><span className="block truncate text-[12.5px] leading-[18px] text-muted">{open === null ? (short ? t("nav.projectsShortDesc") : t("nav.projectsDesc")) : open ? (short ? `${open}` : t("projects.openTodosCount", { count: open })) : t("nav.projectsOpenTodos", { count: 0 })}</span></span>
     </button>
   );
 }
@@ -528,27 +552,30 @@ export function messageDate(iso?: string, now = new Date()) {
 
 function AccountRow({ compact = false }: { compact?: boolean }) {
   const t = useT();
+  const grokBotUi = useGrokBotUi();
   const settings = useApp((s) => s.settings);
   const connection = useApp((s) => s.connection);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const name = settings?.userName || t("common.you");
   return (
-    <div className={clsx("flex h-[60px] shrink-0 items-center gap-2 px-3", compact && "justify-center")}>
+    <div className={clsx("sidebar-account-footer flex h-[60px] shrink-0 items-center gap-2 px-3", compact && "justify-center")}>
       <button
         onClick={(e) => {
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          setMenu({ x: r.left, y: r.top - 150 });
+          setMenu({ x: r.left, y: r.top - (grokBotUi ? 268 : 150) });
         }}
         aria-label={t("nav.accountMenuAria")}
         className={clsx("flex min-w-0 items-center gap-2.5 rounded-xl px-1.5 py-1.5 hover:bg-hover", !compact && "flex-1")}
       >
-        <span className="relative grid size-7 place-items-center rounded-full bg-pill-soft text-[12px] font-medium">
+        <span className={clsx("sidebar-account-avatar relative grid size-7 place-items-center rounded-full text-[12px] font-medium", grokBotUi ? "bg-pill text-pill-fg" : "bg-pill-soft")}>
           {name[0]?.toUpperCase()}
-          <span className={clsx("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-[var(--bg-sidebar)]", connection === "open" ? "bg-success" : connection === "connecting" ? "bg-attention" : "bg-danger")} title={t("nav.t3ConnectionStatus", { status: connection })} />
+          {(!grokBotUi || connection !== "open") && (
+            <span className={clsx("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-[var(--bg-sidebar)]", connection === "open" ? "bg-success" : connection === "connecting" ? "bg-attention" : "bg-danger")} title={t("nav.t3ConnectionStatus", { status: connection })} />
+          )}
         </span>
         {!compact && <span className="truncate text-[13.5px]">{name}</span>}
       </button>
-      {!compact && <RoundButton onClick={openApps} title={t("nav.apps")} aria-label={t("nav.apps")}>
+      {!compact && <RoundButton className={grokBotUi ? "sidebar-apps-btn" : undefined} onClick={openApps} title={t("nav.apps")} aria-label={t("nav.apps")}>
         <LayoutGrid size={15} />
       </RoundButton>}
       {!compact && <UpdateButton />}
@@ -659,17 +686,39 @@ function lifecycleItems(thread: ThreadShell | undefined, t: TranslateFn): MenuIt
 /** Mounted only while open, so usage is read when asked for rather than for the whole session. */
 function AccountMenu({ x, y, onClose }: { x: number; y: number; onClose: () => void }) {
   const t = useT();
+  const grokBotUi = useGrokBotUi();
+  const projectsOn = useProjectsOn();
   const usagePeak = useUsagePeak();
+  const workspaceSubmenu: MenuItem = {
+    label: t("common.more"),
+    icon: <Ellipsis size={14} />,
+    items: [
+      { label: t("nav.work"), icon: <BriefcaseBusiness size={14} />, onSelect: openWork },
+      { label: t("nav.botMap"), icon: <MapIcon size={14} />, onSelect: openBotMap },
+      ...(projectsOn ? [{ label: t("nav.projects"), icon: <FolderKanban size={14} />, onSelect: () => openProjects() }] : []),
+      { label: "Browse Templates", icon: <Sparkles size={14} />, onSelect: () => openDialog("templates") },
+      { label: t("nav.newRoom"), icon: <Users size={14} />, onSelect: () => openDialog({ kind: "room" }) },
+    ],
+  };
   return (
     <Menu
       x={x}
       y={y}
       onClose={onClose}
       items={[
-        { label: t("nav.getMobileApp"), icon: <Smartphone size={14} />, onSelect: () => openDialog("mobile") },
-        { label: t("nav.usage"), icon: <Gauge size={14} />, detail: usagePeak === null ? undefined : t("nav.usagePercentUsed", { percent: usagePeak }), chevron: true, onSelect: () => { useApp.setState({ settingsPane: "usage" }); openDialog("settings"); } },
-        { label: t("settings.updates.whatsNew"), icon: <Sparkles size={14} />, onSelect: () => window.dispatchEvent(new Event("threebot:open-whats-new")) },
-        { label: t("nav.settings"), icon: <SettingsIcon size={14} />, onSelect: () => openDialog("settings") },
+        ...(grokBotUi ? [
+          { label: t("nav.settings"), icon: <SettingsIcon size={14} />, onSelect: () => openDialog("settings") },
+          { label: t("nav.usage"), icon: <Gauge size={14} />, detail: usagePeak === null ? undefined : t("nav.usagePercentUsed", { percent: usagePeak }), chevron: true, onSelect: () => { useApp.setState({ settingsPane: "usage" }); openDialog("settings"); } },
+          { label: t("nav.apps"), icon: <LayoutGrid size={14} />, onSelect: openApps },
+          { label: t("nav.getMobileApp"), icon: <Smartphone size={14} />, onSelect: () => openDialog("mobile") },
+          { label: t("settings.updates.whatsNew"), icon: <Sparkles size={14} />, onSelect: () => window.dispatchEvent(new Event("threebot:open-whats-new")) },
+          workspaceSubmenu,
+        ] : [
+          { label: t("nav.getMobileApp"), icon: <Smartphone size={14} />, onSelect: () => openDialog("mobile") },
+          { label: t("nav.usage"), icon: <Gauge size={14} />, detail: usagePeak === null ? undefined : t("nav.usagePercentUsed", { percent: usagePeak }), chevron: true, onSelect: () => { useApp.setState({ settingsPane: "usage" }); openDialog("settings"); } },
+          { label: t("settings.updates.whatsNew"), icon: <Sparkles size={14} />, onSelect: () => window.dispatchEvent(new Event("threebot:open-whats-new")) },
+          { label: t("nav.settings"), icon: <SettingsIcon size={14} />, onSelect: () => openDialog("settings") },
+        ]),
         "divider",
         {
           label: t("common.signOut"),

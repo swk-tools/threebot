@@ -2,7 +2,7 @@
 // Every feature is detected: `useT3Features` says which ones this T3 has, and a component whose feature
 // reads "unsupported" renders nothing (or its fallback), never an error.
 import { useEffect, useSyncExternalStore } from "react";
-import { readFeatureMap, type T3FeatureId, type T3FeatureMap } from "../../../shared/t3-features.mts";
+import { readFeatureMap, type T3FeatureId, type T3FeatureMap, type T3FeatureState } from "../../../shared/t3-features.mts";
 
 export type { T3FeatureId, T3FeatureMap, T3FeatureState } from "../../../shared/t3-features.mts";
 
@@ -29,6 +29,7 @@ const json = (method: string, value: unknown): RequestInit => ({ method, body: J
 // ---------- feature map, shared by every component ----------
 
 let features: T3FeatureMap = readFeatureMap(null);
+let envFeatures: Record<string, Partial<T3FeatureMap>> = {};
 let loaded = false;
 let loading: Promise<T3FeatureMap> | null = null;
 const listeners = new Set<() => void>();
@@ -48,11 +49,18 @@ export function noteFeature(id: T3FeatureId, state: "supported" | "unsupported")
   features = { ...features, [id]: state };
   emit();
 }
+/** Record what a call learned for a specific remote T3 environment without altering local support. */
+export function noteEnvironmentFeature(environmentId: string, id: T3FeatureId, state: "supported" | "unsupported") {
+  if (envFeatures[environmentId]?.[id] === state) return;
+  envFeatures = { ...envFeatures, [environmentId]: { ...envFeatures[environmentId], [id]: state } };
+  emit();
+}
 /** What's known right now, outside React. */
 export const currentT3Features = (): T3FeatureMap => features;
 /** For tests: forget everything learned. */
 export function resetT3Features(next?: Partial<T3FeatureMap>) {
   features = { ...readFeatureMap(null), ...next };
+  envFeatures = {};
   loaded = Boolean(next);
   emit();
 }
@@ -61,6 +69,12 @@ export function useT3Features(): { features: T3FeatureMap; loaded: boolean } {
   const snapshot = useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => features);
   useEffect(() => { if (!loaded) void loadT3Features(); }, []);
   return { features: snapshot, loaded };
+}
+export function useEnvironmentFeature(environmentId: string | undefined, id: T3FeatureId): T3FeatureState | undefined {
+  return useSyncExternalStore(
+    (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    () => (environmentId ? envFeatures[environmentId]?.[id] : undefined),
+  );
 }
 /** Whether to show a feature: only once T3 said it has it. */
 export const useT3Feature = (id: T3FeatureId) => useT3Features().features[id] === "supported";

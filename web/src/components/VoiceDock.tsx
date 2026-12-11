@@ -6,16 +6,24 @@ import { recordVoiceCall, sendMessage } from "../store";
 import { useVoiceSettings, voiceLanguageOptions } from "./voiceSettings";
 import { browserRecognition, browserSpeak, saveVoiceSettings, VoiceSession, voiceLang, type VoiceObservation, type VoiceSettings, type VoiceState } from "../lib/voiceChat";
 import type { Bot } from "../lib/types";
+import { useT, type MessageKey } from "../i18n";
 import "./VoiceDock.css";
 
 const VOICE_ACTIVITY: Partial<Record<VoiceState["phase"], LocalActivity>> = { listening: "voice-listening", sending: "voice-sending", thinking: "voice-thinking", speaking: "voice-speaking" };
 
-const STATUS: Record<VoiceState["phase"], string> = {
-  listening: "Listening", sending: "Sending", thinking: "Thinking", speaking: "Speaking. Tap to skip", muted: "Muted", ended: "Call ended", error: "Voice chat stopped",
+const STATUS_KEY: Record<VoiceState["phase"], MessageKey> = {
+  listening: "chat.voice.statusListening",
+  sending: "chat.voice.statusSending",
+  thinking: "chat.voice.statusThinking",
+  speaking: "chat.voice.statusSpeaking",
+  muted: "chat.voice.statusMuted",
+  ended: "chat.voice.statusEnded",
+  error: "chat.voice.statusError",
 };
 const SPEEDS = [0.8, 1, 1.25, 1.5];
 
 export function VoiceDock({ bot, threadId, observation, onEnd }: { bot: Bot; threadId: string; observation: VoiceObservation; onEnd: () => void }) {
+  const t = useT();
   const [state, setState] = useState<VoiceState>({ phase: "listening", muted: false, heard: "", error: null });
   const [panel, setPanel] = useState(false);
   const settings = useVoiceSettings();
@@ -64,23 +72,24 @@ export function VoiceDock({ bot, threadId, observation, onEnd }: { bot: Bot; thr
   const language = lang.split("-")[0].toLowerCase();
   const choices = voices.filter((voice) => voice.lang.toLowerCase().startsWith(language) || voice.voiceURI === settings.voice);
   useReportLocalActivity(threadId, VOICE_ACTIVITY[state.phase] ?? null);
+  const statusText = t(STATUS_KEY[state.phase]);
 
-  return <div className="voice-dock" data-phase={state.phase} role="group" aria-label={`Voice chat with ${bot.name}`}>
+  return <div className="voice-dock" data-phase={state.phase} role="group" aria-label={t("chat.voice.callAria", { bot: bot.name })}>
     <div className="voice-dock-bar">
       <ActivityAvatar threadId={threadId} status={null} shape={bot.shape} color={bot.color} picture={bot.avatarImage} petdex={bot.avatarPetdex} size={34} />
-      <button type="button" className="voice-dock-wave" aria-label={STATUS[state.phase]} disabled={state.phase !== "speaking"} onClick={() => session.current?.skip()}>
+      <button type="button" className="voice-dock-wave" aria-label={statusText} disabled={state.phase !== "speaking"} onClick={() => session.current?.skip()}>
         {Array.from({ length: 20 }, (_, index) => <span key={index} style={{ animationDelay: `${index * 45}ms` }} aria-hidden="true" />)}
       </button>
-      <button type="button" className="voice-dock-button" aria-label="Show settings" aria-expanded={panel} onClick={() => setPanel((open) => !open)}><Settings size={20} aria-hidden="true" /></button>
-      <button type="button" className="voice-dock-button" aria-label={state.muted ? "Unmute" : "Mute"} aria-pressed={state.muted} onClick={() => session.current?.toggleMute()}>{state.muted ? <MicOff size={20} aria-hidden="true" /> : <Mic size={20} aria-hidden="true" />}</button>
-      <button type="button" className="voice-dock-hangup" aria-label="Hang up" onClick={onEnd}><X size={22} aria-hidden="true" /></button>
+      <button type="button" className="voice-dock-button" aria-label={t("chat.voice.showSettings")} aria-expanded={panel} onClick={() => setPanel((open) => !open)}><Settings size={20} aria-hidden="true" /></button>
+      <button type="button" className="voice-dock-button" aria-label={state.muted ? t("chat.voice.unmute") : t("chat.voice.mute")} aria-pressed={state.muted} onClick={() => session.current?.toggleMute()}>{state.muted ? <MicOff size={20} aria-hidden="true" /> : <Mic size={20} aria-hidden="true" />}</button>
+      <button type="button" className="voice-dock-hangup" aria-label={t("chat.voice.hangUp")} onClick={onEnd}><X size={22} aria-hidden="true" /></button>
     </div>
-    <span className="sr-only" role="status">{state.error ?? STATUS[state.phase]}</span>
+    <span className="sr-only" role="status">{state.error ?? statusText}</span>
     {(state.heard || state.error) && <p className="voice-dock-heard" data-error={!!state.error}>{state.error ?? state.heard}</p>}
     {panel && <div className="voice-dock-panel">
-      <label>Language<select value={settings.lang} onChange={(event) => change({ lang: event.target.value, voice: null })}>{voiceLanguageOptions().map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
-      <label>Voice<select value={settings.voice ?? ""} onChange={(event) => change({ voice: event.target.value || null })}><option value="">Default ({lang})</option>{choices.map((voice) => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name}</option>)}</select></label>
-      <div role="group" aria-label="Speed">{SPEEDS.map((rate) => <button key={rate} type="button" aria-pressed={settings.rate === rate} onClick={() => change({ rate })}>{rate}×</button>)}</div>
+      <label>{t("chat.voice.language")}<select value={settings.lang} onChange={(event) => change({ lang: event.target.value, voice: null })}>{voiceLanguageOptions().map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+      <label>{t("chat.voice.voice")}<select value={settings.voice ?? ""} onChange={(event) => change({ voice: event.target.value || null })}><option value="">{t("chat.voice.defaultVoice", { lang })}</option>{choices.map((voice) => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name}</option>)}</select></label>
+      <div role="group" aria-label={t("chat.voice.speed")}>{SPEEDS.map((rate) => <button key={rate} type="button" aria-pressed={settings.rate === rate} onClick={() => change({ rate })}>{rate}×</button>)}</div>
     </div>}
     <span className="voice-dock-handle" aria-hidden="true" />
   </div>;

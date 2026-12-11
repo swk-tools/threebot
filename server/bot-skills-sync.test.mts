@@ -10,8 +10,12 @@ import type { AdoptedBot, Git } from "./adopted-bots.mts";
 import {
   adoptSkillToCanonical,
   cleanupAdoptedSkills,
+  deleteSharedSkill,
   inspectBotSkillsSync,
   isSkillSlug,
+  promoteBotSkillToShared,
+  readSharedLibrary,
+  replaceSkillSymlink,
   syncBotSkills,
   validateManifest,
   SYNC_MAX_FILE_BYTES,
@@ -102,6 +106,7 @@ test("a canonical skill is copied into both harness folders and hashed in the ma
     targetRoot: ".agents/skills",
     sha256: sha("Read the guide.\n"),
     createdByThreebot: true,
+    source: "bot",
   });
   assert.deepEqual(manifest.createdDirs, [
     ".agents",
@@ -303,7 +308,11 @@ test("names a copy cannot reproduce are refused: Windows names, case folds and l
 test("the manifest is validated, and an unusable one stops every write and every delete", async (t) => {
   for (const broken of [
     "not json",
-    JSON.stringify({ version: 2, projections: {} }),
+    JSON.stringify({ version: 3, projections: {} }),
+    // v2 requires an explicit valid source on every projection; v1 defaults it, and a bogus source fails closed.
+    JSON.stringify({ version: 2, projections: { ".agents/skills/a/SKILL.md": { slug: "a", targetRoot: ".agents/skills", sha256: "a".repeat(64), createdByThreebot: true } } }),
+    JSON.stringify({ version: 2, projections: { ".agents/skills/a/SKILL.md": { slug: "a", targetRoot: ".agents/skills", sha256: "a".repeat(64), createdByThreebot: true, source: "elsewhere" } } }),
+    JSON.stringify({ version: 1, projections: { ".agents/skills/a/SKILL.md": { slug: "a", targetRoot: ".agents/skills", sha256: "a".repeat(64), createdByThreebot: true, source: "elsewhere" } } }),
     JSON.stringify({ version: 1, projections: { "../escape/SKILL.md": { slug: "escape", targetRoot: ".agents/skills", sha256: "a".repeat(64), createdByThreebot: true } } }),
     JSON.stringify({ version: 1, projections: { ".agents/skills/a/SKILL.md": { slug: "a", targetRoot: ".claude/skills", sha256: "a".repeat(64), createdByThreebot: true } } }),
     JSON.stringify({ version: 1, projections: { ".agents/skills/a/SKILL.md": { slug: "a", targetRoot: ".agents/skills", sha256: "short", createdByThreebot: true } } }),
@@ -652,4 +661,275 @@ test("stray dotfiles and .tmp files inside a canonical skill are ignored instead
   assert.equal(exists(root, ".agents/skills/tidy/SKILL.md.123.sync.tmp"), false);
   assert.equal(exists(root, ".agents/skills/tidy/references/.DS_Store"), false);
   assert.equal(exists(root, ".agents/skills/tidy/references/scratch.TMP"), false);
+});
+
+// ---------- shared library ----------
+
+async function botAndApp(t: { after: (fn: () => unknown) => void }) {
+  const root = await workspace(t);
+  const botRoot = path.join(root, "bot");
+  const appDir = path.join(root, ".botapp");
+  await mkdir(botRoot, { recursive: true });
+  await mkdir(appDir, { recursive: true });
+  return { root, botRoot, appDir };
+}
+
+const sharedSkill = async (appDir: string, slug: string, name = "Shared skill", extra: Record<string, string> = {}) => {
+  await put(appDir, `skills/${slug}/SKILL.md`, SKILL(name));
+  for (const [rel, text] of Object.entries(extra)) await put(appDir, `skills/${slug}/${rel}`, text);
+};
+
+test("an enabled shared skill is projected with source shared and a v2 manifest; turning it off downgrades to v1", async (t) => {
+  const { botRoot, appDir } = await botAndApp(t);
+  await sharedSkill(appDir, "handbook", "Handbook", { "references/rules.md": "Rules.\n" });
+
+  const on = await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: ["handbook"] });
+  assert.equal(await read(botRoot, ".agents/skills/handbook/references/rules.md"), "Rules.\n");
+  assert.equal(await read(botRoot, ".claude/skills/handbook/SKILL.md"), SKILL("Handbook"));
+  const manifest = await manifestOf(botRoot);
+  assert.equal(manifest.version, 2);
+  assert.equal(manifest.projections[".agents/skills/handbook/SKILL.md"].source, "shared");
+  const entry = on.shared.find((skill) => skill.slug === "handbook");
+  assert.deepEqual({ enabled: entry?.enabled, availability: entry?.availability, overriddenByBot: entry?.overriddenByBot }, { enabled: true, availability: "available", overriddenByBot: false });
+  assert.deepEqual(entry?.targets.map((target) => target.status), ["synced", "synced"]);
+
+  // Off again: the copies Threebot wrote are removed and the manifest is v1 with nothing shared in it.
+  const off = await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: [] });
+  assert.equal(exists(botRoot, ".agents/skills/handbook"), false);
+  assert.equal(off.summary.deleted, 4);
+  const downgraded = await manifestOf(botRoot);
+  assert.equal(downgraded.version, 1);
+  assert.deepEqual(downgraded.projections, {});
+  assert.equal(off.shared.find((skill) => skill.slug === "handbook")?.enabled, false);
+
+  // A hand-edited shared copy is preserved when the skill is turned off.
+  await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: ["handbook"] });
+  await put(botRoot, ".agents/skills/handbook/SKILL.md", "Edited by hand.\n");
+  await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: [] });
+  assert.equal(await read(botRoot, ".agents/skills/handbook/SKILL.md"), "Edited by hand.\n");
+  assert.equal(exists(botRoot, ".claude/skills/handbook"), false);
+});
+
+test("the Bot's own skill always overrides an enabled shared copy of the same slug", async (t) => {
+  const { botRoot, appDir } = await botAndApp(t);
+  await sharedSkill(appDir, "review", "Shared review");
+  await canonical(botRoot, "review", { "notes.md": "Ours.\n" }, "Own review");
+
+  const result = await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: ["review"] });
+  assert.equal(await read(botRoot, ".agents/skills/review/SKILL.md"), SKILL("Own review"), "the Bot's own bytes win");
+  assert.equal(await read(botRoot, ".agents/skills/review/notes.md"), "Ours.\n");
+  const entry = result.shared.find((skill) => skill.slug === "review");
+  assert.deepEqual({ availability: entry?.availability, overriddenByBot: entry?.overriddenByBot }, { availability: "available", overriddenByBot: true });
+  assert.equal((await manifestOf(botRoot)).projections[".agents/skills/review/SKILL.md"].source, "bot");
+});
+
+test("missing and unreadable shared skills are reported honestly and never projected", async (t) => {
+  const { botRoot, appDir } = await botAndApp(t);
+  // Unreadable: a library folder without a SKILL.md is not a skill.
+  await put(appDir, "skills/broken/notes.md", "No skill file here.\n");
+  const state = await inspectBotSkillsSync({ workspaceRoot: botRoot, appDir, sharedSlugs: ["broken", "ghost"] });
+  const bySlug = Object.fromEntries(state.shared.map((entry) => [entry.slug, entry]));
+  assert.equal(bySlug.broken.availability, "unreadable");
+  assert.equal(bySlug.ghost.availability, "missing");
+  assert.equal(state.sharedIncomplete, true);
+  const synced = await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: ["broken", "ghost"] });
+  assert.equal(exists(botRoot, ".agents/skills/broken"), false);
+  assert.equal(exists(botRoot, ".agents/skills/ghost"), false);
+  assert.equal(synced.summary.written, 0);
+});
+
+test("validateManifest accepts v1 and v2 and defaults v1's source to the Bot", async (t) => {
+  const shaA = "a".repeat(64);
+  const v1 = validateManifest({ version: 1, projections: { ".agents/skills/a/SKILL.md": { slug: "a", targetRoot: ".agents/skills", sha256: shaA, createdByThreebot: true } } });
+  assert.equal(v1?.projections[".agents/skills/a/SKILL.md"].source, "bot");
+  const v2 = validateManifest({ version: 2, projections: { ".agents/skills/a/SKILL.md": { slug: "a", targetRoot: ".agents/skills", sha256: shaA, createdByThreebot: true, source: "shared" } } });
+  assert.equal(v2?.version, 2);
+  assert.equal(v2?.projections[".agents/skills/a/SKILL.md"].source, "shared");
+  assert.equal(validateManifest({ version: 2, projections: {} })?.version, 2);
+});
+
+test("promote copies a canonical skill into the library, refuses duplicates, and works with a broken manifest", async (t) => {
+  const { botRoot, appDir } = await botAndApp(t);
+  await canonical(botRoot, "review", { "notes.md": "Ours.\n" });
+  const promoted = await promoteBotSkillToShared({ workspaceRoot: botRoot, appDir, slug: "review" });
+  assert.equal(promoted.title, "Demo skill");
+  assert.equal(await read(appDir, "skills/review/notes.md"), "Ours.\n");
+  await assert.rejects(promoteBotSkillToShared({ workspaceRoot: botRoot, appDir, slug: "review" }), (error: Error & { status?: number }) => error.status === 409);
+  await assert.rejects(promoteBotSkillToShared({ workspaceRoot: botRoot, appDir, slug: "missing" }), (error: Error & { status?: number }) => error.status === 409);
+
+  // Even a manifest Threebot can't read does not stop the copy: nothing about ownership is guessed.
+  await canonical(botRoot, "other");
+  await put(botRoot, ".bot/skills/.manifest.json", "not json");
+  await promoteBotSkillToShared({ workspaceRoot: botRoot, appDir, slug: "other" });
+  assert.equal(await read(appDir, "skills/other/SKILL.md"), SKILL("Demo skill"));
+  const library = await readSharedLibrary(appDir);
+  assert.deepEqual(library.skills.map((skill) => skill.slug).sort(), ["other", "review"]);
+});
+
+test("deleteSharedSkill removes the library copy and reconciles under the same lock", async (t) => {
+  const { botRoot, appDir } = await botAndApp(t);
+  await sharedSkill(appDir, "handbook");
+  await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: ["handbook"] });
+  assert.equal(exists(botRoot, ".agents/skills/handbook"), true);
+
+  const seen: string[] = [];
+  const result = await deleteSharedSkill({
+    appDir,
+    slug: "handbook",
+    reconcile: async () => {
+      seen.push(exists(appDir, "skills/handbook") ? "still-there" : "removed-first");
+      const synced = await syncBotSkills({ workspaceRoot: botRoot, sharedSlugs: ["handbook"] });
+      return synced.summary.deleted;
+    },
+  });
+  assert.equal(result.removed, true);
+  assert.deepEqual(seen, ["removed-first"]);
+  assert.equal(result.cleanup, 2, "both projected copies are gone as obsolete");
+  assert.equal(exists(botRoot, ".agents/skills/handbook"), false);
+  // The Bot keeps its setting: the skill now reports as missing, not forgotten.
+  const state = await inspectBotSkillsSync({ workspaceRoot: botRoot, appDir, sharedSlugs: ["handbook"] });
+  assert.equal(state.shared.find((skill) => skill.slug === "handbook")?.availability, "missing");
+  await assert.rejects(deleteSharedSkill({ appDir, slug: "handbook" }), (error: Error & { status?: number }) => error.status === 404);
+});
+
+// ---------- replaceSkillSymlink ----------
+
+async function skillWithAgentsLink(t: { after: (fn: () => unknown) => void; skip: (message?: string) => void }, slug = "review") {
+  const { botRoot, appDir } = await botAndApp(t);
+  await canonical(botRoot, slug, { "references/guide.md": "Guide.\n" });
+  const outside = await mkdtemp(path.join(tmpdir(), "bot-skills-replace-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true, maxRetries: 5 }));
+  await put(outside, "SKILL.md", SKILL("Outside skill"));
+  await put(outside, "sentinel.txt", "The target stays.\n");
+  await mkdir(path.join(botRoot, ".agents/skills"), { recursive: true });
+  let linked = true;
+  try { await symlink(outside, path.join(botRoot, ".agents/skills", slug), process.platform === "win32" ? "junction" : "dir"); }
+  catch { linked = false; }
+  if (!linked) { t.skip("links need extra privileges here"); return null; }
+  return { botRoot, appDir, outside };
+}
+
+test("replaceSkillSymlink swaps only the exact-folder link and projects the managed copy", async (t) => {
+  const setup = await skillWithAgentsLink(t);
+  if (!setup) return;
+  const { botRoot, appDir, outside } = setup;
+  const before = await inspectBotSkillsSync({ workspaceRoot: botRoot, appDir });
+  const agents = before.canonical[0].targets[0];
+  assert.equal(agents.status, "symlink");
+  assert.equal(agents.destination, ".agents/skills/review");
+  assert.equal(agents.replaceableSymlink, true);
+
+  const result = await replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "review", sharedSlugs: [] });
+  assert.deepEqual(result.canonical[0].targets.map((target) => target.status), ["synced", "synced"]);
+  assert.equal(await read(botRoot, ".agents/skills/review/SKILL.md"), SKILL("Demo skill"));
+  assert.equal(await read(botRoot, ".agents/skills/review/references/guide.md"), "Guide.\n");
+  // The link's target was never opened for writing, followed, or changed.
+  assert.equal(await read(outside, "sentinel.txt"), "The target stays.\n");
+  assert.equal(await read(outside, "SKILL.md"), SKILL("Outside skill"));
+  assert.equal((await manifestOf(botRoot)).projections[".agents/skills/review/SKILL.md"].source, "bot");
+});
+
+test("replaceSkillSymlink refuses parent links, real folders, plain files, missing paths and ineligible slugs", async (t) => {
+  const { botRoot, appDir } = await botAndApp(t);
+  const outside = await mkdtemp(path.join(tmpdir(), "bot-skills-parent-link-"));
+  t.after(() => rm(outside, { recursive: true, force: true, maxRetries: 5 }));
+  await canonical(botRoot, "review");
+
+  // A parent link at `.agents`: never replaced, and nothing is written through it.
+  try { await symlink(outside, path.join(botRoot, ".agents"), process.platform === "win32" ? "junction" : "dir"); }
+  catch { return t.skip("links need extra privileges here"); }
+  await assert.rejects(replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "review" }), (error: Error & { status?: number }) => error.status === 409);
+  assert.deepEqual((await readdir(outside)).filter((name) => name === "skills"), [], "nothing landed outside through the parent link");
+  await rm(path.join(botRoot, ".agents"), { recursive: true, force: true });
+
+  // Missing entirely.
+  await assert.rejects(replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "review" }), (error: Error & { status?: number }) => error.status === 409);
+  // A real folder is not a link.
+  await put(botRoot, ".agents/skills/review/SKILL.md", SKILL("Real folder"));
+  await assert.rejects(replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "review" }), (error: Error & { status?: number }) => error.status === 409);
+  assert.equal(await read(botRoot, ".agents/skills/review/SKILL.md"), SKILL("Real folder"));
+  // A plain file at the skill path is not a link either.
+  await rm(path.join(botRoot, ".agents/skills/review"), { recursive: true, force: true });
+  await put(botRoot, ".agents/skills/review", "A plain file.\n");
+  await assert.rejects(replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "review" }), (error: Error & { status?: number }) => error.status === 409);
+  assert.equal(await read(botRoot, ".agents/skills/review"), "A plain file.\n");
+  // Bad root, bad slug, and a slug this Bot neither owns nor uses from the library.
+  await assert.rejects(replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".pi/skills", slug: "review" }), (error: Error & { status?: number }) => error.status === 400);
+  await assert.rejects(replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "CON" }), (error: Error & { status?: number }) => error.status === 400);
+  await assert.rejects(replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "ghost" }), (error: Error & { status?: number }) => error.status === 409);
+});
+
+test("a git-tracked symlink is reported git-tracked, never replaceable, and refusing it changes nothing", async (t) => {
+  const setup = await skillWithAgentsLink(t);
+  if (!setup) return;
+  const { botRoot, appDir, outside } = setup;
+  const entry = adoptedAt(botRoot);
+  const git = fakeGit([".agents/skills/review/SKILL.md"]);
+  const state = await inspectBotSkillsSync({ workspaceRoot: botRoot, appDir, adopted: entry, git });
+  const agents = state.canonical[0].targets[0];
+  assert.equal(agents.status, "git-tracked");
+  assert.equal(agents.replaceableSymlink, undefined);
+  await assert.rejects(
+    replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "review", adopted: entry, git }),
+    (error: Error & { status?: number }) => error.status === 409,
+  );
+  assert.equal(await read(outside, "sentinel.txt"), "The target stays.\n");
+});
+
+test("replaceSkillSymlink refuses when the manifest is unreadable", async (t) => {
+  const setup = await skillWithAgentsLink(t);
+  if (!setup) return;
+  const { botRoot, appDir } = setup;
+  await put(botRoot, ".bot/skills/.manifest.json", '{"version":9}');
+  await assert.rejects(replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "review" }), (error: Error & { status?: number }) => error.status === 409);
+});
+
+test("a link inside the skill folder is reported but never marked replaceable", async (t) => {
+  const { botRoot, appDir } = await botAndApp(t);
+  const outside = await mkdtemp(path.join(tmpdir(), "bot-skills-inner-link-"));
+  t.after(() => rm(outside, { recursive: true, force: true, maxRetries: 5 }));
+  await canonical(botRoot, "review", { "references/guide.md": "Guide.\n" });
+  await syncBotSkills({ workspaceRoot: botRoot });
+  await put(outside, "guide.md", "Outside guide.\n");
+  await rm(path.join(botRoot, ".agents/skills/review/references"), { recursive: true, force: true });
+  try { await symlink(outside, path.join(botRoot, ".agents/skills/review/references"), process.platform === "win32" ? "junction" : "dir"); }
+  catch { return t.skip("links need extra privileges here"); }
+  const state = await inspectBotSkillsSync({ workspaceRoot: botRoot, appDir });
+  const agents = state.canonical[0].targets[0];
+  assert.equal(agents.status, "symlink");
+  assert.equal(agents.destination, ".agents/skills/review/references");
+  assert.equal(agents.replaceableSymlink, undefined, "only the exact skill-folder link is replaceable");
+});
+
+test("replaceSkillSymlink also works for an enabled shared skill", async (t) => {
+  const setup = await skillWithAgentsLink(t, "handbook");
+  if (!setup) return;
+  const { botRoot, appDir, outside } = setup;
+  // skillWithAgentsLink made a canonical skill; remove it so only the shared copy is eligible.
+  await rm(path.join(botRoot, ".bot/skills/handbook"), { recursive: true, force: true });
+  await mkdir(path.join(appDir, "skills/handbook"), { recursive: true });
+  await put(appDir, "skills/handbook/SKILL.md", SKILL("Shared handbook"));
+  const result = await replaceSkillSymlink({ workspaceRoot: botRoot, appDir, root: ".agents/skills", slug: "handbook", sharedSlugs: ["handbook"] });
+  assert.equal(result.shared.find((skill) => skill.slug === "handbook")?.targets[0].status, "synced");
+  assert.equal(await read(botRoot, ".agents/skills/handbook/SKILL.md"), SKILL("Shared handbook"));
+  assert.equal((await manifestOf(botRoot)).projections[".agents/skills/handbook/SKILL.md"].source, "shared");
+  assert.equal(await read(outside, "sentinel.txt"), "The target stays.\n");
+});
+
+test("a delayed sync reads persisted bot.json opt-ins under lock so a toggle-off is never undone", async (t) => {
+  const { botRoot, appDir } = await botAndApp(t);
+  await put(appDir, "skills/handbook/SKILL.md", SKILL("Shared handbook"));
+  await put(botRoot, ".bot/bot.json", JSON.stringify({ name: "Alpha", sharedSkills: ["handbook"] }));
+  await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: ["handbook"] });
+  assert.equal(exists(botRoot, ".agents/skills/handbook/SKILL.md"), true);
+
+  // Toggle off persists sharedSkills: [] and reconciles while an older caller still holds ["handbook"].
+  await put(botRoot, ".bot/bot.json", JSON.stringify({ name: "Alpha", sharedSkills: [] }));
+  await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: [] });
+  assert.equal(exists(botRoot, ".agents/skills/handbook/SKILL.md"), false);
+
+  // The stale caller now acquires the lock and runs: persisted bot.json wins, so the skill stays removed.
+  const stale = await syncBotSkills({ workspaceRoot: botRoot, appDir, sharedSlugs: ["handbook"] });
+  assert.equal(exists(botRoot, ".agents/skills/handbook/SKILL.md"), false);
+  assert.equal(stale.shared.find((skill) => skill.slug === "handbook")?.enabled, false);
 });

@@ -6,7 +6,7 @@ import {
   T3FeatureUnsupportedError, createT3FeatureCache, isFeatureUnsupported, isMethodNotFound, readFeatureMap,
 } from "../shared/t3-features.mts";
 import {
-  GATE_SCRIPT_EXAMPLE, GATE_STATE_ENV, MAX_FALLBACK_MODELS, gateDecision, normalizeFallbackModels, normalizeGate, normalizeRoutineAdvanced,
+  GATE_SCRIPT_EXAMPLE, GATE_TIMEOUT_SECONDS, MAX_FALLBACK_MODELS, normalizeFallbackModels, normalizeGate, normalizeRoutineAdvanced,
 } from "../shared/routine-advanced.mts";
 import {
   cleanTags, createProviderAuthSessions, createT3ExtendedRpc, providerAuthTransition, providerCliFallback, readAuthStep, readUsageLimit, safeUrl,
@@ -51,9 +51,12 @@ test("a -32601 is cached: the feature reads unsupported, T3 isn't asked again un
   // A feature that ships with another follows it until it's used itself.
   cache.set("providerInstall", "unsupported");
   assert.equal(cache.get("providerAuth"), "unsupported");
-  cache.fromDescriptor({ providerAuth: true, guestShare: "yes" });
+  cache.fromDescriptor({ providerAuth: true, guestShare: "yes", routineGateScript: true });
   assert.equal(cache.get("providerAuth"), "unsupported", "a cached refusal outranks a descriptor's claim");
   assert.equal(cache.get("guestShare"), "unknown", "only `true` declares a feature");
+  assert.equal(cache.get("routineGateScript"), "unknown", "T3 advertises scheduledTaskGateScripts, not routineGateScript");
+  cache.fromDescriptor({ scheduledTaskGateScripts: true });
+  assert.equal(cache.get("routineGateScript"), "supported", "scheduledTaskGateScripts capability activates gate scripts");
   assert.deepEqual(readFeatureMap({ hostResources: "supported", workflows: "bogus" }).workflows, "unknown");
 });
 
@@ -251,22 +254,17 @@ test("routine fallback chains: deduped, capped at 6 models and 3 provider famili
   assert.deepEqual(normalizeFallbackModels("nope").errors, ["Fallback models must be a list."]);
 });
 
-test("gate scripts: validated, fail open, and documented with T3_GATE_STATE_FILE", () => {
-  assert.deepEqual(normalizeGate("  \n ", undefined), { gateScript: null, gateTimeoutSeconds: 30, errors: [] });
-  assert.deepEqual(normalizeGate("exit 1\r\n", "45").gateScript, "exit 1\n");
-  assert.equal(normalizeGate("exit 1", "45").gateTimeoutSeconds, 45);
-  assert.match(normalizeGate("exit 1", 0).errors.join(), /from 1 to 600/);
-  assert.match(normalizeGate("exit 1", 1.5).errors.join(), /whole number/);
-  assert.match(normalizeGate("a\u0000b", 10).errors.join(), /NUL/);
-  assert.match(normalizeGate("x".repeat(17 * 1024), 10).errors.join(), /16 KB/);
-  assert.match(normalizeGate(42, 10).errors.join(), /text/);
-  assert.equal(gateDecision({ exitCode: 1 }), "skip");
-  assert.equal(gateDecision({ exitCode: 0 }), "run");
-  assert.equal(gateDecision({ exitCode: 2 }), "run", "a crashed gate wakes the model");
-  assert.equal(gateDecision({ exitCode: 1, timedOut: true }), "run");
-  assert.ok(GATE_SCRIPT_EXAMPLE.includes(`"$${GATE_STATE_ENV}"`));
+test("gate scripts: validated and aligned with T3 Code wire contract", () => {
+  assert.equal(GATE_TIMEOUT_SECONDS, 60);
+  assert.deepEqual(normalizeGate("  \n "), { gateScript: null, errors: [] });
+  assert.equal(normalizeGate("  exit 1\r\n  ").gateScript, "exit 1");
+  assert.match(normalizeGate("a\u0000b").errors.join(), /NUL/);
+  assert.match(normalizeGate("x".repeat(17 * 1024)).errors.join(), /16 KB/);
+  assert.match(normalizeGate(42).errors.join(), /text/);
+  assert.equal(GATE_SCRIPT_EXAMPLE.includes("T3_GATE_STATE_FILE"), false);
+  assert.deepEqual(normalizeGate(GATE_SCRIPT_EXAMPLE).errors, []);
   const all = normalizeRoutineAdvanced({ fallbackModels: [{ instanceId: "codex", model: "gpt" }], gateScript: GATE_SCRIPT_EXAMPLE, gateTimeoutSeconds: 20 });
-  assert.deepEqual([all.errors, all.value.fallbackModels.length, all.value.gateTimeoutSeconds], [[], 1, 20]);
+  assert.deepEqual([all.errors, all.value.fallbackModels.length, all.value.gateScript, "gateTimeoutSeconds" in all.value], [[], 1, GATE_SCRIPT_EXAMPLE, false]);
 });
 
 test("the routine check route validates against T3's providers", async (t) => {

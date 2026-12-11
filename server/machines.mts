@@ -27,6 +27,8 @@ export type Machine = {
   canStreamLinked?: boolean;
   /** True when the remote T3 accepts native `threadHandoff` imports (`capabilities.threadImport`). */
   canHandoff?: boolean;
+  /** True when this T3 advertises scheduled-task gate scripts (`capabilities.scheduledTaskGateScripts`). */
+  scheduledTaskGateScripts?: boolean;
   /** Reachable Threebot gateway URL on that machine (HTTPS on Tailnet or HTTP :3780). */
   threebotUrl?: string | null;
   /** Tailscale MagicDNS hostname when this machine is on the same tailnet. */
@@ -45,7 +47,7 @@ export type Descriptor = {
 };
 type Cached = {
   label?: string; t3Version?: string | null; threebotVersion?: string | null; threebotUrl?: string | null;
-  laptop?: boolean; alwaysOn?: boolean; canHandoff?: boolean; tailscaleHost?: string | null;
+  laptop?: boolean; alwaysOn?: boolean; canHandoff?: boolean; scheduledTaskGateScripts?: boolean; tailscaleHost?: string | null;
   lastSeenAt?: string | null; probedAt?: number;
 };
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -129,6 +131,7 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
       entry.laptop = descriptor.platform?.machine === "laptop";
       if (typeof descriptor.alwaysOn === "boolean") entry.alwaysOn = descriptor.alwaysOn;
       entry.canHandoff = descriptor.capabilities?.threadImport === true;
+      entry.scheduledTaskGateScripts = descriptor.capabilities?.scheduledTaskGateScripts === true;
       const host = new URL(origin).hostname;
       if (host.endsWith(".ts.net")) entry.tailscaleHost = host;
       const tb = await probeThreebot(host);
@@ -155,6 +158,7 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
       laptop: descriptor?.platform?.machine === "laptop", route: "local", paired: false, lastError: descriptor ? null : `T3 Code doesn't answer at ${t3Url}`,
       alwaysOn: typeof descriptor?.alwaysOn === "boolean" ? descriptor.alwaysOn : descriptor?.platform?.machine !== "laptop",
       canHandoff: localCaps.threadImport === true,
+      scheduledTaskGateScripts: localCaps.scheduledTaskGateScripts === true,
     };
     const paired = new Set(Object.keys(await readRoutes(routesFile).catch((): Routes => ({}))));
     const machines: Machine[] = [local];
@@ -191,6 +195,7 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
         canAutoPair: localCanPairClient && route === "linked" && status === "online" && (!link.access || link.access === "full-access"),
         canStreamLinked: localCanStreamLinked && route === "linked" && status === "online",
         canHandoff: entry.canHandoff === true,
+        scheduledTaskGateScripts: entry.scheduledTaskGateScripts === true,
         tailscaleHost: entry.tailscaleHost ?? null,
       });
     }
@@ -210,6 +215,7 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
           laptop: descriptor.platform?.machine === "laptop",
           alwaysOn: typeof descriptor.alwaysOn === "boolean" ? descriptor.alwaysOn : descriptor.platform?.machine !== "laptop",
           canHandoff: descriptor.capabilities?.threadImport === true,
+          scheduledTaskGateScripts: descriptor.capabilities?.scheduledTaskGateScripts === true,
           threebotVersion: tb?.version ?? entry.threebotVersion ?? null,
           threebotUrl: tb?.url ?? entry.threebotUrl ?? null,
           ...(host && host.endsWith(".ts.net") ? { tailscaleHost: host } : {}),
@@ -223,6 +229,7 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
         laptop: entry.laptop === true, alwaysOn: entry.alwaysOn ?? !entry.laptop,
         route: "direct", paired: paired.has(environmentId), lastError: online ? null : "Doesn't answer at its configured address",
         canHandoff: entry.canHandoff === true,
+        scheduledTaskGateScripts: entry.scheduledTaskGateScripts === true,
         tailscaleHost: entry.tailscaleHost ?? null,
       });
     }
@@ -241,6 +248,7 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
         laptop: peerDesc.platform?.machine === "laptop",
         alwaysOn: typeof peerDesc.alwaysOn === "boolean" ? peerDesc.alwaysOn : peerDesc.platform?.machine !== "laptop",
         canHandoff: peerDesc.capabilities?.threadImport === true,
+        scheduledTaskGateScripts: peerDesc.capabilities?.scheduledTaskGateScripts === true,
         threebotVersion: tb?.version ?? null, threebotUrl: tb?.url ?? null,
         tailscaleHost: peer.dnsName, lastSeenAt: new Date(now()).toISOString(),
       });
@@ -250,7 +258,7 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
         threebotVersion: entry.threebotVersion ?? null, threebotUrl: entry.threebotUrl ?? null,
         laptop: entry.laptop === true, alwaysOn: entry.alwaysOn ?? !entry.laptop,
         route: "none", paired: false, lastError: null,
-        canHandoff: entry.canHandoff === true, tailscaleHost: peer.dnsName,
+        canHandoff: entry.canHandoff === true, scheduledTaskGateScripts: entry.scheduledTaskGateScripts === true, tailscaleHost: peer.dnsName,
       });
     }
     await saveCache().catch(() => {});

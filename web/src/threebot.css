@@ -30,6 +30,25 @@
   --dot-unread: #f2f0fb;
   --dot-unread-text: #f2f0fb;
 }
+/* Grok Bot ("Sand") uses crisp Sand Blue for unread dots and warm amber/coral for attention and failure. */
+[data-palette="grokbot"] {
+  --dot-needs-you: #aa6300;
+  --dot-needs-you-text: #8a5000;
+  --dot-failed: #cd2834;
+  --dot-failed-seen: #b83b44;
+  --dot-failed-text: #b31f2a;
+  --dot-unread: #0b6dd3;
+  --dot-unread-text: #0b6dd3;
+}
+.dark[data-palette="grokbot"] {
+  --dot-needs-you: #f69412;
+  --dot-needs-you-text: #f69412;
+  --dot-failed: #ff6463;
+  --dot-failed-seen: #cf5b5a;
+  --dot-failed-text: #ff7a79;
+  --dot-unread: #4d9bff;
+  --dot-unread-text: #4d9bff;
+}
 
 /* Chat header: the agent's name with what it is doing underneath. */
 .chat-header { background: var(--bg-chat); border-bottom: 1px solid var(--border); }
@@ -207,7 +226,7 @@
 }
 @keyframes question-pick { 50% { transform: scale(1.02); } }
 
-/* Composer model picker: a discrete slider that fills from cool to warm. */
+/* Quick model picker: a discrete slider that fills from cool to warm. */
 .step-slider-track { background: var(--bg-active); }
 .step-slider-fill {
   width: var(--step-fill);

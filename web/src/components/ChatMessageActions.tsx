@@ -242,7 +242,7 @@ export function ChatMessageActions({ text, at, threadId, itemId, runId, onReply,
   const react = (emoji: string) => {
     if (!threadId || !itemId) return;
     setPosition(null);
-    toggleReaction(threadId, itemId, emoji).catch(() => toast("Couldn't save your reaction"));
+    toggleReaction(threadId, itemId, emoji).catch(() => toast(t("chat.actions.reactionSaveError")));
   };
   const reply = () => {
     const body = messageBody();
@@ -274,7 +274,7 @@ export function ChatMessageActions({ text, at, threadId, itemId, runId, onReply,
   const noticeSelection = () => { if (ownsSelection()) setSelecting(true); };
   const copyRequestId = () => {
     if (!runId) return;
-    copyText(runId).then(() => toast("Copied request ID"), () => toast("Couldn't copy request ID"));
+    copyText(runId).then(() => toast(t("chat.actions.requestIdCopied")), () => toast(t("chat.actions.requestIdCopyError")));
     setPosition(null);
   };
   /** A long press, from its timer or the browser's contextmenu, whichever comes first. */
@@ -356,10 +356,10 @@ export function ChatMessageActions({ text, at, threadId, itemId, runId, onReply,
   const sheet = mobile && !position?.sentence;
   const keepSelection = (event: { preventDefault: () => void }) => event.preventDefault();
   const confirmed = state === "copied" || state === "marked-unread";
-  const feedback = state === "copied" ? "Message copied." : state === "copying" ? "Copying message…" : state === "marked-unread" ? "Conversation marked as unread." : state === "marking-unread" ? "Marking conversation unread…" : selecting ? "Message text selected. Use your browser's text actions." : "";
+  const feedback = state === "copied" ? t("chat.actions.feedbackCopied") : state === "copying" ? t("chat.actions.feedbackCopying") : state === "marked-unread" ? t("chat.actions.feedbackMarkedUnread") : state === "marking-unread" ? t("chat.actions.feedbackMarkingUnread") : selecting ? t("chat.actions.feedbackSelected") : "";
   const close = () => { setPosition(null); trigger.current?.focus({ preventScroll: true }); };
 
-  const reactionChips = reactions?.length ? <div className="chat-reactions" role="group" aria-label="Reactions">{reactions.map((emoji) => <button key={emoji} type="button" aria-pressed="true" aria-label={`You reacted with ${emoji}. Remove your ${emoji} reaction`} onClick={() => react(emoji)}>{emoji}</button>)}</div> : null;
+  const reactionChips = reactions?.length ? <div className="chat-reactions" role="group" aria-label={t("chat.reactions.label")}>{reactions.map((emoji) => <button key={emoji} type="button" aria-pressed="true" aria-label={t("chat.reactions.youReacted", { emoji })} onClick={() => react(emoji)}>{emoji}</button>)}</div> : null;
   if (!text.length) return <div className={className}>{children}{reactionChips}</div>;
   return <div ref={wrapper} className={`chat-message-actions ${className}`} data-side={side} data-actions-open={menuOpen} data-selecting={selecting} data-mobile={mobile} data-swipeable={citable && !selecting}
     onCopy={(event) => {
@@ -380,7 +380,7 @@ export function ChatMessageActions({ text, at, threadId, itemId, runId, onReply,
     {children}
     {reactionChips}
     {quoteSheet && <QuoteSelectionSheet text={quoteSheet.text} initialSelection={quoteSheet.initial} onClose={closeQuoteSheet} onQuote={(quote) => { closeQuoteSheet(); onReply?.(quote, itemId, true); }} />}
-    <button ref={trigger} type="button" className="chat-message-action-trigger" aria-label="Message actions" aria-haspopup="menu" aria-expanded={!!position}
+    <button ref={trigger} type="button" className="chat-message-action-trigger" aria-label={t("chat.actions.triggerAria")} aria-haspopup="menu" aria-expanded={!!position}
       onClick={() => { if (ownsSelection()) window.getSelection()?.removeAllRanges(); setSelecting(false); const rect = trigger.current?.getBoundingClientRect(); setPosition(position ? null : { x: rect?.left ?? 8, y: rect?.bottom ?? 8 }); }}>
       <MoreHorizontal size={16} aria-hidden="true" />
     </button>
@@ -389,47 +389,47 @@ export function ChatMessageActions({ text, at, threadId, itemId, runId, onReply,
     </button>}
     <span role="status" className={confirmed || state === "marking-unread" ? "chat-message-copy-feedback" : "sr-only"}>{feedback}</span>
     {selectionBar && !position && (onReply || onCite) && createPortal(
-      <div className="chat-selection-bar" role="toolbar" aria-label="Selection actions" data-mobile={mobile} style={selectionBar.style}>
-      {mobile && <p className="chat-selection-preview">{selectionBar.preview || "Selected text"}</p>}
+      <div className="chat-selection-bar" role="toolbar" aria-label={t("chat.actions.selectionAria")} data-mobile={mobile} style={selectionBar.style}>
+      {mobile && <p className="chat-selection-preview">{selectionBar.preview || t("chat.actions.selectedText")}</p>}
       <div className="chat-selection-actions">
-        {onReply && <button type="button" className="chat-selection-reply" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={replyToSelection}><Reply size={16} aria-hidden="true" />Reply to selection</button>}
-        {onCite && <button type="button" className="chat-selection-cite" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={cite}><TextQuote size={16} aria-hidden="true" />Cite</button>}
-        {mobile && <button type="button" className="chat-selection-dismiss" aria-label="Clear selection" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={clearSelection}><X size={18} aria-hidden="true" /></button>}
+        {onReply && <button type="button" className="chat-selection-reply" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={replyToSelection}><Reply size={16} aria-hidden="true" />{t("chat.actions.replyToSelection")}</button>}
+        {onCite && <button type="button" className="chat-selection-cite" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={cite}><TextQuote size={16} aria-hidden="true" />{t("chat.actions.cite")}</button>}
+        {mobile && <button type="button" className="chat-selection-dismiss" aria-label={t("chat.actions.clearSelection")} onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={clearSelection}><X size={18} aria-hidden="true" /></button>}
       </div>
     </div>, document.body)}
     {position && createPortal(<>
     <div className="chat-message-action-backdrop" data-mobile={sheet} onPointerDown={(event) => event.stopPropagation()} onClick={close} />
-    <div ref={menu} role="menu" aria-label="Message actions" data-mobile={sheet} className="chat-message-action-menu" style={sheet ? undefined : { left, top: position.bottom === undefined ? top : undefined, bottom: position.bottom, maxHeight: menuHeight, maxWidth: sentenceMenu && viewport ? viewport.width - 16 : undefined, overflowY: "auto" }}>
-      <button type="button" className="chat-message-sheet-dismiss" aria-label="Close message actions" onClick={close}><span aria-hidden="true" /></button>
+    <div ref={menu} role="menu" aria-label={t("chat.actions.triggerAria")} data-mobile={sheet} className="chat-message-action-menu" style={sheet ? undefined : { left, top: position.bottom === undefined ? top : undefined, bottom: position.bottom, maxHeight: menuHeight, maxWidth: sentenceMenu && viewport ? viewport.width - 16 : undefined, overflowY: "auto" }}>
+      <button type="button" className="chat-message-sheet-dismiss" aria-label={t("chat.actions.closeAria")} onClick={close}><span aria-hidden="true" /></button>
       {at && !picking && !Number.isNaN(Date.parse(at)) && <p>{fullTime(new Date(at))}</p>}
       {picking ? <EmojiPicker onBack={() => setPicking(false)} onPick={react} /> : <>
-      {position.sentence && <div role="group" aria-label="Cite" className="chat-message-action-group">
-        <button type="button" role="menuitem" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={cite}><TextQuote size={20} aria-hidden="true" />{window.getSelection()?.toString() === position.quote ? "Cite sentence" : "Cite selection"}</button>
-        {onReply && <button type="button" role="menuitem" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={replyToSelection}><Reply size={20} aria-hidden="true" />Reply to selection</button>}
+      {position.sentence && <div role="group" aria-label={t("chat.actions.cite")} className="chat-message-action-group">
+        <button type="button" role="menuitem" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={cite}><TextQuote size={20} aria-hidden="true" />{window.getSelection()?.toString() === position.quote ? t("chat.actions.citeSentence") : t("chat.actions.citeSelection")}</button>
+        {onReply && <button type="button" role="menuitem" onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={replyToSelection}><Reply size={20} aria-hidden="true" />{t("chat.actions.replyToSelection")}</button>}
       </div>}
-      {threadId && itemId && <div role="group" aria-label="Reactions" className="chat-reaction-grid">
-        {QUICK_REACTIONS.map((emoji) => <button key={emoji} type="button" aria-pressed={!!reactions?.includes(emoji)} aria-label={reactions?.includes(emoji) ? `Remove ${emoji} reaction` : `React with ${emoji}`} onClick={() => react(emoji)}>{emoji}</button>)}
-        <button type="button" aria-label="More emoji" onClick={() => setPicking(true)}><SmilePlus size={21} aria-hidden="true" /></button>
+      {threadId && itemId && <div role="group" aria-label={t("chat.reactions.label")} className="chat-reaction-grid">
+        {QUICK_REACTIONS.map((emoji) => <button key={emoji} type="button" aria-pressed={!!reactions?.includes(emoji)} aria-label={reactions?.includes(emoji) ? t("chat.reactions.removeReaction", { emoji }) : t("chat.reactions.reactWith", { emoji })} onClick={() => react(emoji)}>{emoji}</button>)}
+        <button type="button" aria-label={t("chat.reactions.moreEmoji")} onClick={() => setPicking(true)}><SmilePlus size={21} aria-hidden="true" /></button>
       </div>}
-      {threadId && <div role="group" aria-label="Conversation actions" className="chat-message-action-group">
+      {threadId && <div role="group" aria-label={t("chat.actions.conversationGroupAria")} className="chat-message-action-group">
         {onRevert && <button type="button" role="menuitem" aria-label={t("chat.revert.actionAria")} disabled={pending} onClick={revert}><RotateCcw size={20} aria-hidden="true" />{t("chat.revert.action")}</button>}
-        {onReply && <><button type="button" role="menuitem" disabled={pending} onClick={reply}><Reply size={20} aria-hidden="true" />Reply</button><button type="button" role="menuitem" disabled={pending} onClick={openQuoteSheet}><TextQuote size={20} aria-hidden="true" />Quote part</button></>}
-        <button type="button" role="menuitem" aria-label={state === "unread-error" ? "Retry marking conversation as unread" : "Mark conversation as unread"} disabled={pending} onClick={markUnread}>
+        {onReply && <><button type="button" role="menuitem" disabled={pending} onClick={reply}><Reply size={20} aria-hidden="true" />{t("chat.actions.reply")}</button><button type="button" role="menuitem" disabled={pending} onClick={openQuoteSheet}><TextQuote size={20} aria-hidden="true" />{t("chat.actions.quotePart")}</button></>}
+        <button type="button" role="menuitem" aria-label={state === "unread-error" ? t("chat.actions.retryMarkUnreadAria") : t("chat.actions.markUnreadAria")} disabled={pending} onClick={markUnread}>
         <MessageSquareDot size={20} aria-hidden="true" />
-        {state === "marking-unread" ? "Marking as unread…" : state === "unread-error" ? "Retry mark as unread" : "Mark as unread"}
+        {state === "marking-unread" ? t("chat.actions.markingUnread") : state === "unread-error" ? t("chat.actions.retryMarkUnread") : t("chat.actions.markUnread")}
       </button></div>}
-      <div role="group" aria-label="Message text actions" className="chat-message-action-group">
-      <button ref={copyButton} type="button" role="menuitem" aria-label="Copy message" disabled={pending} onClick={copy}>
+      <div role="group" aria-label={t("chat.actions.messageTextGroupAria")} className="chat-message-action-group">
+      <button ref={copyButton} type="button" role="menuitem" aria-label={t("chat.actions.copyMessage")} disabled={pending} onClick={copy}>
         {state === "copied" ? <Check size={20} aria-hidden="true" /> : <Copy size={20} aria-hidden="true" />}
-        {state === "copying" ? "Copying…" : "Copy"}
+        {state === "copying" ? t("common.copying") : t("common.copy")}
       </button>
-      <button type="button" role="menuitem" disabled={pending} onClick={selectText}><TextCursor size={20} aria-hidden="true" />Select Text</button>
-      {runId && <button type="button" role="menuitem" disabled={pending} onClick={copyRequestId}><Copy size={20} aria-hidden="true" />Copy Request ID</button>}
+      <button type="button" role="menuitem" disabled={pending} onClick={selectText}><TextCursor size={20} aria-hidden="true" />{t("chat.actions.selectText")}</button>
+      {runId && <button type="button" role="menuitem" disabled={pending} onClick={copyRequestId}><Copy size={20} aria-hidden="true" />{t("chat.actions.copyRequestId")}</button>}
       </div>
       </>}
-      {state === "copy-error" && <p role="alert">Couldn't copy message. Try again.</p>}
-      {state === "unread-error" && <p role="alert">Couldn't mark conversation as unread. Try again.</p>}
-      {state === "selection-error" && <p role="alert">Text selection isn't available in this browser.</p>}
+      {state === "copy-error" && <p role="alert">{t("chat.actions.copyError")}</p>}
+      {state === "unread-error" && <p role="alert">{t("chat.actions.unreadError")}</p>}
+      {state === "selection-error" && <p role="alert">{t("chat.actions.selectionError")}</p>}
     </div></>, document.body)}
   </div>;
 }

@@ -163,6 +163,7 @@ test("first-run rules: at most three steps, skipping T3 and the account when the
 });
 
 test("routine advanced fields share the gateway's rules", () => {
-  const check = normalizeRoutineAdvanced({ fallbackModels: Array.from({ length: 8 }, (_, i) => ({ instanceId: `p${i}`, model: "m" })), gateTimeoutSeconds: 9999 });
+  const check = normalizeRoutineAdvanced({ fallbackModels: Array.from({ length: 8 }, (_, i) => ({ instanceId: `p${i}`, model: "m" })), gateScript: "bad\u0000gate" });
   assert.equal(check.errors.length, 3);
+  assert.equal("gateTimeoutSeconds" in check.value, false);
 });

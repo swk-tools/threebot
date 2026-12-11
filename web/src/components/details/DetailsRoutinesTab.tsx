@@ -10,9 +10,9 @@ import "../routines.css";
 import { anyAlert, effectiveAlerts, isLocalRoutineTask, observedFailureStreak, REPEATED_FAILURE_THRESHOLD, routineOwner, routinePlace } from "../../lib/routineAlerts";
 import { changeRoutineEnabled, changeRoutineFreshSession, chatModelFrom, clearRoutineProgress, copyWebhookUrl, displayTimezone, isLocalBot, localDateTime, moveRoutineToChat, readRoutineProgress, removeRoutine, routineDate, routineDestination, routineHistory, routineScheduleDraft, routineScheduleFromDraft, routineScheduleSame, scheduleText, setRoutineModel, testRoutine, threadMode, updateRoutineDetails, type RoutineProgressNote, type RoutineSchedule, type RoutineScheduleDraft, type RoutineScheduleInput, type RoutineScheduleUnit } from "../../lib/routines";
 import { shellWithCard } from "../../lib/t3Cards";
-import { noteFeature, useT3Features } from "../../lib/t3Extensions";
+import { noteEnvironmentFeature, noteFeature, useEnvironmentFeature, useT3Features } from "../../lib/t3Extensions";
 import { RichMarkdown } from "../RichMarkdown";
-import { checkRoutineAdvanced, EMPTY_ROUTINE_ADVANCED, RoutineAdvancedFields, type RoutineAdvanced } from "../RoutineAdvancedFields";
+import { checkRoutineAdvanced, RoutineAdvancedFields, type RoutineAdvanced } from "../RoutineAdvancedFields";
 
 export function DetailsSection({ title, children, action, headingRef, headingTabIndex }: { title: string; children: React.ReactNode; action?: React.ReactNode; headingRef?: React.Ref<HTMLDivElement>; headingTabIndex?: number }) {
   return (
@@ -123,16 +123,14 @@ type RoutineEditor = "title" | "instruction" | "schedule" | "advanced" | null;
 function routineAdvancedOf(task: ScheduledTask): RoutineAdvanced {
   return {
     fallbackModels: Array.isArray(task.fallbackModels) ? task.fallbackModels : [],
-    gateScript: typeof task.gateScript === "string" && task.gateScript.trim() ? task.gateScript : null,
-    gateTimeoutSeconds: typeof task.gateTimeoutSeconds === "number" && Number.isFinite(task.gateTimeoutSeconds)
-      ? task.gateTimeoutSeconds
-      : EMPTY_ROUTINE_ADVANCED.gateTimeoutSeconds,
+    gateScript: typeof task.gateScript === "string" && task.gateScript.trim() ? task.gateScript.trim() : null,
   };
 }
 
 function sameRoutineAdvanced(a: RoutineAdvanced, b: RoutineAdvanced): boolean {
-  return a.gateScript === b.gateScript
-    && a.gateTimeoutSeconds === b.gateTimeoutSeconds
+  const gateA = a.gateScript?.trim() || null;
+  const gateB = b.gateScript?.trim() || null;
+  return gateA === gateB
     && a.fallbackModels.length === b.fallbackModels.length
     && a.fallbackModels.every((item, idx) => item.instanceId === b.fallbackModels[idx]?.instanceId && item.model === b.fallbackModels[idx]?.model);
 }
@@ -213,11 +211,22 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
   const advancedAction = useRef<HTMLButtonElement>(null);
   const discardBox = useRef<HTMLDivElement>(null);
   const { features: t3Features } = useT3Features();
+  const runtimeGateScripts = useApp((s) => s.runtimeFeatures.scheduledTaskGateScripts === true);
+  const machines = useApp((s) => s.machines);
+  const localMachine = machines?.find((machine) => machine.local);
+  // The gateway here only knows this machine's T3, so another machine's routine has no rows to read.
+  const local = isLocalRoutineTask(task, localMachine?.environmentId);
+  const ownerEnvId = local ? undefined : task.environmentId;
+  const ownerMachine = local ? localMachine : machines?.find((machine) => machine.environmentId === task.environmentId);
+  const remoteGateState = useEnvironmentFeature(ownerEnvId, "routineGateScript");
   const existingAdvanced = routineAdvancedOf(task);
-  const showAdvanced = t3Features.routineFallbackModels === "supported"
-    || t3Features.routineGateScript === "supported"
-    || existingAdvanced.fallbackModels.length > 0
-    || Boolean(existingAdvanced.gateScript);
+  const isWebhook = task.schedule.type === "webhook";
+  const showFallbacks = t3Features.routineFallbackModels === "supported" || existingAdvanced.fallbackModels.length > 0;
+  const gateSupported = local
+    ? (t3Features.routineGateScript === "supported" || (t3Features.routineGateScript !== "unsupported" && (runtimeGateScripts || localMachine?.scheduledTaskGateScripts === true)))
+    : (remoteGateState === "supported" || (remoteGateState !== "unsupported" && ownerMachine?.scheduledTaskGateScripts === true));
+  const showGate = !isWebhook && (gateSupported || Boolean(existingAdvanced.gateScript));
+  const showAdvanced = showFallbacks || showGate || editor === "advanced";
   const timezone = displayTimezone(useApp((s) => s.settings?.timezone ?? ""));
   // Older T3 versions keep every bound routine in the same conversation and ignore a mode.
   const modes = useApp((s) => s.runtimeFeatures.scheduledTaskThreadModes);
@@ -237,9 +246,6 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
   const model = destination === "own" ? ownThread?.modelSelection ?? task.modelSelection ?? null : destination === "chat" ? chatModel : task.modelSelection ?? null;
   // A run in progress owns the thread until it ends; moving the routine then is a change nobody asked for.
   const running = task.lastRunStatus === "running";
-  const machines = useApp((s) => s.machines);
-  // The gateway here only knows this machine's T3, so another machine's routine has no rows to read.
-  const local = isLocalRoutineTask(task, machines?.find((machine) => machine.local)?.environmentId);
   const runRef = useApp((s) => s.routineRuns[task.id]);
   const runStale = useApp((s) => s.routineRunsStale[task.id] === true);
   const knownRun = local ? runRef : undefined;
@@ -360,14 +366,25 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
       if (!("schedule" in next)) { setEditError(next.error); focusEditor("schedule"); return; }
       schedule = next.schedule;
     }
-    let advancedPatch: { fallbackModels: RoutineAdvanced["fallbackModels"]; gateScript: RoutineAdvanced["gateScript"]; gateTimeoutSeconds: number } | undefined;
+    let advancedPatch: { fallbackModels?: RoutineAdvanced["fallbackModels"]; gateScript?: RoutineAdvanced["gateScript"] } | undefined;
     if (editor === "advanced") {
       const checked = checkRoutineAdvanced(advancedDraft, providers, model ? { instanceId: model.instanceId, model: model.model } : null);
       if (checked.errors.length > 0) { setEditError(checked.errors[0]); focusEditor("advanced"); return; }
+      const baselineAdvanced = routineAdvancedOf(openedTask.current ?? task);
+      const fallbacksChanged = checked.value.fallbackModels.length !== baselineAdvanced.fallbackModels.length
+        || checked.value.fallbackModels.some((item, idx) => item.instanceId !== baselineAdvanced.fallbackModels[idx]?.instanceId || item.model !== baselineAdvanced.fallbackModels[idx]?.model);
+      const gateChanged = showGate && checked.value.gateScript !== baselineAdvanced.gateScript;
+      if (!fallbacksChanged && !gateChanged) {
+        setAdvancedDraft(baselineAdvanced);
+        openedTask.current = null;
+        setDiscarding(false); afterDiscard.current = null;
+        focusAfter.current = editor;
+        setEditor(null);
+        return;
+      }
       advancedPatch = {
-        fallbackModels: checked.value.fallbackModels,
-        gateScript: checked.value.gateScript,
-        gateTimeoutSeconds: checked.value.gateTimeoutSeconds,
+        ...(fallbacksChanged ? { fallbackModels: checked.value.fallbackModels } : {}),
+        ...(gateChanged ? { gateScript: checked.value.gateScript } : {}),
       };
     }
     if (title !== undefined && !title.trim()) { setEditError("Enter a routine name."); titleField.current?.focus(); return; }
@@ -378,11 +395,14 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
       const saved = await updateRoutineDetails(baseline, { ...(title === undefined ? {} : { title }), ...(prompt === undefined ? {} : { prompt }), ...(schedule === undefined ? {} : { schedule }), ...(advancedPatch ?? {}) });
       if (advancedPatch) {
         const persisted = routineAdvancedOf(saved);
-        const droppedFallbacks = advancedPatch.fallbackModels.length > 0 && persisted.fallbackModels.length === 0;
+        const droppedFallbacks = (advancedPatch.fallbackModels?.length ?? 0) > 0 && persisted.fallbackModels.length === 0;
         const droppedGate = Boolean(advancedPatch.gateScript) && !persisted.gateScript;
         if (droppedFallbacks || droppedGate) {
           if (droppedFallbacks) noteFeature("routineFallbackModels", "unsupported");
-          if (droppedGate) noteFeature("routineGateScript", "unsupported");
+          if (droppedGate) {
+            if (ownerEnvId) noteEnvironmentFeature(ownerEnvId, "routineGateScript", "unsupported");
+            else noteFeature("routineGateScript", "unsupported");
+          }
           setEditError("This T3 Code version didn't save those advanced routine options. Update T3 Code to use fallback models or gate scripts.");
           refocusEditor.current = true;
           return;
@@ -678,6 +698,8 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
               onChange={(next) => { setAdvancedDraft(next); setEditError(""); }}
               providers={providers}
               primary={model ? { instanceId: model.instanceId, model: model.model } : null}
+              isWebhook={isWebhook}
+              gateSupported={gateSupported}
             />
             {editorFooter()}
           </div>
@@ -689,10 +711,12 @@ export function RoutineDetail({ bot, task, onBack, onEdit, leaveRef }: { bot: Bo
               if (currentAdvanced.fallbackModels.length > 0) {
                 parts.push(`${currentAdvanced.fallbackModels.length} fallback model${currentAdvanced.fallbackModels.length === 1 ? "" : "s"}`);
               }
-              if (currentAdvanced.gateScript) {
-                parts.push(`Gate script (${currentAdvanced.gateTimeoutSeconds}s timeout)`);
+              if (!isWebhook && currentAdvanced.gateScript) {
+                parts.push("Gate script");
               }
-              return parts.length > 0 ? parts.join(" · ") : "No fallback models or gate script configured.";
+              if (parts.length > 0) return parts.join(" · ");
+              if (showFallbacks && showGate) return "No fallback models or gate script configured.";
+              return showGate ? "No gate script configured." : "No fallback models configured.";
             })()}
           </div>
         )}
