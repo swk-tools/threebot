@@ -11,6 +11,7 @@ import { buildOnce, domWindow, entryChunk } from "./support.mts";
 
 type ProfileDirectory = {
   current: string;
+  managedT3Available?: boolean;
   entries: Array<{
     id: string;
     name: string;
@@ -21,6 +22,8 @@ type ProfileDirectory = {
     archived?: boolean;
     t3Url?: string;
     t3SecretsDir?: string;
+    managedT3?: boolean;
+    managedT3Port?: number;
   }>;
 };
 
@@ -371,12 +374,168 @@ test("ProfileManager Add profile submits optional t3SecretsDir and surfaces serv
     name: "Research",
     color: "purple",
     avatar: "code",
+    managedT3: false,
     t3Url: "http://127.0.0.1:4773",
     token: "tok-123",
     t3SecretsDir: "/home/test/.t3-extra/userdata/secrets/files",
   });
   assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Manage profiles/);
   assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Research/);
+});
+
+test("ProfileManager Add profile with managedT3Available shows managed radio and submits managedT3", async () => {
+  const managedDirectory: ProfileDirectory = { ...baseDirectory, managedT3Available: true };
+  const createdDirectory: ProfileDirectory = {
+    current: "personal",
+    managedT3Available: true,
+    entries: [
+      ...baseDirectory.entries,
+      { id: "research", name: "Research", url: "http://research.threebot.localhost:3783", managedT3: true, managedT3Port: 4774 },
+    ],
+  };
+  handler = async (url, init) => {
+    if (url === "/api/profile-connections") return Response.json({ connections: {} });
+    if (url === "/api/profiles" && init.method === "POST") {
+      return Response.json({ ...createdDirectory, created: "research" }, { status: 201 });
+    }
+    throw new Error(`Unexpected ${url}`);
+  };
+
+  function Harness() {
+    const [pane, setPane] = useState("add");
+    const [directory, setDirectory] = useState(managedDirectory);
+    return pane ? h(ProfileManager, { pane, setPane, directory, setDirectory, startup: false, setStartup: () => {} }) : null;
+  }
+  await render(h(Harness));
+
+  const dialog = document.querySelector('[role="dialog"]');
+  const dialogText = dialog?.textContent ?? "";
+  assert.match(dialogText, /Managed local T3 Code \(automatic\)/);
+  assert.match(dialogText, /Threebot provisions and runs an isolated T3 Code environment/);
+  assert.match(dialogText, /Connect an existing T3 Code environment/);
+  assert.doesNotMatch(dialogText, /Managed local T3 Code needs the `t3` command/);
+
+  const managedRadio = document.querySelector<HTMLInputElement>('input[name="profile-t3-mode"][value="managed"]');
+  const existingRadio = document.querySelector<HTMLInputElement>('input[name="profile-t3-mode"][value="existing"]');
+  assert.ok(managedRadio, "managed radio shown");
+  assert.ok(existingRadio, "existing radio shown");
+  assert.equal(managedRadio.checked, true, "managed is the default when available");
+  assert.equal(existingRadio.checked, false);
+  // Managed mode hides the manual T3 connection fields.
+  assert.equal(inputByLabel("T3 Code URL"), undefined);
+  assert.equal(inputByLabel("T3 Code access token"), undefined);
+
+  await setInput(inputByLabel("Profile name"), "Research");
+  await click(findButton("Add profile"));
+
+  const postCalls = calls.filter((c) => c.url === "/api/profiles" && c.method === "POST");
+  assert.equal(postCalls.length, 1);
+  assert.deepEqual(postCalls[0].body, {
+    name: "Research",
+    color: "slate",
+    avatar: "initials",
+    managedT3: true,
+  });
+  assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Manage profiles/);
+  assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Research/);
+  assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Managed T3/);
+});
+
+test("ProfileManager Add profile with managedT3Available can switch to existing and requires manual inputs", async () => {
+  const managedDirectory: ProfileDirectory = { ...baseDirectory, managedT3Available: true };
+  const createdDirectory: ProfileDirectory = {
+    current: "personal",
+    managedT3Available: true,
+    entries: [
+      ...baseDirectory.entries,
+      { id: "research", name: "Research", url: "http://research.threebot.localhost:3783", color: "purple", avatar: "code" },
+    ],
+  };
+  handler = async (url, init) => {
+    if (url === "/api/profile-connections") return Response.json({ connections: {} });
+    if (url === "/api/profiles" && init.method === "POST") {
+      return Response.json({ ...createdDirectory, created: "research" }, { status: 201 });
+    }
+    throw new Error(`Unexpected ${url}`);
+  };
+
+  function Harness() {
+    const [pane, setPane] = useState("add");
+    const [directory, setDirectory] = useState(managedDirectory);
+    return pane ? h(ProfileManager, { pane, setPane, directory, setDirectory, startup: false, setStartup: () => {} }) : null;
+  }
+  await render(h(Harness));
+
+  const existingRadio = document.querySelector<HTMLInputElement>('input[name="profile-t3-mode"][value="existing"]');
+  assert.ok(existingRadio, "existing radio shown");
+  await click(existingRadio);
+  assert.equal(existingRadio.checked, true);
+  assert.equal(inputByLabel("T3 Code URL")?.required, true);
+  assert.equal(inputByLabel("T3 Code access token")?.required, true);
+
+  await setInput(inputByLabel("Profile name"), "Research");
+  await setInput(inputByLabel("T3 Code URL"), "http://127.0.0.1:4773");
+  await setInput(inputByLabel("T3 Code access token"), "tok-123");
+  await click(findButton("Add profile"));
+
+  const postCalls = calls.filter((c) => c.url === "/api/profiles" && c.method === "POST");
+  assert.equal(postCalls.length, 1);
+  assert.deepEqual(postCalls[0].body, {
+    name: "Research",
+    color: "slate",
+    avatar: "initials",
+    managedT3: false,
+    t3Url: "http://127.0.0.1:4773",
+    token: "tok-123",
+  });
+});
+
+test("ProfileManager Add profile without managed T3 shows unavailable note and requires manual inputs", async () => {
+  for (const directory of [
+    { ...baseDirectory, managedT3Available: false },
+    { ...baseDirectory },
+  ] as ProfileDirectory[]) {
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    calls = [];
+    handler = async (url, init) => {
+      if (url === "/api/profile-connections") return Response.json({ connections: {} });
+      if (url === "/api/profiles" && init.method === "POST") {
+        return Response.json({ current: "personal", entries: baseDirectory.entries }, { status: 201 });
+      }
+      throw new Error(`Unexpected ${url}`);
+    };
+
+    function Harness() {
+      const [pane, setPane] = useState("add");
+      const [currentDirectory, setDirectory] = useState(directory);
+      return pane ? h(ProfileManager, { pane, setPane, directory: currentDirectory, setDirectory, startup: false, setStartup: () => {} }) : null;
+    }
+    await render(h(Harness));
+
+    const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+    assert.match(dialogText, /Managed local T3 Code needs the `t3` command on this machine/);
+    assert.match(dialogText, /Install T3 Code from https:\/\/t3\.codes/);
+    assert.equal(document.querySelector('input[name="profile-t3-mode"]'), null, "no mode radios when managed is unavailable");
+    assert.equal(inputByLabel("T3 Code URL")?.required, true);
+    assert.equal(inputByLabel("T3 Code access token")?.required, true);
+
+    await setInput(inputByLabel("Profile name"), "Research");
+    await setInput(inputByLabel("T3 Code URL"), "http://127.0.0.1:4773");
+    await setInput(inputByLabel("T3 Code access token"), "tok-123");
+    await click(findButton("Add profile"));
+
+    const postCalls = calls.filter((c) => c.url === "/api/profiles" && c.method === "POST");
+    assert.equal(postCalls.length, 1);
+    assert.deepEqual(postCalls[0].body, {
+      name: "Research",
+      color: "slate",
+      avatar: "initials",
+      managedT3: false,
+      t3Url: "http://127.0.0.1:4773",
+      token: "tok-123",
+    });
+  }
 });
 
 test("ProfileManager Edit, Archive/Restore, and Renew token dispatch expected PATCH payloads", async () => {

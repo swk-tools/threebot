@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { activate, channelFor, compareVersions, currentVersion, findRelease, homeDir, installRelease, installedRuntime, parseReleaseChannel, prune, rollback, runtimePaths, updateLogger, type ReleaseChannel } from "./release.mts";
 import { installService, restartService, serviceInstalled, serviceSpec, serviceSupported, uninstallService } from "./service.mts";
 import { randomBytes } from "node:crypto";
-import { addProfile, defaultT3SecretsDir, editProfile, profileConnections, profileDirectory, readProfiles, removeProfile, renewProfileToken } from "./profiles.mts";
+import { addLocalProfile, addProfile, defaultT3SecretsDir, editProfile, profileConnections, profileDirectory, readProfiles, removeProfile, renewProfileToken } from "./profiles.mts";
 import { createAccessStore, createTailscale, findCloudflared, hashPassword, installCloudflared, MIN_PASSWORD, pickServePort, serveOwner, tailnetUrl } from "./remote-access.mts";
 import { antigravityBridgeStatus, installAntigravityBridge, uninstallAntigravityBridge } from "./harness-bridge.mts";
 import { findT3, isHeadless, isLoopbackT3Url, probeT3, setupT3, startT3Service } from "./t3-setup.mts";
@@ -34,6 +34,9 @@ Usage: threebot <command> [options]
   profile add <id> --name <name> --port <n> --t3-url <url> --t3-token-file <file>
                      Add a profile using a separate T3 Code environment.
                        --t3-secrets-dir <dir>  T3's file delivery directory, if used.
+  profile add <id> --name <name> --managed
+                     Add a profile with a managed local T3 Code environment Threebot runs for you
+                     (needs an existing \`t3\` binary; nothing is installed).
   profile archive <id>    Archive an additional profile and stop its gateway.
   profile restore <id>    Restore an archived profile and start its gateway.
   profile remove <id>     Permanently delete an archived profile and its data.
@@ -336,6 +339,20 @@ async function profilesCommand(args: string[], flags: Flags) {
     await renewProfileToken(home, port, id, token, primaryToken());
     const reloaded = notifyGatewayProfileReload();
     say(`Renewed T3 token for ${id}.${reloaded ? " Reloaded running gateway." : " Restart Threebot if it's running to apply."}`);
+    return;
+  }
+  if (action === "add" && flags.managed === true) {
+    if (!id || typeof flags.name !== "string") {
+      fail("Usage: threebot profile add <id> --name <name> --managed");
+    }
+    const managed = await addLocalProfile({
+      home, primaryPort: port, primaryT3Url: settings().T3_URL || "http://127.0.0.1:3773",
+      primaryT3SecretsDir: defaultT3SecretsDir(), primaryToken: primaryToken(),
+      name: flags.name, color: flags.color, avatar: flags.avatar,
+      managedT3: true,
+    });
+    const reloadedManaged = notifyGatewayProfileReload();
+    say(`Added ${managed.name} with managed local T3 Code.${reloadedManaged ? " Reloaded running gateway." : " Turn on Settings → Labs → User profiles, or restart Threebot if it's already on, to open it from the profile switcher."}`);
     return;
   }
   if (action !== "add" || !id || typeof flags.name !== "string" || typeof flags.port !== "string"
