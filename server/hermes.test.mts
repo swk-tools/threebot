@@ -15,7 +15,7 @@ import { readBody, requireJson, send } from "./gateway-http.mts";
 import { createHermesConnections, normalizeGatewayUrl } from "./hermes/connections.mts";
 import { discoverHermes, parseDotenv } from "./hermes/discovery.mts";
 import { createHermesManager } from "./hermes/manager.mts";
-import { startMockHermes, type MockHermes } from "./hermes/mock-gateway.mts";
+import { LONG_REPLY, startMockHermes, type MockHermes } from "./hermes/mock-gateway.mts";
 import { createHermesRoutes } from "./hermes/routes.mts";
 import { messagesToItems, RunTranslator } from "./hermes/translate.mts";
 
@@ -82,10 +82,10 @@ async function harness(t: TestContext, { discoverRoot }: { discoverRoot?: string
     responses.push(text);
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
-  const waitFor = async <T,>(find: () => T | undefined | null | false, label: string, timeout = 8_000): Promise<T> => {
+  const waitFor = async <T,>(find: () => T | undefined | null | false | Promise<T | undefined | null | false>, label: string, timeout = 8_000): Promise<T> => {
     const until = Date.now() + timeout;
     for (;;) {
-      const value = find();
+      const value = await find();
       if (value) return value;
       if (Date.now() > until) throw new Error(`timed out waiting for ${label}\nevents: ${JSON.stringify(events.slice(-12))}\nlogs: ${logs.join("\n")}`);
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -133,12 +133,12 @@ test("stored Hermes messages become chat rows, with tool results folded into the
 });
 
 test("run events stream, resolve prompts, ignore replays and fall back to an unknown card", () => {
-  const run = new RunTranslator("r1");
+  const run = new RunTranslator("r1", undefined, { hold: 0 });
   const kinds = (updates: ReturnType<RunTranslator["apply"]>) => updates.map((u) => (u.type === "item" ? u.item.kind : `delta:${u.text}`));
   assert.deepEqual(kinds(run.apply({ event: "message.delta", seq: 0, delta: "Hel" })), ["assistant", "delta:Hel"]);
   assert.deepEqual(kinds(run.apply({ event: "message.delta", seq: 1, delta: "lo" })), ["delta:lo"]);
   assert.deepEqual(run.apply({ event: "message.delta", seq: 1, delta: "lo" }), [], "a replayed seq is ignored");
-  assert.deepEqual(kinds(run.apply({ event: "tool.started", seq: 2, tool: "terminal", preview: "ls", tool_call_id: "t" })), ["tool"]);
+  assert.deepEqual(kinds(run.apply({ event: "tool.started", seq: 2, tool: "terminal", preview: "ls", tool_call_id: "t" })), ["assistant", "tool"], "a tool call ends the text before it");
   const approval = run.apply({ event: "approval.request", seq: 3, prompt_id: "p1", execution_generation: 4, command: "rm x", choices: ["once", "deny", "bogus"] });
   assert.equal(approval[0].type === "item" && approval[0].item.kind === "approval" && approval[0].item.choices.join(), "once,deny");
   assert.equal(run.pending.get("p1")?.generation, 4);
@@ -164,6 +164,32 @@ test("masking reaches every translated string", () => {
   const out = run.apply({ event: "approval.request", prompt_id: "p", command: "curl -H sk-secret-value", description: "uses sk-secret-value", choices: ["once"] });
   assert.doesNotMatch(JSON.stringify(out), /sk-secret-value/);
   assert.doesNotMatch(JSON.stringify(run.apply({ event: "odd.thing", blob: "sk-secret-value" })), /sk-secret-value/);
+});
+
+test("streamed text holds back a split secret, keeps what was sent in the snapshot, and keeps a final output after interim text", () => {
+  const key = "sk-live-0123456789abcdef";
+  const run = new RunTranslator("r", (s) => s.replaceAll(key, "••••••"), { hold: key.length + 1 });
+  const sent: string[] = [];
+  const take = (updates: ReturnType<RunTranslator["apply"]>) => { for (const u of updates) if (u.type === "delta") sent.push(u.text); return updates; };
+  take(run.apply({ event: "message.delta", seq: 0, delta: "Here is a fairly long preamble before the key: sk-live-0123" }));
+  take(run.apply({ event: "message.delta", seq: 1, delta: "456789abcdef and more words after it to push the window along nicely." }));
+  assert.doesNotMatch(sent.join(""), /sk-live-0123/, "no part of the key reaches a browser");
+  const streamed = run.snapshot().find((i) => i.kind === "assistant") as { text: string };
+  assert.equal(streamed.text, sent.join(""), "a reopened chat shows what was streamed, not an empty row");
+  const done = run.apply({ event: "run.completed", seq: 2 });
+  const final = done.find((u) => u.type === "item" && u.item.kind === "assistant");
+  assert.ok(final?.type === "item" && final.item.kind === "assistant" && final.item.text.includes("••••••") && !final.item.text.includes(key));
+
+  const interim = new RunTranslator("i", undefined, { hold: 0 });
+  interim.apply({ event: "message.interim", seq: 0, text: "Let me check." });
+  const end = interim.apply({ event: "run.completed", seq: 1, output: "All three files are fine." });
+  assert.ok(end.some((u) => u.type === "item" && u.item.kind === "assistant" && u.item.text === "All three files are fine."), "interim commentary doesn't hide the reply");
+
+  const race = new RunTranslator("q");
+  race.apply({ event: "approval.request", seq: 0, prompt_id: "p", choices: ["once", "deny"] });
+  race.noteAnswer("p", "once");
+  const settled = race.apply({ event: "approval.settled", seq: 1, prompt_id: "p" });
+  assert.ok(settled[0].type === "item" && settled[0].item.kind === "approval" && settled[0].item.status === "answered" && settled[0].item.answer === "once", "a settle that beats the answer's reply still reads as answered");
 });
 
 // ---------- connections & discovery ----------
@@ -232,6 +258,21 @@ test("discovery reads only gateway_state.json and .env, never state.db, and keep
   assert.equal((await h.api("/api/hermes/discover")).body.found.find((f: { key: string }) => f.key === "profile:work").added, true);
 });
 
+test("a remote profile typed into Settings as /p/<name> connects through that profile", async (t) => {
+  const gateway = await mock(t, { profiles: { work: "work-profile-key-0123456789" } });
+  const h = await harness(t);
+  const url = `${gateway.url}/p/work/`;
+  const probe = await h.api("/api/hermes/connections/test", "POST", { url, token: "work-profile-key-0123456789" });
+  assert.equal(probe.body.ok, true, JSON.stringify(probe.body));
+  const added = await h.api("/api/hermes/connections", "POST", { name: "Work", url, token: "work-profile-key-0123456789" });
+  assert.deepEqual([added.status, added.body.connection.url, added.body.connection.profile], [201, gateway.url, "work"]);
+  await h.manager.pollNow();
+  assert.equal((await h.api("/api/hermes")).body.bots[0].link, "online");
+  assert.ok(gateway.state.requests.filter((r) => r.auth === "Bearer work-profile-key-0123456789").every((r) => r.path.startsWith("/p/work/")));
+  const moved = await h.api(`/api/hermes/connections/${added.body.connection.id}`, "PATCH", { url: gateway.url });
+  assert.equal(moved.body.connection.profile ?? null, null, "a plain address drops the profile");
+});
+
 // ---------- manager + routes against the mock gateway ----------
 
 test("several Hermes gateways show up as Bots; a wrong key reads as unauthorized and an outage as offline", async (t) => {
@@ -285,7 +326,7 @@ test("a chat streams deltas to the browser and lands in the stored transcript", 
   const sid = sent.body.sessionId as string;
   const final = await h.waitFor(() => h.items(sid).find((i) => i.kind === "assistant" && !i.streaming), "final reply");
   assert.equal((final as { text: string }).text, "Hello from mock Hermes.");
-  assert.equal(h.deltas(sid), "Hello from mock Hermes.");
+  assert.equal(h.deltas(sid), "", "a reply shorter than the secret hold-back window arrives whole");
   assert.ok(h.items(sid).some((i) => i.kind === "reasoning"));
   assert.ok(h.items(sid).some((i) => i.kind === "usage" && i.total === 17));
   await h.waitFor(() => h.pushes.length > 0, "finished push");
@@ -366,16 +407,35 @@ test("unknown Hermes events render as fallback cards; a waiting one can be dismi
   assert.deepEqual(reopened.map((i) => i.kind), ["user", "unknown", "unknown", "subagent", "usage", "assistant"]);
 });
 
+test("a restarted Threebot picks up a run that was waiting on an approval", async (t) => {
+  const gateway = await mock(t, { promptTimeoutMs: 60_000 });
+  const h = await harness(t);
+  const id = await connect(h, gateway);
+  const sid = (await h.api(`/api/hermes/bots/${id}/sessions/new/messages`, "POST", { text: "please approve the cleanup" })).body.sessionId;
+  const card = await h.waitFor(() => h.items(sid).find((i) => i.kind === "approval"), "approval card") as Extract<HermesItem, { kind: "approval" }>;
+  h.manager.stop();
+  const again = createHermesManager({ dir: h.dir, pollMs: 60_000, sendPush: () => {}, locale: () => "en", hasT3: () => false, log: () => {} });
+  t.after(() => again.stop());
+  await again.start();
+  await again.pollNow();
+  const reopened = await h.waitFor(async () => (await again.transcript(id, sid)).find((i) => i.kind === "approval" && i.status === "pending"), "pending card after restart");
+  assert.ok(reopened);
+  await again.answer(id, sid, card.requestId, { kind: "approval", choice: "once" });
+  assert.deepEqual(gateway.state.answers.at(-1), { kind: "approval", body: { request_id: card.requestId, execution_generation: 1, choice: "once" } });
+});
+
 test("a dropped event stream resumes from Last-Event-ID without repeating text", async (t) => {
   const gateway = await mock(t, { pace: 15 });
   const h = await harness(t);
   const id = await connect(h, gateway);
-  const sid = (await h.api(`/api/hermes/bots/${id}/sessions/new/messages`, "POST", { text: "drop the line once" })).body.sessionId;
-  await h.waitFor(() => h.items(sid).find((i) => i.kind === "assistant" && !i.streaming), "reply after reconnect");
+  const sid = (await h.api(`/api/hermes/bots/${id}/sessions/new/messages`, "POST", { text: "drop the line once, long reply" })).body.sessionId;
+  const final = await h.waitFor(() => h.items(sid).find((i) => i.kind === "assistant" && !i.streaming), "reply after reconnect");
+  assert.equal((final as { text: string }).text, LONG_REPLY);
   const streams = gateway.state.requests.filter((r) => r.path.endsWith("/events"));
   assert.ok(streams.length >= 2, "the client reconnected");
   assert.ok(Number(streams.at(-1)!.lastEventId) >= 2, "and resumed from the last seq it saw");
-  assert.equal(h.deltas(sid), "Hello from mock Hermes.");
+  const streamed = h.deltas(sid);
+  assert.ok(streamed.length > 0 && LONG_REPLY.startsWith(streamed), "streamed text is a clean prefix: nothing repeated after the resume");
 });
 
 test("a failed turn shows an error row, cron results land in their own conversation, models switch per session", async (t) => {

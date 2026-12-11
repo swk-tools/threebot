@@ -5,6 +5,8 @@
 // raise. Browsers get one SSE stream (/api/hermes/stream) of normalized events (shared/hermes.mts).
 // API keys stay on this server: they're masked out of every string a browser or log could see.
 import { randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
   HermesAnswer, HermesBot, HermesDiscovered, HermesItem, HermesSession, HermesStreamEvent,
@@ -12,7 +14,7 @@ import type {
 import { tr } from "../i18n.mts";
 import type { PushPayload } from "../push.mts";
 import { createHermesClient, HermesHttpError, type HermesClient, type HermesFetch, type HermesJob, type HermesSessionRow } from "./client.mts";
-import { createHermesConnections, normalizeGatewayUrl, type HermesConnection, type HermesConnectionInput } from "./connections.mts";
+import { createHermesConnections, gatewayProfileFromUrl, normalizeGatewayUrl, type HermesConnection, type HermesConnectionInput } from "./connections.mts";
 import { discoverHermes, type DiscoveredGateway } from "./discovery.mts";
 import { isoFrom, messagesToItems, RunTranslator, type Update } from "./translate.mts";
 
@@ -38,7 +40,12 @@ export type HermesManagerOptions = {
   log?: (message: string) => void;
 };
 
-type LiveRun = { runId: string; sessionId: string; input: string; translator: RunTranslator; abort: AbortController; done: boolean };
+type LiveRun = {
+  runId: string; sessionId: string; input: string; translator: RunTranslator; abort: AbortController; done: boolean;
+  /** Picked up again after a restart or a key change: its old end is replayed, not news. */
+  recovered: boolean;
+};
+type SavedRun = { runId: string; sessionId: string; input: string };
 type KeptRun = { input: string; items: HermesItem[] };
 
 type Conn = {
@@ -82,6 +89,24 @@ export function createHermesManager(options: HermesManagerOptions) {
   const tokens = new Set<string>();
   let syncing: Promise<void> = Promise.resolve();
   let stopped = false;
+  // Turns in flight, saved so a restart (or a new key) picks them back up with their cards.
+  const runsFile = path.join(options.dir, "runs.json");
+  let savedRuns: Record<string, SavedRun[]> = {};
+  let saving: Promise<void> = Promise.resolve();
+  function saveRuns() {
+    const data: Record<string, SavedRun[]> = {};
+    for (const [id, c] of conns) {
+      const live = [...c.runs.values()].filter((run) => !run.done).map(({ runId, sessionId, input }) => ({ runId, sessionId, input }));
+      if (live.length) data[id] = live;
+    }
+    const text = JSON.stringify(data);
+    saving = saving.then(async () => {
+      const tmp = `${runsFile}.${process.pid}.tmp`;
+      await fs.mkdir(options.dir, { recursive: true });
+      await fs.writeFile(tmp, text, { mode: 0o600 });
+      await fs.rename(tmp, runsFile);
+    }).catch((error) => log(`hermes: saving runs failed: ${(error as Error).message}`));
+  }
 
   /** Masks gateway keys (and everything the gateway masker knows) out of text bound for a browser. */
   function mask(text: string): string {
@@ -193,6 +218,8 @@ export function createHermesManager(options: HermesManagerOptions) {
         existing.conn = item;
         continue;
       }
+      const carried: SavedRun[] = existing ? liveRuns(existing).map(({ runId, sessionId, input }) => ({ runId, sessionId, input })) : savedRuns[item.id] ?? [];
+      delete savedRuns[item.id];
       if (existing) dispose(existing);
       const c: Conn = {
         conn: item, token, client: createHermesClient({ url: item.url, token, profile: item.profile ?? null }, { fetchImpl }),
@@ -200,7 +227,10 @@ export function createHermesManager(options: HermesManagerOptions) {
         cron: existing?.cron ?? [], kept: existing?.kept ?? new Map(), activeAgents: 0, defaultModel: existing?.defaultModel ?? null, fingerprint, timer: null, tick: 0, disposed: false,
       };
       conns.set(item.id, c);
-      if (item.enabled && !stopped) void loop(c);
+      if (item.enabled && !stopped) {
+        for (const saved of carried) track(c, saved.runId, saved.sessionId, saved.input, true);
+        void loop(c);
+      }
     }
     for (const [id, c] of conns) if (!seen.has(id)) { dispose(c); conns.delete(id); }
     emitBots(true);
@@ -303,9 +333,12 @@ export function createHermesManager(options: HermesManagerOptions) {
     if (after !== before) { remapSessions(c); emitBots(); }
     if (after > before) void localeNow().then((locale) => push(c, run.sessionId, tr(locale, "push.hermes.waiting", { name: c.bot.name })));
   }
-  function track(c: Conn, runId: string, sessionId: string, input: string) {
-    const run: LiveRun = { runId, sessionId, input, translator: new RunTranslator(runId, mask), abort: new AbortController(), done: false };
+  function track(c: Conn, runId: string, sessionId: string, input: string, recovered = false) {
+    // Hold back enough streamed text that the longest key is whole before any of it is sent.
+    const hold = Math.max(128, ...[...tokens].map((token) => token.length + 1));
+    const run: LiveRun = { runId, sessionId, input, translator: new RunTranslator(runId, mask, { hold }), abort: new AbortController(), done: false, recovered };
     c.runs.set(runId, run);
+    saveRuns();
     remapSessions(c);
     emitBots();
     void follow(c, run);
@@ -326,7 +359,11 @@ export function createHermesManager(options: HermesManagerOptions) {
         if (status && ["completed", "failed", "cancelled", "interrupted"].includes(status)) { apply(c, run, { event: `run.${status}` }); break; }
       } catch (error) {
         if (run.abort.signal.aborted) break;
-        if (error instanceof HermesHttpError && error.status === 404) { apply(c, run, { event: "run.failed", error: "This turn is no longer on the gateway." }); break; }
+        if (error instanceof HermesHttpError && error.status === 404) {
+          // A recovered turn the gateway has already forgotten just goes away.
+          if (!run.recovered) apply(c, run, { event: "run.failed", error: "This turn is no longer on the gateway." });
+          break;
+        }
         failures += 1;
         if (failures > 40) { apply(c, run, { event: "run.interrupted" }); break; }
       }
@@ -335,12 +372,13 @@ export function createHermesManager(options: HermesManagerOptions) {
     run.done = true;
     c.runs.delete(run.runId);
     if (run.abort.signal.aborted && !run.translator.terminal) return;
+    saveRuns();
     keep(c, run);
     // The gateway's own count lags a poll behind; this turn is over.
     c.activeAgents = Math.max(0, c.activeAgents - 1);
     remapSessions(c);
     emitBots();
-    if (run.translator.terminal === "completed") {
+    if (run.translator.terminal === "completed" && !run.recovered) {
       const reply = [...run.translator.snapshot()].reverse().find((item) => item.kind === "assistant" && item.text.trim());
       const body = reply && reply.kind === "assistant" ? reply.text.replace(/\s+/g, " ").trim() : tr(await localeNow(), "push.hermes.finished", { name: c.bot.name });
       void push(c, run.sessionId, body);
@@ -461,11 +499,13 @@ export function createHermesManager(options: HermesManagerOptions) {
     };
     if (item.kind === "approval") {
       if (body?.kind !== "approval" || !item.choices.includes(body.choice)) throw httpError(400, "Pick one of the offered choices.", "bad_choice");
-      try { await c.client.approve(run.runId, requestId, pending.generation, body.choice); } catch (error) { gone(error); }
+      run.translator.noteAnswer(requestId, body.choice);
+      try { await c.client.approve(run.runId, requestId, pending.generation, body.choice); } catch (error) { run.translator.noteAnswer(requestId, null); gone(error); }
       emitUpdates(c, run, [run.translator.resolve(requestId, body.choice)]);
     } else if (item.kind === "clarify") {
       if (body?.kind !== "clarify" || typeof body.text !== "string" || body.text.length > 4_000) throw httpError(400, "Answer with text.", "bad_answer");
-      try { await c.client.clarify(run.runId, requestId, pending.generation, body.text); } catch (error) { gone(error); }
+      run.translator.noteAnswer(requestId, body.text);
+      try { await c.client.clarify(run.runId, requestId, pending.generation, body.text); } catch (error) { run.translator.noteAnswer(requestId, null); gone(error); }
       emitUpdates(c, run, [run.translator.resolve(requestId, body.text)]);
     } else {
       throw httpError(400, "This prompt can only be dismissed here.", "unsupported");
@@ -513,13 +553,9 @@ export function createHermesManager(options: HermesManagerOptions) {
   async function probeTarget(input: { url?: unknown; token?: unknown; id?: unknown }): Promise<HermesProbeResult> {
     const url = normalizeGatewayUrl(input.url);
     let token = typeof input.token === "string" && input.token.trim() ? input.token.trim() : null;
-    let profile: string | null = null;
-    if (typeof input.id === "string" && input.id) {
-      const saved = await connections.get(input.id);
-      if (saved) {
-        profile = saved.profile ?? null;
-        if (!token) token = await connections.token(input.id);
-      }
+    const profile = gatewayProfileFromUrl(input.url);
+    if (typeof input.id === "string" && input.id && !token) {
+      if (await connections.get(input.id)) token = await connections.token(input.id);
     }
     const client = createHermesClient({ url, token, profile }, { fetchImpl, timeoutMs: 8_000 });
     const scrub = (text: string) => { let out = mask(text); if (token) out = out.split(token).join("••••••"); return out.slice(0, 300); };
@@ -598,6 +634,7 @@ export function createHermesManager(options: HermesManagerOptions) {
   async function start() {
     stopped = false;
     for (const token of await connections.allTokens()) rememberToken(token);
+    try { savedRuns = JSON.parse(await fs.readFile(runsFile, "utf8")) ?? {}; } catch { savedRuns = {}; }
     await resync();
   }
   function stop() {

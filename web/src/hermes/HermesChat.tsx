@@ -32,7 +32,7 @@ export function HermesChat({ botId, sessionId, onBack }: { botId: string; sessio
   const stick = useRef(true);
 
   useEffect(() => { if (!sessions) void loadSessions(botId); }, [botId, sessions]);
-  useEffect(() => { if (sessionId && !transcript) void loadTranscript(botId, sessionId); }, [botId, sessionId, transcript]);
+  useEffect(() => { if (sessionId && !transcript?.loaded) void loadTranscript(botId, sessionId); }, [botId, sessionId, transcript?.loaded]);
 
   const items = transcript?.items ?? [];
   const working = useMemo(() => items.some((it) => (it.kind === "assistant" || it.kind === "reasoning") && it.streaming) || items.some((it) => it.kind === "tool" && it.status === "running"), [items]);

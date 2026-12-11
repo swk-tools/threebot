@@ -10,10 +10,13 @@
 //   "subagent" a delegated subagent starts and finishes
 //   "drop"     the event stream is cut once mid-turn (the client must resume)
 //   "fail"     the turn fails
+//   "long"     the reply runs past the client's secret hold-back window, so it streams
 //   anything else: a short streamed reply
 import { randomUUID } from "node:crypto";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+
+export const LONG_REPLY = "Here is a longer answer from mock Hermes. ".repeat(8).trim();
 
 type Event = { event: string; seq: number; run_id: string; timestamp: number; [key: string]: unknown };
 type Waiter = { kind: "approval" | "clarify"; promptId: string; generation: number; choices: string[]; resolve: (answer: string) => void };
@@ -93,7 +96,7 @@ export async function startMockHermes(options: MockHermesOptions = {}) {
   async function script(run: Run) {
     state.activeAgents += 1;
     const text = run.input.toLowerCase();
-    let reply = "Hello from mock Hermes.";
+    let reply = text.includes("long") ? LONG_REPLY : "Hello from mock Hermes.";
     const stream = async (words: string) => {
       for (const part of words.split(/(?<= )/)) {
         if (run.stopped) return;

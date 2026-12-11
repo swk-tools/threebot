@@ -61,6 +61,13 @@ export function normalizeGatewayUrl(value: unknown): string {
   return url.origin;
 }
 
+/** A multiplexed profile written into the address, as `http://nas:8642/p/<profile>`. */
+export function gatewayProfileFromUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = /^(?:[a-z][a-z0-9+.-]*:\/\/)?[^/]+\/p\/([\w.-]{1,64})\/?(?:[?#].*)?$/i.exec(value.trim());
+  return match ? match[1] : null;
+}
+
 function cleanName(value: unknown, fallback: string): string {
   const name = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60) : "";
   return name || fallback;
@@ -147,7 +154,7 @@ export function createHermesConnections({ dir, now = () => new Date() }: { dir: 
       const connections = await readAll();
       if (connections.length >= MAX_CONNECTIONS) throw new HermesInputError(`At most ${MAX_CONNECTIONS} Hermes gateways.`, "too_many");
       const url = normalizeGatewayUrl(input.url);
-      const profile = typeof input.profile === "string" && /^[\w.-]{1,64}$/.test(input.profile) ? input.profile : null;
+      const profile = typeof input.profile === "string" && /^[\w.-]{1,64}$/.test(input.profile) ? input.profile : gatewayProfileFromUrl(input.url);
       if (connections.some((c) => c.url === url && (c.profile ?? null) === profile)) throw new HermesInputError("That gateway is already connected.", "duplicate");
       const at = now().toISOString();
       const color = COLORS[connections.length % COLORS.length];
@@ -186,13 +193,15 @@ export function createHermesConnections({ dir, now = () => new Date() }: { dir: 
         ...current,
         name: input.name === undefined ? current.name : cleanName(input.name, current.name),
         url: input.url === undefined ? current.url : normalizeGatewayUrl(input.url),
+        // A new address says which profile it serves (`/p/<profile>`), or none.
+        profile: input.url === undefined ? current.profile ?? null : gatewayProfileFromUrl(input.url),
         color: input.color === undefined ? current.color : cleanColor(input.color, current.color),
         shape: input.shape === undefined ? current.shape : cleanShape(input.shape, current.shape),
         enabled: typeof input.enabled === "boolean" ? input.enabled : current.enabled,
         section: input.section === undefined ? current.section ?? null : typeof input.section === "string" && input.section.trim() ? input.section.trim().slice(0, 40) : null,
         updatedAt: now().toISOString(),
       };
-      if (next.url !== current.url && connections.some((c, i) => i !== index && c.url === next.url && (c.profile ?? null) === (next.profile ?? null))) {
+      if ((next.url !== current.url || (next.profile ?? null) !== (current.profile ?? null)) && connections.some((c, i) => i !== index && c.url === next.url && (c.profile ?? null) === (next.profile ?? null))) {
         throw new HermesInputError("That gateway is already connected.", "duplicate");
       }
       const tokens = await readTokens();

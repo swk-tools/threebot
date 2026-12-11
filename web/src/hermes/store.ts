@@ -142,14 +142,18 @@ export async function loadSessions(botId: string) {
   } catch { return useHermes.getState().sessions[botId] ?? []; }
 }
 
+const loadingTranscripts = new Set<string>();
+
 export async function loadTranscript(botId: string, sessionId: string) {
   const key = transcriptKey(botId, sessionId);
+  if (loadingTranscripts.has(key)) return;
+  loadingTranscripts.add(key);
   try {
     const { items } = await hermesApi.transcript(botId, sessionId);
     useHermes.setState((s) => ({ transcripts: { ...s.transcripts, [key]: { items, loaded: true, error: null } } }));
   } catch (error) {
     useHermes.setState((s) => ({ transcripts: { ...s.transcripts, [key]: { items: s.transcripts[key]?.items ?? [], loaded: true, error: (error as Error).message } } }));
-  }
+  } finally { loadingTranscripts.delete(key); }
 }
 
 async function reloadOpenTranscript() {

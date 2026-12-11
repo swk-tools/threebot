@@ -1840,7 +1840,7 @@ and sends the browser normalized events (`shared/hermes.mts`).
 
 | What | How | Where |
 |---|---|---|
-| Add by hand | URL and API key in **Settings → Hermes**, or from the first-run screen when T3 Code isn't installed | `server/hermes/connections.mts` |
+| Add by hand | URL and API key in **Settings → Hermes**, or from the first-run screen when T3 Code isn't installed. A remote profile is written into the address, as `http://nas:8642/p/work`, with that profile's key | `server/hermes/connections.mts` |
 | Test | `GET /health` (open), then `GET /health/detailed` (checks the key: 401 shows as *Wrong key*), then `GET /v1/models` | `manager.probeTarget` |
 | Auto-discovery (read-only) | Reads only `~/.hermes/gateway_state.json` (pid, `platforms.api_server.metrics.{host,port}`, `served_profiles`) and `.env` (`API_SERVER_KEY`, `API_SERVER_HOST`/`PORT`), for the main home and each `~/.hermes/profiles/<name>/`. **Never opens `state.db` and never starts Hermes.** A multiplexed profile goes through the running gateway's `/p/<name>/` with that profile's own key | `server/hermes/discovery.mts` |
 | Secrets | Keys live in `<data>/.botapp/hermes/tokens.json` (mode 600) and are never sent back. They're added to the gateway's secret masker and scrubbed from every string sent to a browser, a push or a log | `connections.mts`, `manager.mask` |
@@ -1873,6 +1873,8 @@ Each run event becomes a `HermesItem` in `server/hermes/translate.mts`, and
 | `reasoning.available` / `reasoning.delta` | `text` | Collapsed **Thinking** row | Expand/collapse (local) |
 | `tool.started` → `tool.completed` / `tool.failed` | `tool`, `preview`, `tool_call_id`, `error` | Tool line with running → done/failed state and output preview | — |
 | `subagent.start` / `progress` / `complete` | `subagent_id`, `goal`, `text`, `status`, `summary` | Subagent card (running → done/failed, with summary) | — |
+
+> **Subagents today.** The card is ready, but at upstream `7847a8e` the `/v1/runs` authority path forwards only text and tool lifecycle events (`api_server_runs.py`, `session_api_turn.py`), so live delegations show as tool lines until the gateway forwards `subagent.*` there.
 | `approval.request` | `prompt_id`, `execution_generation`, `command`, `description`, `choices` | **Approval card**: the command, the reason, and buttons for each offered choice | **Allow once** / **Allow this session** / **Always allow** / **Deny** → `/approval`. Only offered choices are shown; others are refused with 400 |
 | `approval.settled` | `prompt_id` | The card turns *Answered* (ours) or *Expired* (timed out or answered elsewhere). Approvals fail closed after `approvals.timeout`, 300s by default (`approval/gateway_wait.py:78-135`) | — |
 | `clarify.request` | `prompt_id`, `execution_generation`, `question`, `choices`, `multi_select` | **Question card**: numbered options and **Something else…** free text | Option or text → `/clarify`. Times out after 90s |

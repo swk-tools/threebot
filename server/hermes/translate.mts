@@ -94,6 +94,8 @@ type Pending = { requestId: string; kind: "approval" | "clarify"; generation: nu
 export class RunTranslator {
   private segment = 0;
   private text = new Map<number, string>();
+  /** What the browser has of each segment: a masked prefix, held back by `hold` characters. */
+  private emitted = new Map<number, string>();
   private reasoningCount = 0;
   private tools = new Map<string, Extract<HermesItem, { kind: "tool" }>>();
   private subagents = new Map<string, Extract<HermesItem, { kind: "subagent" }>>();
@@ -108,13 +110,47 @@ export class RunTranslator {
 
   readonly runId: string;
   private readonly mask: (s: string) => string;
-  constructor(runId: string, mask: (s: string) => string = (s) => s) { this.runId = runId; this.mask = mask; }
+  /**
+   * Streamed text keeps its last `hold` characters back until more arrives or the segment ends, so a
+   * secret split across deltas is whole (and masked) before any of it reaches a browser.
+   */
+  private readonly hold: number;
+  constructor(runId: string, mask: (s: string) => string = (s) => s, { hold = 128 }: { hold?: number } = {}) {
+    this.runId = runId; this.mask = mask; this.hold = hold;
+  }
+
+  /** Sends the safe new part of a streaming segment; the snapshot holds exactly what was sent. */
+  private streamSegment(segment: number, at: string): Update[] {
+    const id = `${this.runId}:a${segment}`;
+    const out: Update[] = [];
+    if (!this.items.has(id)) out.push(this.put({ id, kind: "assistant", text: "", streaming: true, at }));
+    const masked = this.mask(this.text.get(segment) ?? "");
+    const sent = this.emitted.get(segment) ?? "";
+    const upto = masked.length - this.hold;
+    // A prefix that masking rewrote waits for the segment's end, which sends the whole text.
+    if (upto > sent.length && masked.startsWith(sent)) {
+      const next = masked.slice(0, upto);
+      this.emitted.set(segment, next);
+      const item = this.items.get(id)!;
+      this.items.set(id, { ...item, text: next } as HermesItem);
+      out.push({ type: "delta", itemId: id, kind: "assistant", text: next.slice(sent.length) });
+    }
+    return out;
+  }
+  /** Ends a segment: its whole masked text replaces whatever was streamed. */
+  private closeSegment(segment: number, at: string): Update[] {
+    const body = this.text.get(segment);
+    if (!body) return [];
+    const id = `${this.runId}:a${segment}`;
+    const masked = this.mask(body);
+    this.emitted.set(segment, masked);
+    return [this.put({ id, kind: "assistant", text: masked, at: this.items.get(id)?.at ?? at })];
+  }
 
   private put(item: HermesItem): Update {
     this.items.set(item.id, item);
     return { type: "item", item };
   }
-  private assistantId() { return `${this.runId}:a${this.segment}`; }
   private at(event: HermesRunEvent) { return isoFrom(event.timestamp) ?? new Date().toISOString(); }
 
   /** Rows that still wait on the user. */
@@ -135,19 +171,15 @@ export class RunTranslator {
       case "message.delta": {
         const delta = typeof event.delta === "string" ? event.delta : text(event.text);
         if (!delta) return out;
-        const id = this.assistantId();
-        const prev = this.text.get(this.segment) ?? "";
-        this.text.set(this.segment, prev + delta);
-        if (!prev) out.push(this.put({ id, kind: "assistant", text: "", streaming: true, at }));
-        out.push({ type: "delta", itemId: id, kind: "assistant", text: this.mask(delta) });
-        return out;
+        this.text.set(this.segment, (this.text.get(this.segment) ?? "") + delta);
+        return this.streamSegment(this.segment, at);
       }
       case "message.interim": {
-        if (event.already_streamed === true) return out;
-        const body = text(event.text);
+        // Commentary before tool calls ends a segment, whether or not its text came as deltas.
+        const body = event.already_streamed === true ? this.text.get(this.segment) ?? "" : text(event.text);
         if (!body) return out;
         this.text.set(this.segment, body);
-        out.push(this.put({ id: this.assistantId(), kind: "assistant", text: this.mask(body), at }));
+        out.push(...this.closeSegment(this.segment, at));
         this.segment += 1;
         return out;
       }
@@ -161,7 +193,7 @@ export class RunTranslator {
       case "tool.started": {
         const tool = str(event.tool) ?? "tool";
         const key = str(event.tool_call_id) ?? `${tool}:${this.tools.size}`;
-        if (this.text.get(this.segment)) this.segment += 1;
+        if (this.text.get(this.segment)) { out.push(...this.closeSegment(this.segment, at)); this.segment += 1; }
         const item: Extract<HermesItem, { kind: "tool" }> = { id: `${this.runId}:t:${key}`, kind: "tool", name: tool, title: str(event.preview) ? this.mask(String(event.preview)).slice(0, 160) : tool, status: "running", at };
         this.tools.set(key, item);
         this.tools.set(`name:${tool}`, item);
@@ -249,13 +281,10 @@ export class RunTranslator {
       case "run.cancelled":
       case "run.interrupted": {
         this.terminal = name === "run.completed" ? "completed" : name === "run.failed" ? "failed" : "cancelled";
-        // The full reply, when the stream had no deltas (a non-streaming provider).
+        // The full reply when it wasn't streamed (a non-streaming provider, or only interim commentary came first).
         const output = text(event.output);
-        if (output && !this.text.size) out.push(this.put({ id: this.assistantId(), kind: "assistant", text: this.mask(output), at }));
-        for (const [segment, body] of this.text) {
-          const id = `${this.runId}:a${segment}`;
-          out.push(this.put({ id, kind: "assistant", text: this.mask(body), at: (this.items.get(id)?.at) ?? at }));
-        }
+        if (output && !this.text.get(this.segment) && ![...this.text.values()].some((body) => body.trim() === output.trim())) this.text.set(this.segment, output);
+        for (const segment of this.text.keys()) out.push(...this.closeSegment(segment, at));
         for (const tool of new Set(this.tools.values())) {
           if (tool.status === "running") out.push(this.put({ ...tool, status: this.terminal === "completed" ? "done" : "failed" }));
         }
@@ -292,6 +321,11 @@ export class RunTranslator {
     if (waits && requestId) { this.pending.set(requestId, { requestId, kind: "approval", generation: Number(event.execution_generation ?? 0), item }); this.requests.add(requestId); }
     out.push(this.put(item));
     return out;
+  }
+
+  /** Notes an answer before it is sent, so a settle event that beats the HTTP reply reads as answered. */
+  noteAnswer(requestId: string, answer: string | null) {
+    if (answer === null) this.answered.delete(requestId); else this.answered.set(requestId, answer);
   }
 
   /** Records the user's answer and settles the row at once (the gateway's settle event may lag). */
