@@ -453,12 +453,12 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
   // Who this draft addresses, read with the same rules the server uses (mention-rules.mts). The chips
   // answer "who is going to see this?" before sending, and a room has no other way to show it.
   const addressed = useMemo(() => {
-    if (!text.trim()) return [] as { key: string; name: string; member?: MemberView }[];
+    if (!text.trim()) return [] as { key: string; token: string; name: string; member?: MemberView }[];
     const matched = new Set(mentionsInText(text, [...members.map((member) => member.name), "everyone"], mentionPolicy).map((name) => name.toLowerCase()));
     return [...matched].map((key) => {
-      if (key === "all" || key === "everyone") return { key, name: t("rooms.everyone") };
+      if (key === "all" || key === "everyone") return { key, token: key, name: t("rooms.everyone") };
       const member = members.find((candidate) => candidate.name.toLowerCase() === key);
-      return { key, name: member?.name ?? key, member };
+      return { key, token: member?.name ?? key, name: member?.name ?? key, member };
     });
   }, [text, members, mentionPolicy, t]);
 
@@ -479,8 +479,8 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDraft]);
 
-  const removeMention = (name: string) => {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const removeMention = (token: string) => {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     setText((current) => current.replace(new RegExp(`@${escaped}`, "i"), "").replace(/[ \t]{2,}/g, " ").trimStart());
     setMention(null);
     dismissed.current = null;
@@ -616,7 +616,7 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
                     <button
                       key={item.key}
                       type="button"
-                      onClick={() => removeMention(item.name)}
+                      onClick={() => removeMention(item.token)}
                       title={t("rooms.composer.removeMention", { name: item.name })}
                       aria-label={t("rooms.composer.removeMention", { name: item.name })}
                       className="inline-flex items-center gap-1 rounded-full border border-line bg-card px-1.5 py-0.5 hover:bg-hover"

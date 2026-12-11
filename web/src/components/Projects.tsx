@@ -95,6 +95,16 @@ function localizedStatus(status: string, t: TranslateFn): string {
   return key ? t(key) : status;
 }
 
+function searchTermsFor(item: BoardItem, t: TranslateFn): string[] {
+  const terms: string[] = [t(KIND_KEYS[item.kind])];
+  if (item.status) terms.push(localizedStatus(item.status, t));
+  if (item.fields.priority) {
+    const key = PRIORITY_KEYS[item.fields.priority];
+    if (key) terms.push(t(key));
+  }
+  return terms;
+}
+
 function localizedActor(actor: Actor | undefined, t: TranslateFn): string {
   if (!actor || actor.type === "user") return t("common.you");
   return actor.name || actor.slug || t("projects.aBot");
@@ -235,21 +245,14 @@ function AreaTabs({ areas, area, setArea }: { areas: string[]; area: string | nu
 
 function Overview({ items, itemsById, area, query, narrow }: { items: BoardItem[]; itemsById: Record<string, BoardItem>; area: string | null; query: string; narrow: boolean }) {
   const t = useT();
-  // The words this page shows for kinds, statuses and priorities, so search matches what the user reads.
-  const searchTerms = useMemo(
-    () => [
-      ...(Object.keys(KIND_KEYS) as Kind[]).map((kind) => t(KIND_KEYS[kind])),
-      ...Object.values(STATUS_KEYS).map((key) => t(key)),
-      ...PRIORITIES.map((priority) => t(PRIORITY_KEYS[priority])),
-    ],
-    [t],
-  );
-  const shown = items.filter((item) => !item.archived && inArea(item, area, itemsById) && matchesSearch(item, query, searchTerms));
+  // Match each item against only its own translated kind, status and priority words.
+  const matches = (item: BoardItem) => matchesSearch(item, query, searchTermsFor(item, t));
+  const shown = items.filter((item) => !item.archived && inArea(item, area, itemsById) && matches(item));
   const searching = query.trim().length > 0;
   const tasks = sortTasks(shown.filter(isOpenTask));
   const projects = sortItems(shown.filter((item) => item.kind === "project"));
   // Machines are shared by every area; a search still narrows them.
-  const machines = sortItems(items.filter((item) => item.kind === "machine" && !item.archived && (!searching || matchesSearch(item, query, searchTerms) || items.some((child) => child.machineId === item.id && !child.archived && matchesSearch(child, query, searchTerms)))));
+  const machines = sortItems(items.filter((item) => item.kind === "machine" && !item.archived && (!searching || matches(item) || items.some((child) => child.machineId === item.id && !child.archived && matches(child)))));
   const loose = sortItems(shown.filter((item) => ["service", "repo"].includes(item.kind) && !item.machineId));
   const notes = sortItems(shown.filter((item) => ["note", "link"].includes(item.kind) && !item.parentId));
   const pinned = sortItems(shown.filter((item) => item.pinned && item.kind !== "task"));

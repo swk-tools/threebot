@@ -255,3 +255,54 @@ test('renders ProjectsPage in zh-CN at runtime', async () => {
   assert.ok(document.querySelector('[aria-label="将「Book movers」标记为已完成"]'), 'expected localized task checkbox aria-label');
   assert.ok(document.querySelector('input[aria-label="添加待办"]'), 'expected localized quick-add input aria-label');
 });
+
+test('search matches each item against only its own kind, status and priority', async () => {
+  const items = [
+    ...board(),
+    item({ id: 'task0004', kind: 'task', title: 'Buy milk', status: 'todo' }),
+    item({ id: 'mach0002', kind: 'machine', title: 'Backup Box', status: 'offline' }),
+  ];
+  const typeSearch = async (value: string) => {
+    const input = document.querySelector<HTMLInputElement>('input[type="search"]');
+    assert.ok(input, 'expected search input');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  };
+
+  serve(items);
+  await act(async () => root.render(h(b.ProjectsPage, { narrow: false })));
+  await settle();
+
+  await typeSearch('Machine');
+  assert.ok(document.body.textContent.includes('NAS'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+
+  await typeSearch('High');
+  assert.ok(document.body.textContent.includes('Ship the page'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+  assert.ok(!document.body.textContent.includes('Book movers'));
+
+  await typeSearch('Offline');
+  assert.ok(document.body.textContent.includes('Backup Box'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+  assert.ok(!document.body.textContent.includes('NAS'));
+
+  await act(async () => root.render(h(b.I18nProvider, {
+    initialLocale: 'zh-CN',
+    loaders: { 'zh-CN': async () => b.zhCN },
+    persist: false,
+    syncDocument: false,
+  }, h(b.ProjectsPage, { narrow: false }))));
+  await settle();
+
+  await typeSearch('机器');
+  assert.ok(document.body.textContent.includes('NAS'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+
+  await typeSearch('高');
+  assert.ok(document.body.textContent.includes('Ship the page'));
+  assert.ok(!document.body.textContent.includes('Buy milk'));
+});
