@@ -1,7 +1,8 @@
 import { useId, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import clsx from "clsx";
 import { Check, Download, Search, Trash2, Upload } from "lucide-react";
-import type { ImportedTheme, ThemePreferences } from "../../../shared/theme-preferences.mts";
+import { isAdaptiveImportedTheme, type ImportedTheme, type ThemePreferences } from "../../../shared/theme-preferences.mts";
+import { isThreebotThemePackage, parseCustomThemePackage } from "../lib/customThemePackage";
 import {
   CURATED_OPENVSX_THEMES,
   installOpenVsxTheme,
@@ -9,7 +10,8 @@ import {
   searchOpenVsxThemes,
   type OpenVsxCatalogItem,
 } from "../lib/openVsxThemes";
-import { parseVsCodeTheme } from "../lib/vscodeThemeImport";
+import { resolveImportedThemeVariables } from "../lib/themeEngine";
+import { parseJsonc, parseVsCodeTheme } from "../lib/vscodeThemeImport";
 import { useT } from "../i18n";
 import { IconButton, Modal, Pill, Spinner } from "./ui";
 
@@ -28,7 +30,7 @@ function withImported(current: ThemePreferences, themes: readonly ImportedTheme[
     ...current,
     themeSource: active.source ?? "vscode",
     activeThemeId: active.id,
-    appearance: active.type,
+    appearance: isAdaptiveImportedTheme(active) ? current.appearance : active.type,
     importedThemes: merged,
     matchT3Theme: false,
   };
@@ -231,8 +233,11 @@ function VsCodeImport({ commit }: { commit: Commit }) {
       return;
     }
     try {
-      const inferredName = fileName?.replace(/\.(?:jsonc?|color-theme\.json)$/i, "").trim();
-      const { theme, warnings: notes } = parseVsCodeTheme(raw, { name: inferredName || undefined, source: "vscode" });
+      const inferredName = fileName?.replace(/\.(?:threebot-theme\.json|color-theme\.json|jsonc?)$/i, "").trim();
+      const parsed = parseJsonc<unknown>(raw);
+      const { theme, warnings: notes } = isThreebotThemePackage(parsed)
+        ? parseCustomThemePackage(parsed as Record<string, unknown>, { name: inferredName || undefined })
+        : parseVsCodeTheme(raw, { name: inferredName || undefined, source: "vscode" });
       commit((current) => withImported(current, [theme], theme));
       setWarnings(notes);
       setSuccess(t("settings.appearance.imported", { name: theme.name }));
@@ -328,8 +333,17 @@ function InstalledThemes({ prefs, commit }: { prefs: ThemePreferences; commit: C
   if (prefs.importedThemes.length === 0) {
     return <p className="theme-library-empty">{t("settings.appearance.noInstalled")}</p>;
   }
+  const isDarkPreview =
+    prefs.appearance === "dark" ||
+    (prefs.appearance === "system" && typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
   const select = (theme: ImportedTheme) =>
-    commit((current) => ({ ...current, themeSource: theme.source ?? "vscode", activeThemeId: theme.id, appearance: theme.type, matchT3Theme: false }));
+    commit((current) => ({
+      ...current,
+      themeSource: theme.source ?? "vscode",
+      activeThemeId: theme.id,
+      appearance: isAdaptiveImportedTheme(theme) ? current.appearance : theme.type,
+      matchT3Theme: false,
+    }));
   const remove = (id: string) =>
     commit((current) => ({
       ...current,
@@ -340,14 +354,26 @@ function InstalledThemes({ prefs, commit }: { prefs: ThemePreferences; commit: C
     <ul className="theme-library-list">
       {prefs.importedThemes.map((theme) => {
         const active = prefs.activeThemeId === theme.id;
+        const adaptive = isAdaptiveImportedTheme(theme);
+        const vars = resolveImportedThemeVariables(theme, isDarkPreview);
+        const modeLabel = adaptive
+          ? t("settings.appearance.themeAdaptive")
+          : theme.type === "light"
+            ? t("settings.appearance.themeLight")
+            : t("settings.appearance.themeDark");
+        const sourceLabel =
+          theme.source === "openvsx"
+            ? t("settings.appearance.tabOpenVsx")
+            : theme.source === "custom"
+              ? t("settings.appearance.sourceCustom")
+              : t("settings.appearance.sourceVsCode");
         return (
           <li key={theme.id}>
-            <ThemeSwatch bg={theme.cssVariables["--bg-app"] ?? "#18181b"} accent={theme.cssVariables["--accent"] ?? "#60a5fa"} />
+            <ThemeSwatch bg={vars["--bg-app"] ?? "#18181b"} accent={vars["--accent"] ?? "#60a5fa"} />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[13.5px] text-fg">{theme.name}</div>
               <div className="truncate text-[12px] text-muted">
-                {theme.type === "light" ? t("settings.appearance.themeLight") : t("settings.appearance.themeDark")} ·{" "}
-                {theme.source === "openvsx" ? t("settings.appearance.tabOpenVsx") : t("settings.appearance.sourceVsCode")}
+                {modeLabel} · {sourceLabel}
               </div>
             </div>
             <Pill variant={active ? "ghost" : "soft"} disabled={active} onClick={() => select(theme)}>

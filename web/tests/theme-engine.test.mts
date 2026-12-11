@@ -63,6 +63,7 @@ const bundle = await buildOnce({
             export * from ${JSON.stringify(`${src}lib/vscodeThemeImport.ts`)};
             export * from ${JSON.stringify(`${src}lib/themeCssSanitizer.ts`)};
             export * from ${JSON.stringify(`${src}lib/openVsxThemes.ts`)};
+            export * from ${JSON.stringify(`${src}lib/customThemePackage.ts`)};
             export * from ${JSON.stringify(`${src}lib/themeEngine.ts`)};
             export { ThemeCustomizer } from ${JSON.stringify(`${src}components/ThemeCustomizer.tsx`)};
           `
@@ -99,7 +100,12 @@ const {
   applyThemePreferences,
   syncFromT3Preferences,
   CUSTOM_THEME_STYLE_ID,
+  THEME_PACKAGE_STYLE_ID,
   ThemeCustomizer,
+  createGrokBotThemePackage,
+  parseCustomThemePackage,
+  serializeThemePackage,
+  exportActiveThemePackage,
   normalizeThemePreferences,
   loadThemePreferences,
   resolveThemePreferences,
@@ -627,4 +633,148 @@ test("ThemeCustomizer is one calm pane: a single theme and color-theme control, 
   await act(async () => done.click());
   assert.equal(document.querySelectorAll("[data-bot-modal]").length, 0);
   assert.match(pane.textContent ?? "", /On · /);
+});
+
+test("Grok Bot built-in theme and adaptive custom Theme Packages support light/dark modes, UI styles, and sanitized bundled CSS", async () => {
+  const rootEl = document.documentElement;
+
+  // 1. Built-in Grok Bot works in both Dark and Light modes and automatically activates uiStyle="grokbot".
+  const darkState = applyThemePreferences(
+    { ...DEFAULT_THEME_PREFERENCES, activeThemeId: "grokbot", appearance: "dark" },
+    { systemDark: true, activeBotColor: "orange", accent: "bot" },
+  );
+  assert.equal(darkState.dark, true);
+  assert.equal(darkState.palette, "grokbot");
+  assert.equal(darkState.uiStyle, "grokbot");
+  assert.equal(rootEl.dataset.palette, "grokbot");
+  assert.equal(rootEl.dataset.uiStyle, "grokbot");
+  assert.equal(rootEl.dataset.accent, "bot");
+  assert.ok(rootEl.style.getPropertyValue("--active-bot-color").startsWith("#"));
+  assert.equal(rootEl.style.getPropertyValue("--bot-accent-tint"), "", "perBotAccentTint remains off");
+
+  const lightState = applyThemePreferences(
+    { ...DEFAULT_THEME_PREFERENCES, activeThemeId: "grokbot", appearance: "light" },
+    { systemDark: true },
+  );
+  assert.equal(lightState.dark, false);
+  assert.equal(lightState.palette, "grokbot", "Grok Bot stays grokbot in light mode (no midnight fallback)");
+  assert.equal(lightState.uiStyle, "grokbot");
+
+  // Explicit uiStyle override lets users combine Grok Bot chrome with any palette or disable it.
+  const mixState = applyThemePreferences(
+    { ...DEFAULT_THEME_PREFERENCES, activeThemeId: "ocean", appearance: "dark", uiStyle: "grokbot" },
+    { systemDark: true },
+  );
+  assert.equal(mixState.palette, "ocean");
+  assert.equal(mixState.uiStyle, "grokbot");
+  assert.equal(rootEl.dataset.uiStyle, "grokbot");
+
+  // T3 Code sync aliases recognize "grokbot" / "sand".
+  assert.equal(syncFromT3Preferences({ defaultTheme: "grok-bot", defaultAppearance: "light" }).activeThemeId, "grokbot");
+  assert.equal(syncFromT3Preferences({ defaultTheme: "sand", defaultAppearance: "dark" }).activeThemeId, "grokbot");
+
+  // 2. Adaptive Custom Theme Pack: round-trip serialize -> parse -> apply in both dark and light + bundled CSS sanitizer.
+  const grokPkg = createGrokBotThemePackage({
+    customCss: `@import url("https://evil.example/a.css"); .chat-view .bubble { letter-spacing: 0.015em; }`,
+  });
+  const exportedJson = serializeThemePackage(grokPkg);
+  const parsed = parseCustomThemePackage(exportedJson);
+  assert.equal(parsed.theme.source, "custom");
+  assert.equal(parsed.theme.uiStyle, "grokbot");
+  assert.ok(parsed.warnings.some((w: string) => /unsafe/i.test(w)));
+  assert.ok(!parsed.theme.customCss?.includes("@import"));
+  assert.ok(parsed.theme.customCss?.includes("letter-spacing: 0.015em"));
+
+  const customDark = applyThemePreferences(
+    {
+      ...DEFAULT_THEME_PREFERENCES,
+      themeSource: "custom",
+      activeThemeId: parsed.theme.id,
+      appearance: "dark",
+      importedThemes: [parsed.theme],
+      customCss: ".chat-view .bubble { padding-inline: 14px; }",
+    },
+    { systemDark: true },
+  );
+  assert.equal(customDark.dark, true);
+  assert.equal(customDark.palette, "custom");
+  assert.equal(customDark.uiStyle, "grokbot");
+  assert.equal(rootEl.style.getPropertyValue("--bg-app"), "#121212");
+  assert.equal(rootEl.style.getPropertyValue("--bg-sidebar"), "#0e0e0e");
+  assert.equal(customDark.shikiTheme?.type, "dark");
+
+  const pkgStyleEl = document.getElementById(THEME_PACKAGE_STYLE_ID);
+  const userStyleEl = document.getElementById(CUSTOM_THEME_STYLE_ID);
+  assert.ok(pkgStyleEl && userStyleEl);
+  assert.ok(pkgStyleEl.textContent?.includes("letter-spacing: 0.015em"));
+  assert.ok(userStyleEl.textContent?.includes("padding-inline: 14px"));
+  // Package CSS tag is mounted before user Custom CSS tag so user overrides win the cascade.
+  assert.ok(Boolean(pkgStyleEl.compareDocumentPosition(userStyleEl) & Node.DOCUMENT_POSITION_FOLLOWING));
+
+  // Switching appearance to light adapts the same installed custom theme live!
+  const customLight = applyThemePreferences(
+    {
+      ...DEFAULT_THEME_PREFERENCES,
+      themeSource: "custom",
+      activeThemeId: parsed.theme.id,
+      appearance: "light",
+      importedThemes: [parsed.theme],
+    },
+    { systemDark: true },
+  );
+  assert.equal(customLight.dark, false);
+  assert.equal(rootEl.style.getPropertyValue("--bg-app"), "#fcfcfc");
+  assert.equal(rootEl.style.getPropertyValue("--bg-sidebar"), "#f5f5f5");
+  assert.equal(customLight.shikiTheme?.type, "light");
+
+  // 3. ThemeCustomizer UI: select Grok Bot, export JSON, and re-import as an adaptive custom theme.
+  let latestPrefs = null as typeof DEFAULT_THEME_PREFERENCES | null;
+  await act(async () => {
+    root.render(
+      h(ThemeCustomizer, {
+        accent: "bot",
+        onAccentChange: () => {},
+        onChange: (next: typeof DEFAULT_THEME_PREFERENCES) => {
+          latestPrefs = next;
+        },
+      }),
+    );
+  });
+  const pane = document.querySelector('[data-testid="theme-customizer"]')!;
+  const colorSelect = pane.querySelector<HTMLSelectElement>('select[aria-label="Color theme"]')!;
+  await act(async () => {
+    colorSelect.value = "palette:grokbot";
+    colorSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  assert.equal(latestPrefs?.activeThemeId, "grokbot");
+  assert.equal(document.documentElement.dataset.palette, "grokbot");
+  assert.equal(document.documentElement.dataset.uiStyle, "grokbot");
+
+  // Export JSON modal contains the full adaptive Grok Bot package.
+  const exportBtn = [...pane.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Export JSON…")!;
+  await act(async () => exportBtn.click());
+  const exportArea = document.querySelector<HTMLTextAreaElement>('[data-bot-modal] textarea')!;
+  const exportedFromUi = exportArea.value;
+  assert.ok(exportedFromUi.includes('"format": "threebot-theme"'));
+  assert.ok(exportedFromUi.includes('"uiStyle": "grokbot"'));
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-bot-modal] [aria-label="Close"]')!.click());
+
+  // Import that exported Threebot Theme Pack via the Theme Library file tab.
+  const browse = [...pane.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Browse or import themes…")!;
+  await act(async () => browse.click());
+  const library = document.querySelector<HTMLElement>("[data-bot-modal]")!;
+  const fileTab = [...library.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent === "VS Code file")!;
+  await act(async () => fileTab.click());
+  const jsonArea = library.querySelector<HTMLTextAreaElement>('[aria-label="Or paste the theme’s JSON"]')!;
+  await setInputValue(jsonArea, exportedFromUi);
+  const importBtn = [...library.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Import")!;
+  await act(async () => importBtn.click());
+  assert.equal(latestPrefs?.themeSource, "custom");
+  assert.equal(latestPrefs?.activeThemeId, "custom:grokbot-sand");
+  assert.equal(document.documentElement.dataset.uiStyle, "grokbot");
+
+  // Export helper works for built-in palettes too.
+  const exportedBuiltIn = exportActiveThemePackage({ ...DEFAULT_THEME_PREFERENCES, activeThemeId: "grokbot" });
+  assert.equal(exportedBuiltIn.uiStyle, "grokbot");
+  assert.ok(exportedBuiltIn.modes?.light && exportedBuiltIn.modes?.dark);
 });

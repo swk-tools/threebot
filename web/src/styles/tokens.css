@@ -150,6 +150,51 @@
   --fg: #f5f5f5; --fg-muted: #a7a7a7; --fg-faint: #707070; --border: #ffffff12; --border-strong: #ffffff1c;
   --accent: #4d9bff; --attention: #4d9bff; --pill: #f5f5f5; --pill-fg: #0e0e0e; --pill-soft: #ffffff17; --shadow-pop: 0 0 0 0.5px #ffffff1c, 0 16px 48px #00000099;
 }
+/* Grok Bot ("Sand"): adaptive light & dark surface hierarchy, translucent specular bubbles, and Sand Blue controls. */
+[data-palette="grokbot"] {
+  --bg-app: #fcfcfc; --bg-sidebar: #f5f5f5; --bg-chat: #fcfcfc; --bg-details: #fcfcfc; --bg-elevated: #ffffff;
+  --bg-hover: #1c1c1c0f; --bg-active: #1c1c1c14; --bg-card: #1c1c1c0a; --bg-card-inner: #ffffff;
+  --bubble-bot: #1c1c1c0f; --bubble-user: #1c1c1c; --bubble-user-fg: #ffffff;
+  --fg: #1c1c1c; --fg-muted: #1c1c1cad; --fg-faint: #1c1c1c75; --border: #1c1c1c14; --border-strong: #1c1c1c1f;
+  --accent: #1680f3; --attention: #da830e; --danger: #e72e3b; --success: #10ab61; --merged: #7845d7;
+  --pill: #1c1c1c; --pill-fg: #ffffff; --pill-soft: #1c1c1c0f; --overlay: #00000080;
+  --shadow-pop: 0 10px 20px -3px #1c1c1c1a, 0 4px 6px -4px #1c1c1c1a, 0 0 0 0.5px #1c1c1c14;
+  --file-card-bg: #ffffff; --file-card-border: #1c1c1c14; --file-card-tile: #e6e6e6; --file-card-line: #b4b4b4;
+  --file-card-grid: #cbcbcb; --file-card-tile-edge: #1c1c1c14; --file-card-wave: #d6d6d6; --file-card-pill: #1c1c1c0f;
+  --usage-warn: #da830e; --usage-s1: #1680f3; --usage-s2: #f59312; --usage-s3: #10ab61; --usage-s4: #e72e3b;
+  --sand-bg-pane: #ffffff; --sand-bg-chrome: #fcfcfc; --sand-bg-sidebar: #f5f5f5; --sand-bg-elevated: #ffffff; --sand-bg-elevated-hover: #f1f1f1;
+  --sand-bg-primary: #1c1c1c; --sand-bg-primary-hover: #363636; --sand-bg-secondary: #1c1c1c0f; --sand-bg-secondary-hover: #1c1c1c1a;
+  --sand-border-primary: #1c1c1c3d; --sand-border-secondary: #1c1c1c1f; --sand-border-tertiary: #1c1c1c14; --sand-border-quaternary: #1c1c1c0f;
+  --sand-border-focus: #1e86fc;
+  --sand-specular-primary: #ffffff8f; --sand-specular-secondary: #ffffff29;
+  --sand-shadow-card: #1c1c1c09; --sand-shadow-inline-key: #1c1c1c0f;
+  --sand-shadow-inline: 0 4px 12px -1px #1c1c1c14, 0 2px 4px -2px #1c1c1c0f, 0 0 0 0.5px #1c1c1c1a;
+  --sand-shadow-popover: 0 10px 20px -3px #1c1c1c1a, 0 4px 6px -4px #1c1c1c1a, 0 0 0 0.5px #1c1c1c14;
+  --sand-shadow-modal: 0 20px 32px -5px #1c1c1c1a, 0 8px 12px -6px #1c1c1c1a, 0 0 0 0.5px #1c1c1c14;
+  --sand-accent: #1680f3; --sand-accent-hover: #126fd4; --sand-accent-text: #0b6dd3;
+}
+.dark[data-palette="grokbot"] {
+  --bg-app: #121212; --bg-sidebar: #0e0e0e; --bg-chat: #121212; --bg-details: #121212; --bg-elevated: #1f1f1f;
+  --bg-hover: #f5f5f50f; --bg-active: #f5f5f514; --bg-card: #f5f5f50a; --bg-card-inner: #252525;
+  --bubble-bot: #f5f5f50a; --bubble-user: #f5f5f52e; --bubble-user-fg: #f5f5f5;
+  --fg: #f5f5f5; --fg-muted: #f5f5f5a8; --fg-faint: #f5f5f561; --border: #f5f5f50f; --border-strong: #f5f5f51a;
+  --accent: #4d9bff; --attention: #f69412; --danger: #ff6463; --success: #00ba69; --merged: #a582ff;
+  --pill: #f5f5f5; --pill-fg: #121212; --pill-soft: #f5f5f514; --overlay: #000000b2;
+  --shadow-pop: 0 10px 20px -3px #0000007a, 0 4px 6px -4px #00000052, 0 0 0 0.5px #f5f5f51f;
+  --file-card-bg: #252525; --file-card-border: #f5f5f51f; --file-card-tile: #343434; --file-card-line: #626262;
+  --file-card-grid: #535353; --file-card-tile-edge: #464646; --file-card-wave: #363636; --file-card-pill: #393939;
+  --usage-warn: #f69412; --usage-s1: #4d9bff; --usage-s2: #f69412; --usage-s3: #00ba69; --usage-s4: #ff6463;
+  --sand-bg-pane: #161616; --sand-bg-chrome: #121212; --sand-bg-sidebar: #0e0e0e; --sand-bg-elevated: #1f1f1f; --sand-bg-elevated-hover: #2c2c2c;
+  --sand-bg-primary: #f5f5f5; --sand-bg-primary-hover: #dbdbdb; --sand-bg-secondary: #f5f5f50a; --sand-bg-secondary-hover: #f5f5f514;
+  --sand-border-primary: #f5f5f538; --sand-border-secondary: #f5f5f51a; --sand-border-tertiary: #f5f5f50f; --sand-border-quaternary: #f5f5f50a;
+  --sand-border-focus: #1884fc;
+  --sand-specular-primary: #ffffff1f; --sand-specular-secondary: #ffffff08;
+  --sand-shadow-card: #0000003d; --sand-shadow-inline-key: #0000003d;
+  --sand-shadow-inline: 0 4px 12px -1px #0000005c, 0 2px 4px -2px #0000003d, 0 0 0 0.5px #f5f5f51a;
+  --sand-shadow-popover: 0 10px 20px -3px #0000007a, 0 4px 6px -4px #00000052, 0 0 0 0.5px #f5f5f51f;
+  --sand-shadow-modal: 0 20px 32px -5px #0000008f, 0 8px 12px -6px #0000005c, 0 0 0 0.5px #f5f5f51f;
+  --sand-accent: #116dd2; --sand-accent-hover: #1784fb; --sand-accent-text: #4d9bff;
+}
 [data-palette="t3"] {
   --bg-app: #fcfcfc; --bg-sidebar: #f4f4f5; --bg-chat: #ffffff; --bg-details: #ffffff; --bg-elevated: #ffffff;
   --bg-hover: #18181b0d; --bg-active: #18181b14; --bg-card: #f4f4f5; --bg-card-inner: #ffffff;

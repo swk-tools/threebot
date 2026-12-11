@@ -263,6 +263,8 @@ test("WCAG 3:1 graphicColorOn contrast solver handles hex, rgb, hsl, oklch, and 
   const cases: Array<[dark: boolean, palette: string]> = [
     [true, "amoled"],
     [true, "graphite"],
+    [true, "grokbot"],
+    [false, "grokbot"],
     [true, "midnight"],
     [false, "midnight"],
     [true, "t3"],

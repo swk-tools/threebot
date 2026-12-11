@@ -5,20 +5,24 @@ import { colorHex, isAvatarColor } from "../../../shared/avatar-color.mts";
 import {
   BUILTIN_PALETTE_IDS,
   DEFAULT_THEME_PREFERENCES,
+  isAdaptiveImportedTheme,
   normalizeThemePreferences,
   normalizeTypography,
   sanitizeFontFamily,
   TYPOGRAPHY_BOUNDS,
   type BuiltinPaletteId,
   type ImportedTheme,
+  type ImportedThemeUiStyle,
   type ThemeAppearance,
   type ThemePreferences,
+  type ThreebotCssVariables,
 } from "../../../shared/theme-preferences.mts";
 import { CURATED_OPENVSX_THEMES } from "./openVsxThemes";
 import { sanitizeCustomCss, type SanitizedCssResult } from "./themeCssSanitizer";
 import { DEFAULT_PALETTE, isDarkMode, PALETTES } from "./themes";
 import { parseVsCodeTheme, toShikiThemeRegistration, type ShikiThemeRegistration } from "./vscodeThemeImport";
 
+export const THEME_PACKAGE_STYLE_ID = "threebot-theme-package-css";
 export const CUSTOM_THEME_STYLE_ID = "threebot-custom-theme";
 export const RUNTIME_THEME_STYLE_ID = "threebot-theme-runtime";
 export const THEME_PREFERENCES_STORAGE_KEY = "threebot.themePreferences.v1";
@@ -70,6 +74,8 @@ export type ApplyThemeOptions = {
   systemDark?: boolean;
   /** Active Bot's color (palette name like `"teal"` or `"#rrggbb"`) for optional per-Bot accent tinting. */
   activeBotColor?: string | null;
+  /** Account accent choice (`"black"` or `"bot"`), exposed as `data-accent` for theme skins. */
+  accent?: "black" | "bot" | null;
   /** Target Document (defaults to global `document`). */
   doc?: Document;
 };
@@ -77,8 +83,10 @@ export type ApplyThemeOptions = {
 export type AppliedThemeState = {
   dark: boolean;
   palette: string;
+  uiStyle: ImportedThemeUiStyle;
   activeImportedTheme: ImportedTheme | null;
   shikiTheme: ShikiThemeRegistration | null;
+  packageCssResult: SanitizedCssResult | null;
   cssResult: SanitizedCssResult;
   botAccentTint: string | null;
 };
@@ -171,9 +179,20 @@ function resolveBotAccentHex(botColor: string | null | undefined): string | null
   return null;
 }
 
+/** Resolve the effective CSS variable map for an imported/custom theme at a given light/dark polarity. */
+export function resolveImportedThemeVariables(
+  theme: ImportedTheme,
+  dark: boolean,
+): ThreebotCssVariables {
+  const modeVars = dark ? theme.modes?.dark : theme.modes?.light;
+  if (!modeVars) return theme.cssVariables;
+  return { ...theme.cssVariables, ...modeVars };
+}
+
 /**
  * Apply the full `ThemePreferences` state onto the DOM (`documentElement`, runtime `<style>`,
- * and sanitized `<style id="threebot-custom-theme">`) with zero flicker.
+ * theme-bundled `<style id="threebot-theme-package-css">`, and sanitized `<style id="threebot-custom-theme">`)
+ * with zero flicker.
  */
 export function applyThemePreferences(
   rawPreferences: ThemePreferences,
@@ -190,14 +209,19 @@ export function applyThemePreferences(
     runtimeStyle.textContent = RUNTIME_ENGINE_CSS;
   }
 
-  // Locate active imported theme when using vscode / openvsx / t3-sync pointing at an imported theme.
+  // Locate active imported theme when using vscode / openvsx / custom / t3-sync pointing at an imported theme.
   const activeImportedTheme =
-    prefs.themeSource === "vscode" || prefs.themeSource === "openvsx" || !isBuiltinPalette(prefs.activeThemeId)
+    prefs.themeSource === "vscode" ||
+    prefs.themeSource === "openvsx" ||
+    prefs.themeSource === "custom" ||
+    !isBuiltinPalette(prefs.activeThemeId)
       ? prefs.importedThemes.find((t) => t.id === prefs.activeThemeId) ?? null
       : null;
 
   const dark = activeImportedTheme
-    ? activeImportedTheme.type === "dark"
+    ? isAdaptiveImportedTheme(activeImportedTheme)
+      ? isDarkMode(prefs.appearance, systemDark)
+      : activeImportedTheme.type === "dark"
     : isDarkMode(prefs.appearance, systemDark);
 
   root.classList.toggle("dark", dark);
@@ -210,11 +234,13 @@ export function applyThemePreferences(
   const previousVars = appliedCustomVarsByRoot.get(root) ?? new Set<string>();
   const nextVars = new Set<string>();
   let resolvedPalette: string;
+  let activeImportedVars: ThreebotCssVariables | null = null;
 
   if (activeImportedTheme) {
     resolvedPalette = "custom";
     root.dataset.palette = "custom";
-    for (const [key, value] of Object.entries(activeImportedTheme.cssVariables)) {
+    activeImportedVars = resolveImportedThemeVariables(activeImportedTheme, dark);
+    for (const [key, value] of Object.entries(activeImportedVars)) {
       nextVars.add(key);
       if (root.style.getPropertyValue(key) !== value) {
         root.style.setProperty(key, value);
@@ -226,6 +252,19 @@ export function applyThemePreferences(
     // Dark-only built-in palettes (AMOLED, Graphite) fall back to Midnight in light mode.
     resolvedPalette = dark || paletteInfo?.light ? requestedPalette : "midnight";
     root.dataset.palette = resolvedPalette;
+  }
+
+  // Resolve structural UI style (`default` or `grokbot`).
+  const resolvedUiStyle: ImportedThemeUiStyle =
+    prefs.uiStyle === "grokbot"
+      ? "grokbot"
+      : prefs.uiStyle === "default"
+        ? "default"
+        : activeImportedTheme?.uiStyle ?? (!activeImportedTheme && resolvedPalette === "grokbot" ? "grokbot" : "default");
+  root.dataset.uiStyle = resolvedUiStyle;
+
+  if (options.accent === "black" || options.accent === "bot") {
+    root.dataset.accent = options.accent;
   }
 
   for (const oldVar of previousVars) {
@@ -242,14 +281,32 @@ export function applyThemePreferences(
   root.style.setProperty("--font-mono", typography.codeFamily);
   root.style.setProperty("--font-composer", typography.composerFamily);
 
+  // Informational active Bot color (for themes that tint bot-scoped controls), independent of header wash.
+  const resolvedBotHex = resolveBotAccentHex(options.activeBotColor);
+  if (resolvedBotHex) {
+    root.style.setProperty("--active-bot-color", resolvedBotHex);
+  } else {
+    root.style.removeProperty("--active-bot-color");
+  }
+
   // Per-Bot accent surface tint.
-  const botAccentTint = prefs.perBotAccentTint ? resolveBotAccentHex(options.activeBotColor) : null;
+  const botAccentTint = prefs.perBotAccentTint ? resolvedBotHex : null;
   if (botAccentTint) {
     root.style.setProperty("--bot-accent-tint", botAccentTint);
     root.dataset.botAccentTint = "true";
   } else {
     root.style.removeProperty("--bot-accent-tint");
     delete root.dataset.botAccentTint;
+  }
+
+  // Theme-bundled sanitized CSS (`<style id="threebot-theme-package-css">`), always before user custom CSS.
+  const packageCssResult = activeImportedTheme?.customCss
+    ? sanitizeCustomCss(activeImportedTheme.customCss)
+    : null;
+  const packageStyleEl = ensureStyleTag(doc, THEME_PACKAGE_STYLE_ID);
+  const nextPackageCss = packageCssResult?.css ?? "";
+  if (packageStyleEl.textContent !== nextPackageCss) {
+    packageStyleEl.textContent = nextPackageCss;
   }
 
   // Sanitized user custom CSS (`<style id="threebot-custom-theme">`).
@@ -263,7 +320,7 @@ export function applyThemePreferences(
   const metaTheme = doc.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
     const computedBg =
-      activeImportedTheme?.cssVariables["--bg-app"] ||
+      activeImportedVars?.["--bg-app"] ||
       doc.defaultView?.getComputedStyle(root).getPropertyValue("--bg-app").trim() ||
       (dark ? "#000000" : "#f9f8fd");
     metaTheme.setAttribute("content", computedBg);
@@ -272,8 +329,10 @@ export function applyThemePreferences(
   return {
     dark,
     palette: resolvedPalette,
+    uiStyle: resolvedUiStyle,
     activeImportedTheme,
-    shikiTheme: activeImportedTheme ? toShikiThemeRegistration(activeImportedTheme) : null,
+    shikiTheme: activeImportedTheme ? toShikiThemeRegistration(activeImportedTheme, dark) : null,
+    packageCssResult,
     cssResult,
     botAccentTint,
   };
@@ -289,6 +348,9 @@ const T3_PALETTE_ALIASES: Record<string, BuiltinPaletteId> = {
   amoled: "amoled",
   oled: "amoled",
   graphite: "graphite",
+  grokbot: "grokbot",
+  "grok-bot": "grokbot",
+  sand: "grokbot",
   midnight: "midnight",
   grove: "grove",
   ocean: "ocean",

@@ -380,3 +380,56 @@ test("Open VSX proxy routes handle search, VSIX fetch, SSRF redirect blocking, a
   });
   assert.equal(hugeRes.status, 413);
 });
+
+test("shared theme preferences validate grokbot palette, uiStyle, and adaptive custom theme packages", () => {
+  const base = normalizeThemePreferences(null);
+  assert.equal(base.uiStyle, "auto");
+
+  const patched = patchThemePreferences(base, {
+    themeSource: "custom",
+    activeThemeId: "custom:grokbot-sand",
+    uiStyle: "grokbot",
+    importedThemes: [
+      {
+        id: "custom:grokbot-sand",
+        name: "Grok Bot Custom",
+        type: "dark",
+        source: "custom",
+        uiStyle: "grokbot",
+        cssVariables: { "--bg-app": "#121212", "--fg": "#f5f5f5" },
+        modes: {
+          light: { "--bg-app": "#fcfcfc", "--fg": "#1c1c1c" },
+          dark: { "--bg-app": "#121212", "--fg": "#f5f5f5" },
+        },
+        customCss: ".chat-view .bubble { border-radius: 18px; }",
+        tokenColors: [],
+      },
+    ],
+  });
+  assert.equal(patched.themeSource, "custom");
+  assert.equal(patched.uiStyle, "grokbot");
+  assert.equal(patched.importedThemes[0]?.modes?.light?.["--bg-app"], "#fcfcfc");
+  assert.equal(patched.importedThemes[0]?.uiStyle, "grokbot");
+  assert.equal(patched.importedThemes[0]?.customCss, ".chat-view .bubble { border-radius: 18px; }");
+
+  assert.throws(
+    () => patchThemePreferences(base, { uiStyle: "invalid-style" }),
+    (err: unknown) => (err as { status?: number }).status === 400,
+  );
+  assert.throws(
+    () =>
+      patchThemePreferences(base, {
+        importedThemes: [
+          {
+            id: "custom:too-big",
+            name: "Too Big",
+            type: "dark",
+            cssVariables: {},
+            customCss: "a".repeat(CUSTOM_CSS_MAX_BYTES + 1),
+            tokenColors: [],
+          },
+        ],
+      }),
+    (err: unknown) => (err as { status?: number }).status === 400,
+  );
+});

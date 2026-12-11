@@ -57,6 +57,7 @@ if (useApp.getState().detailsOpen) preloadDetails();
 function useTheme() {
   const theme = useApp((s) => s.settings?.theme ?? "dark");
   const palette = useApp((s) => s.settings?.palette ?? DEFAULT_PALETTE);
+  const accent = useApp((s) => s.settings?.accent ?? "bot");
   const activeBotColor = useApp((s) =>
     s.selected ? (s.bots[s.selected]?.color ?? s.historicalBots[s.selected]?.color ?? null) : null,
   );
@@ -69,9 +70,9 @@ function useTheme() {
   useEffect(() => {
     return watchThemePreferences(
       () => resolveThemePreferences({ theme, palette }),
-      { activeBotColor },
+      { activeBotColor, accent },
     );
-  }, [theme, palette, activeBotColor, prefsRev]);
+  }, [theme, palette, accent, activeBotColor, prefsRev]);
 }
 
 function useHtmlPreviewThemeSync() {
