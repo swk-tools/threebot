@@ -1407,6 +1407,7 @@ export const en = {
   "profiles.connection.statusUnavailable": "Status unavailable",
   "profiles.connection.threebotUnavailable": "Threebot unavailable",
   "profiles.connection.retryingIn": "Retrying in {seconds}s",
+  "profiles.connection.unreadyProviders": "Providers needing sign-in: {providers}",
   "profiles.deleteConfirm": "Permanently delete {name}? This removes the profile, its Bots, rooms, settings, and Vault data. This cannot be undone.",
   "profiles.deleting": "Deleting…",
   "profiles.deletePermanently": "Delete permanently",

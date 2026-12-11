@@ -1407,6 +1407,7 @@ export const catalog: MessageCatalog = {
   "profiles.connection.statusUnavailable": "상태를 확인할 수 없음",
   "profiles.connection.threebotUnavailable": "Threebot 사용 불가",
   "profiles.connection.retryingIn": "{seconds}초 후 다시 시도",
+  "profiles.connection.unreadyProviders": "로그인이 필요한 제공업체: {providers}",
   "profiles.deleteConfirm": "{name} 프로필을 영구 삭제할까요? 프로필과 해당 Bot, 룸, 설정, 보관함 데이터가 모두 삭제되며 되돌릴 수 없어요.",
   "profiles.deleting": "삭제 중…",
   "profiles.deletePermanently": "영구 삭제",

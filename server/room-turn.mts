@@ -3,7 +3,7 @@
 // and store what the room needs (status, run ids, last reply time). Bot replies are never copied
 // into rooms.json: they stay in their threads.
 import { randomUUID } from "node:crypto";
-import { addressedMembers, chainReply, clip, formatRoomLine, isPass, recordedRoomReply, ROOM_RUN_OVER, type ChainRun, type ChainTask, type ReplyItem, type RoomLine } from "./room-lines.mts";
+import { addressedMembers, chainReply, clip, failureTextForRun, formatRoomLine, isPass, recordedRoomReply, ROOM_RUN_OVER, type ChainRun, type ChainTask, type ReplyItem, type RoomLine } from "./room-lines.mts";
 import { launchRoomThread, type LaunchDefaults, type RoomBot, type RoomRpc } from "./rooms-threads.mts";
 import { validateAttachments, type Room, type RoomAttachment, type RoomMember, type RoomRun, type RoomTurn, type RoomsStore } from "./rooms.mts";
 
@@ -226,15 +226,16 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, maskText,
     deadline: number,
     aborted: () => boolean,
     hooks: { onRun?: (runId: string) => void; onWaiting?: () => void; onSent?: (attachments: unknown[]) => void } = {},
-  ): Promise<{ status: string; runId: string | null; reply: { id: string; runId: string; text: string; at: string | null } | null; delegated: number }> {
+  ): Promise<{ status: string; runId: string | null; reply: { id: string; runId: string; text: string; at: string | null } | null; delegated: number; error: string | null }> {
     let runId: string | null = null;
     let waiting = false;
     let sentSeen = false;
     let delegated = 0;
+    let error: string | null = null;
     for (;;) {
-      if (aborted()) return { status: "stopped", runId, reply: null, delegated };
+      if (aborted()) return { status: "stopped", runId, reply: null, delegated, error };
       const projection = (await rpc.call("orchestration.getThreadProjection", { threadId }).catch(() => null)) as Projection;
-      if (aborted()) return { status: "stopped", runId, reply: null, delegated };
+      if (aborted()) return { status: "stopped", runId, reply: null, delegated, error };
       const now = nowMs();
       const runs = projection?.runs ?? [];
       const items = projection?.turnItems ?? [];
@@ -244,6 +245,11 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, maskText,
         hooks.onRun?.(run.id);
       }
       const resolved = run && ROOM_RUN_OVER.has(run.status) ? chainReply(items, runs, run.id, now, projection?.subagents ?? []) : null;
+      if (run) {
+        const found = failureTextForRun(run, items)
+          ?? (resolved ? resolved.chain.runIds.map((chainRunId) => failureTextForRun(runs.find((candidate) => candidate.id === chainRunId), items)).find(Boolean) ?? null : null);
+        if (found) error = found;
+      }
       const activeRuns = resolved?.chain.runIds ?? (run ? [run.id] : []);
       if (!waiting && runs.some((candidate) => candidate.status === "waiting" && activeRuns.includes(candidate.id))) {
         waiting = true;
@@ -256,14 +262,14 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, maskText,
         const { chain, reply, answerStatus, completedAt } = resolved;
         delegated = chain.children.length;
         if (chain.settled && (completedAt || Date.parse(reply?.at ?? "") || now) <= deadline) {
-          return { status: answerStatus ?? run.status, runId: run.id, reply: reply ? { ...reply, text: reply.text.trim() } : null, delegated };
+          return { status: answerStatus ?? run.status, runId: run.id, reply: reply ? { ...reply, text: reply.text.trim() } : null, delegated, error };
         }
         if (chain.stalled) break;
       }
       if (now >= deadline || pollMs <= 0) break;
       await sleep(Math.min(pollMs, deadline - now));
     }
-    return { status: "timeout", runId, reply: null, delegated };
+    return { status: "timeout", runId, reply: null, delegated, error };
   }
 
   async function runTurn(roomId: string, turn: RoomTurn, message: RoomMessage): Promise<void> {
@@ -373,6 +379,8 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, maskText,
           },
         });
         part.runId = result.runId;
+        const failureText = result.error ? clip(safeText(result.error), 200) : null;
+        if (failureText && (result.status !== "completed" || !result.reply)) part.error = failureText;
         if (result.reply) {
           if (result.reply.runId !== result.runId) part.replyRunId = result.reply.runId;
           if (result.reply.id) part.replyItemId = result.reply.id;
@@ -392,7 +400,7 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, maskText,
               ? "stopped"
               : "failed" });
         await rooms.setMember(roomId, member.slug, { lastTurnAt: (replied ? result.reply?.at : null) ?? at() });
-        log(`[rooms] ${room.name}: ${member.slug} ${result.status === "timeout" ? "late" : result.status}${replied ? "" : " (no reply)"}${result.delegated > 0 ? ` (${result.delegated} delegated)` : ""}`);
+        log(`[rooms] ${room.name}: ${member.slug} ${result.status === "timeout" ? "late" : result.status}${replied ? "" : failureText ? `: ${failureText}` : " (no reply)"}${result.delegated > 0 ? ` (${result.delegated} delegated)` : ""}`);
       } catch (err) {
         if (err instanceof StoppedError) {
           Object.assign(part, { status: "stopped", at: at() });

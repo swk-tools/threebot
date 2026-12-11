@@ -1407,6 +1407,7 @@ export const catalog: MessageCatalog = {
   "profiles.connection.statusUnavailable": "ステータスを取得できません",
   "profiles.connection.threebotUnavailable": "Threebot を利用できません",
   "profiles.connection.retryingIn": "{seconds} 秒後に再試行",
+  "profiles.connection.unreadyProviders": "サインインが必要なプロバイダー：{providers}",
   "profiles.deleteConfirm": "{name} を完全に削除しますか？このプロファイルと、その Bot、ルーム、設定、Vault データがすべて削除されます。この操作は取り消せません。",
   "profiles.deleting": "削除中…",
   "profiles.deletePermanently": "完全に削除",

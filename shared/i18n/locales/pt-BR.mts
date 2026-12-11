@@ -1407,6 +1407,7 @@ export const catalog: MessageCatalog = {
   "profiles.connection.statusUnavailable": "Status indisponível",
   "profiles.connection.threebotUnavailable": "Threebot indisponível",
   "profiles.connection.retryingIn": "Tentando novamente em {seconds}s",
+  "profiles.connection.unreadyProviders": "Provedores que precisam de login: {providers}",
   "profiles.deleteConfirm": "Excluir {name} definitivamente? Isso remove o perfil, seus Bots, salas, configurações e dados do Cofre. Esta ação não pode ser desfeita.",
   "profiles.deleting": "Excluindo…",
   "profiles.deletePermanently": "Excluir definitivamente",

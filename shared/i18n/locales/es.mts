@@ -1407,6 +1407,7 @@ export const catalog: MessageCatalog = {
   "profiles.connection.statusUnavailable": "Estado no disponible",
   "profiles.connection.threebotUnavailable": "Threebot no disponible",
   "profiles.connection.retryingIn": "Reintentando en {seconds}s",
+  "profiles.connection.unreadyProviders": "Proveedores que necesitan iniciar sesión: {providers}",
   "profiles.deleteConfirm": "¿Eliminar {name} para siempre? Esto quita el perfil, sus Bots, salas, configuración y datos de la Bóveda. Esta acción no se puede deshacer.",
   "profiles.deleting": "Eliminando…",
   "profiles.deletePermanently": "Eliminar para siempre",
