@@ -12,8 +12,8 @@ import { openProjects, select, selectThread, toast, useApp } from "../store";
 import { chatDraft } from "../lib/chatDrafts";
 import { parseThreadLink } from "../lib/botMessages";
 import {
-  PRIORITIES, SETUP_REQUEST, STATUSES, areasOf, askAboutText, childrenOf, deleteItems, followBoard,
-  inArea, isOpenTask, itemUrl, matchesSearch, saveItems, sortItems, sortTasks, today, useBoard,
+  PRIORITIES, STATUSES, areasOf, askAboutText, childrenOf, deleteItems, followBoard,
+  inArea, isOpenTask, itemUrl, matchesSearch, saveItems, setupRequestText, sortItems, sortTasks, today, useBoard,
   type Activity, type Actor, type BoardItem, type BoardLink, type ItemInput, type Kind,
 } from "../lib/projects";
 import type { Bot, RunStatus, ThreadShell } from "../lib/types";
@@ -235,12 +235,21 @@ function AreaTabs({ areas, area, setArea }: { areas: string[]; area: string | nu
 
 function Overview({ items, itemsById, area, query, narrow }: { items: BoardItem[]; itemsById: Record<string, BoardItem>; area: string | null; query: string; narrow: boolean }) {
   const t = useT();
-  const shown = items.filter((item) => !item.archived && inArea(item, area, itemsById) && matchesSearch(item, query));
+  // The words this page shows for kinds, statuses and priorities, so search matches what the user reads.
+  const searchTerms = useMemo(
+    () => [
+      ...(Object.keys(KIND_KEYS) as Kind[]).map((kind) => t(KIND_KEYS[kind])),
+      ...Object.values(STATUS_KEYS).map((key) => t(key)),
+      ...PRIORITIES.map((priority) => t(PRIORITY_KEYS[priority])),
+    ],
+    [t],
+  );
+  const shown = items.filter((item) => !item.archived && inArea(item, area, itemsById) && matchesSearch(item, query, searchTerms));
   const searching = query.trim().length > 0;
   const tasks = sortTasks(shown.filter(isOpenTask));
   const projects = sortItems(shown.filter((item) => item.kind === "project"));
   // Machines are shared by every area; a search still narrows them.
-  const machines = sortItems(items.filter((item) => item.kind === "machine" && !item.archived && (!searching || matchesSearch(item, query) || items.some((child) => child.machineId === item.id && !child.archived && matchesSearch(child, query)))));
+  const machines = sortItems(items.filter((item) => item.kind === "machine" && !item.archived && (!searching || matchesSearch(item, query, searchTerms) || items.some((child) => child.machineId === item.id && !child.archived && matchesSearch(child, query, searchTerms)))));
   const loose = sortItems(shown.filter((item) => ["service", "repo"].includes(item.kind) && !item.machineId));
   const notes = sortItems(shown.filter((item) => ["note", "link"].includes(item.kind) && !item.parentId));
   const pinned = sortItems(shown.filter((item) => item.pinned && item.kind !== "task"));
@@ -621,7 +630,7 @@ function EmptyBoard({ onAdd }: { onAdd: (kind: Kind) => void }) {
       {main ? <Avatar shape={main.shape} color={main.color} material={main.material} picture={main.avatarImage} petdex={main.avatarPetdex} size={64} state="happy" /> : <FolderKanban size={40} className="text-muted" />}
       <h2 className="mt-5 text-[20px] font-semibold tracking-tight">{t("projects.empty.title")}</h2>
       <p className="mt-2 text-[14px] text-muted">{t("projects.empty.body")}</p>
-      {main && <Pill className="mt-6 h-10 px-5 text-[14px]" onClick={() => askBot(main, SETUP_REQUEST)}><Sparkles size={15} />{t("projects.empty.askBot", { name: main.name })}</Pill>}
+      {main && <Pill className="mt-6 h-10 px-5 text-[14px]" onClick={() => askBot(main, setupRequestText(t))}><Sparkles size={15} />{t("projects.empty.askBot", { name: main.name })}</Pill>}
       <div className="mt-3 flex flex-wrap justify-center gap-2">
         <Pill variant="soft" onClick={() => onAdd("project")}>{t("projects.empty.addProject")}</Pill>
         <Pill variant="soft" onClick={() => onAdd("task")}>{t("projects.addTodoPlaceholder")}</Pill>
@@ -691,7 +700,7 @@ function ItemPanel({ item, itemsById, narrow }: { item: BoardItem; itemsById: Re
     try { await navigator.clipboard.writeText(itemUrl(item.id)); toast(t("common.linkCopied")); } catch { toast(itemUrl(item.id)); }
   };
   const visibleBots = Object.values(bots).filter((bot) => !bot.hidden).sort((a, b) => Number(b.primary) - Number(a.primary) || a.name.localeCompare(b.name));
-  const askMenu = (x: number, y: number) => setMenu({ x, y, items: visibleBots.map((bot) => ({ label: bot.name, icon: <Avatar shape={bot.shape} color={bot.color} picture={bot.avatarImage} petdex={bot.avatarPetdex} size={16} />, onSelect: () => askBot(bot, askAboutText(item)) })) });
+  const askMenu = (x: number, y: number) => setMenu({ x, y, items: visibleBots.map((bot) => ({ label: bot.name, icon: <Avatar shape={bot.shape} color={bot.color} picture={bot.avatarImage} petdex={bot.avatarPetdex} size={16} />, onSelect: () => askBot(bot, askAboutText(item, t)) })) });
   const moreMenu = (x: number, y: number) => setMenu({ x, y, items: [
     { label: item.pinned ? t("common.unpin") : t("common.pinToTop"), icon: item.pinned ? <PinOff size={14} /> : <Pin size={14} />, onSelect: () => void save({ id: item.id, pinned: !item.pinned }, t) },
     { label: t("common.copyLink"), icon: <Copy size={14} />, onSelect: () => void copy() },
