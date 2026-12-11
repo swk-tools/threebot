@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
-import { FileText, Globe, Image, Video, PanelsTopLeft, Library as LibraryIcon } from "lucide-react";
+import { FileText, Globe, Image, Video, PanelsTopLeft, Library as LibraryIcon, Search } from "lucide-react";
 import clsx from "clsx";
+import { useGrokBotUi } from "../lib/useUiStyle";
 import { useApp, watchThread } from "../store";
 import { botLibraryDir, conversationLibrary, filterLibraryEntries, libraryAge, libraryGroups, mergeLibraryEntries, workspaceListingEntries, type LibraryEntry } from "../lib/library";
 import { listLibraryFiles, isLibraryPage } from "../lib/librarySearch";
@@ -13,7 +14,9 @@ import type { Bot } from "../lib/types";
 const LIBRARY_FILTERS = ["All", "Pages", "Media", "Links", "Files"];
 
 export function Library({ bot }: { bot: Bot }) {
+  const grokBotUi = useGrokBotUi();
   const [filter, setFilter] = useState("All");
+  const [query, setQuery] = useState("");
   const [files, setFiles] = useState<LibraryEntry[] | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [opened, setOpened] = useState<Exclude<LibraryEntry, { kind: "link" }> | null>(null);
@@ -34,7 +37,8 @@ export function Library({ bot }: { bot: Bot }) {
   useEffect(() => { setOpened(null); }, [bot.workspaceRoot, bot.mainThreadId]);
   const items = useMemo(() => conversationLibrary(Object.values(data?.items ?? {}), { workspaceRoot: bot.workspaceRoot, threadId: bot.mainThreadId, libraryDir: botLibraryDir(bot) }), [data?.items, bot.workspaceRoot, bot.mainThreadId, bot.adopted]);
   const source = mergeLibraryEntries(items, files ?? []);
-  const visible = filterLibraryEntries(source, filter);
+  const needle = query.trim().toLowerCase();
+  const visible = filterLibraryEntries(source, filter).filter((item) => !needle || `${item.title} ${item.detail}`.toLowerCase().includes(needle));
   // A tablist is one tab stop: arrow keys, Home and End move between the filters (as in Details).
   const onFilterKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const last = LIBRARY_FILTERS.length - 1;
@@ -45,6 +49,19 @@ export function Library({ bot }: { bot: Bot }) {
     (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
   };
   return <div className="library-view">
+    {grokBotUi && (
+      <label className="grok-library-search mb-2.5 flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13px] text-muted">
+        <Search size={13} aria-hidden="true" className="shrink-0 opacity-70" />
+        <input
+          type="search"
+          aria-label="Search library"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search"
+          className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-faint"
+        />
+      </label>
+    )}
     <div className="library-filters mb-5 flex gap-2" role="tablist" aria-label="Library filters">{LIBRARY_FILTERS.map((name, index) => <button key={name} id={`${ids}-tab-${name}`} type="button" role="tab" aria-selected={filter === name} aria-controls={`${ids}-panel`} tabIndex={filter === name ? 0 : -1} onClick={() => setFilter(name)} onKeyDown={(event) => onFilterKeyDown(event, index)} className={clsx("shrink-0 rounded-full px-3 py-2 text-[14px]", filter === name ? "bg-pill text-pill-fg" : "bg-active text-fg")}>{name}</button>)}</div>
     <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${filter}`} tabIndex={visible.length ? undefined : 0}>
     {libraryGroups(visible).map(group => <section key={group.label} className="library-time-group">
