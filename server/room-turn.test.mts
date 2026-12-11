@@ -568,6 +568,52 @@ test("a failed run surfaces its error on the part and in the log", async () => {
   await done();
 });
 
+test("a recovered error row clears a stale error before a deadline timeout", async () => {
+  const { room, file, done } = await roomWith({ memberTimeoutMin: 1 });
+  const runtime = fakeRuntime();
+  const rooms = createRooms({ file });
+  const lines: string[] = [];
+  let clock = Date.parse("2026-01-01T00:00:00.000Z");
+  let polls = 0;
+  const rpc = {
+    ...runtime,
+    async call(tag: string, payload: any) {
+      const projection = await runtime.call(tag, payload);
+      if (tag !== "orchestration.getThreadProjection" || payload.threadId !== "thread-alpha" || !projection.turnItems) return projection;
+      const run = runtime.runs.get("thread-alpha");
+      if (!run) return projection;
+      polls += 1;
+      const errorRow = {
+        id: `error-${run.runId}`,
+        runId: run.runId,
+        type: "error",
+        status: polls === 1 ? "failed" : "completed",
+        title: polls === 1 ? "Provider error" : "Provider recovered",
+        failure: { class: "provider_error", message: "Transient provider outage", code: null, retryable: true },
+      };
+      if (polls >= 2) clock += 61_000;
+      return { ...projection, turnItems: [...projection.turnItems, errorRow] };
+    },
+  };
+  const engine = createRoomEngine({
+    rooms,
+    rpc,
+    bots: async () => bots,
+    defaults: async () => ({}),
+    pollMs: 1,
+    nowMs: () => clock,
+    log: (line: string) => { lines.push(line); },
+  });
+  await engine.send(room.id, { text: "recover then timeout" });
+  await waitFor(async () => (await rooms.get(room.id))!.turns[0].status !== "running", "the turn to close");
+  const stored = (await rooms.get(room.id))!;
+  assert.equal(polls, 2);
+  assert.equal(stored.turns[0].runs[0].status, "timeout");
+  assert.equal(stored.turns[0].runs[0].error, undefined, "a recovered projection clears the earlier failure");
+  assert.ok(lines.every((line) => !line.includes("Transient provider outage")), "the log does not report the stale error");
+  await done();
+});
+
 test("a (pass) reply is not a room line but the turn closes", async () => {
   const { room, file, done } = await roomWith();
   const runtime = fakeRuntime();

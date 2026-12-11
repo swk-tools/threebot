@@ -248,7 +248,7 @@ export function createRoomEngine({ rooms, rpc, bots, defaults, notify, maskText,
       if (run) {
         const found = failureTextForRun(run, items)
           ?? (resolved ? resolved.chain.runIds.map((chainRunId) => failureTextForRun(runs.find((candidate) => candidate.id === chainRunId), items)).find(Boolean) ?? null : null);
-        if (found) error = found;
+        error = found;
       }
       const activeRuns = resolved?.chain.runIds ?? (run ? [run.id] : []);
       if (!waiting && runs.some((candidate) => candidate.status === "waiting" && activeRuns.includes(candidate.id))) {
