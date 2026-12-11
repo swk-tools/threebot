@@ -12,7 +12,9 @@ import {
   createManagedT3Supervisor,
   findT3Binary,
   pickManagedT3Port,
+  profileChildEnv,
   provisionManagedT3,
+  terminateProvisioningChildren,
   type ManagedT3Status,
 } from "./profile-t3-manager.mts";
 import { T3Client } from "./t3rpc.mts";
@@ -624,6 +626,10 @@ export async function removeProfile(home: string, primaryPort: number, id: strin
  * nothing else can take the port between picking it and the gateway listening on it.
  */
 const heldListeners = new Map<string, Server>();
+/** Canonical profile directories currently being provisioned or added in this process. */
+const pendingProfileDirs = new Set<string>();
+/** Managed T3 ports currently reserved by in-flight provisioning calls in this process. */
+const pendingManagedT3Ports = new Set<number>();
 function releaseHeldListener(id: string) {
   const held = heldListeners.get(id);
   heldListeners.delete(id);
@@ -672,18 +678,6 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
   if (managedT3 !== undefined && typeof managedT3 !== "boolean") throw new Error("Invalid managedT3 flag");
 
   const existing = readProfiles(home, primaryPort);
-  let id: string;
-  if (requestedId !== undefined) {
-    id = normalizeProfileId(requestedId);
-    if (existing.some(p => p.id === id) || existsSync(profileHome(home, id))) {
-      throw new Error(`Profile ${id} already exists`);
-    }
-  } else {
-    const base = style.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "");
-    const prefix = /^[a-z]/.test(base) && base !== primary.id ? base : "profile";
-    id = prefix;
-    for (let n = 2; existing.some(p => p.id === id) || existsSync(profileHome(home, id)); n++) id = `${prefix}-${n}`;
-  }
   const avoidPorts = reservedProfilePorts(existing, primaryPort, reservedPorts);
   try {
     const parsedPrimaryPort = Number(new URL(primaryT3Url).port);
@@ -694,17 +688,81 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
     // Only offer the automatic path when a `t3` binary already exists; never install from here.
     const resolvedT3Bin = t3Bin ?? findT3Binary();
     if (!resolvedT3Bin) throw new Error("Managed local T3 Code is not available (t3 binary not found)");
-    const listener = await bindProfilePort(primaryPort, avoidPorts);
-    const port = (listener.address() as AddressInfo).port;
-    avoidPorts.add(port);
+
+    // Atomically claim the profile directory before provisioning so concurrent adds can never
+    // pick the same slug or delete another call's directory on rollback.
+    await mkdir(path.join(home, "profiles"), { recursive: true, mode: 0o700 });
+    let id: string;
+    let reservedDirKey: string | undefined;
+    let ownsProfileDir = false;
+
+    const reserveManagedDir = async (candidateId: string): Promise<boolean> => {
+      const dir = profileHome(home, candidateId);
+      const key = canonical(dir);
+      if (readProfiles(home, primaryPort).some(p => p.id === candidateId) || pendingProfileDirs.has(key)) {
+        return false;
+      }
+      pendingProfileDirs.add(key);
+      try {
+        await mkdir(dir, { mode: 0o700 });
+        reservedDirKey = key;
+        ownsProfileDir = true;
+        return true;
+      } catch (error) {
+        pendingProfileDirs.delete(key);
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw error;
+      }
+    };
+
+    if (requestedId !== undefined) {
+      id = normalizeProfileId(requestedId);
+      if (!(await reserveManagedDir(id))) {
+        throw new Error(`Profile ${id} already exists`);
+      }
+    } else {
+      const base = style.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "");
+      const prefix = /^[a-z]/.test(base) && base !== primary.id ? base : "profile";
+      let chosen: string | undefined;
+      for (let n = 1; n <= 10_000; n++) {
+        const candidate = n === 1 ? prefix : `${prefix}-${n}`;
+        if (await reserveManagedDir(candidate)) {
+          chosen = candidate;
+          break;
+        }
+      }
+      if (!chosen) throw new Error("Could not allocate a profile ID");
+      id = chosen;
+    }
+
+    let listener: Server | undefined;
+    let reservedT3Port: number | undefined;
     let provisioned: Awaited<ReturnType<typeof provisionManagedT3>> | undefined;
+    let committed = false;
     try {
-      const t3Port = await pickManagedT3Port(avoidPorts);
+      const currentAvoidPorts = reservedProfilePorts(readProfiles(home, primaryPort), primaryPort, reservedPorts);
+      for (const p of avoidPorts) currentAvoidPorts.add(p);
+      listener = await bindProfilePort(primaryPort, currentAvoidPorts);
+      const port = (listener.address() as AddressInfo).port;
+      currentAvoidPorts.add(port);
+
+      let t3Port: number;
+      while (true) {
+        const probeAvoid = new Set([...currentAvoidPorts, ...pendingManagedT3Ports]);
+        const candidate = await pickManagedT3Port(probeAvoid);
+        if (!pendingManagedT3Ports.has(candidate)) {
+          pendingManagedT3Ports.add(candidate);
+          reservedT3Port = candidate;
+          t3Port = candidate;
+          break;
+        }
+      }
+
       provisioned = await provisionManagedT3({
         t3Bin: resolvedT3Bin,
         profileDir: profileHome(home, id),
         port: t3Port,
-        avoidPorts,
+        avoidPorts: currentAvoidPorts,
         label: `Threebot ${id}`,
         readyTimeoutMs,
       });
@@ -717,16 +775,38 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
         managedT3: true,
         managedT3Port: provisioned.port,
       });
+      committed = true;
       releaseHeldListener(profile.id);
       heldListeners.set(profile.id, listener);
+      listener = undefined;
       await provisioned.stop();
       return profile;
     } catch (error) {
-      listener.close();
+      listener?.close();
       if (provisioned) await provisioned.stop().catch(() => {});
-      // Roll back the partially initialized profile folder (incl. t3-data) so a retry starts clean.
-      await rm(profileHome(home, id), { recursive: true, force: true }).catch(() => {});
+      // Only roll back the profile folder if this call created it and has not committed the profile.
+      if (ownsProfileDir && !committed) {
+        await rm(profileHome(home, id), { recursive: true, force: true }).catch(() => {});
+      }
       throw error;
+    } finally {
+      if (reservedT3Port !== undefined) pendingManagedT3Ports.delete(reservedT3Port);
+      if (reservedDirKey) pendingProfileDirs.delete(reservedDirKey);
+    }
+  }
+
+  let id: string;
+  if (requestedId !== undefined) {
+    id = normalizeProfileId(requestedId);
+    if (existing.some(p => p.id === id) || existsSync(profileHome(home, id)) || pendingProfileDirs.has(canonical(profileHome(home, id)))) {
+      throw new Error(`Profile ${id} already exists`);
+    }
+  } else {
+    const base = style.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "");
+    const prefix = /^[a-z]/.test(base) && base !== primary.id ? base : "profile";
+    id = prefix;
+    for (let n = 2; existing.some(p => p.id === id) || existsSync(profileHome(home, id)) || pendingProfileDirs.has(canonical(profileHome(home, id))); n++) {
+      id = `${prefix}-${n}`;
     }
   }
 
@@ -739,6 +819,9 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
     const parsedPort = Number(url.port);
     if (Number.isInteger(parsedPort) && parsedPort > 0) avoidPorts.add(parsedPort);
   } catch { /* ignore */ }
+  const reservedDirKey = canonical(profileHome(home, id));
+  if (pendingProfileDirs.has(reservedDirKey)) throw new Error(`Profile ${id} already exists`);
+  pendingProfileDirs.add(reservedDirKey);
   const listener = await bindProfilePort(primaryPort, avoidPorts);
   const port = (listener.address() as AddressInfo).port;
   try {
@@ -749,6 +832,8 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
   } catch (error) {
     listener.close();
     throw error;
+  } finally {
+    pendingProfileDirs.delete(reservedDirKey);
   }
 }
 
@@ -827,7 +912,7 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
   const stopping = new Map<string, Promise<void>>();
   let stopped = false;
   const gateway = fileURLToPath(new URL("./gateway.mjs", import.meta.url));
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|HOME|USER|LOGNAME|LANG|LC_.*|TZ|TMP(DIR)?|TEMP|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|USERPROFILE|APPDATA|LOCALAPPDATA|XDG_RUNTIME_DIR|NODE_EXTRA_CA_CERTS|THREEBOT_SANDBOX_.*|THREEBOT_TELEMETRY|DO_NOT_TRACK|THREEBOT_T3_BIN)$/i.test(key)));
+  const inherited = profileChildEnv();
   const wanted = (entry: Entry) => !stopped && running.get(entry.profile.id) === entry;
   const currentToken = (id: string) => { try { return readFileSync(profileTokenFile(home, id), "utf8").trim(); } catch { return undefined; } };
 
@@ -950,6 +1035,7 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
     running.delete(id);
     releaseHeldListener(id);
     clearEntryTimers(entry);
+    const prevStopping = stopping.get(id);
     const t3Stop = entry.t3?.stop().catch(() => {});
     const child = entry.child;
     if (child && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
@@ -962,14 +1048,14 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
           clearTimeout(fallback);
           resolve();
         });
-      }).then(() => t3Stop).finally(() => {
+      }).then(() => Promise.all([prevStopping, t3Stop]).then(() => undefined)).finally(() => {
         if (stopping.get(id) === done) stopping.delete(id);
       });
       stopping.set(id, done);
       if (child.connected) child.disconnect();
       else child.kill();
-    } else if (t3Stop) {
-      const done = Promise.resolve(t3Stop).finally(() => {
+    } else if (t3Stop || prevStopping) {
+      const done = Promise.all([prevStopping, t3Stop]).then(() => undefined).finally(() => {
         if (stopping.get(id) === done) stopping.delete(id);
       });
       stopping.set(id, done);
@@ -998,6 +1084,7 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
             profileDir: profileHome(home, profile.id),
             port: profile.managedT3Port,
             secretsDir: effectiveSecretsDir(home, profile),
+            waitForPriorStop: stopping.get(profile.id),
           });
           t3Supervisor.start();
         } else {
@@ -1041,6 +1128,7 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
         profileDir: profileHome(home, entry.profile.id),
         port: entry.profile.managedT3Port,
         secretsDir: effectiveSecretsDir(home, entry.profile),
+        waitForPriorStop: stopping.get(entry.profile.id),
       });
       entry.t3.start();
     } else {
@@ -1076,17 +1164,18 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
     const pending = stopping.get(id);
     if (pending) await pending;
   }
-  // Parent exit must not orphan supervised `t3 serve` children: terminate them synchronously.
+  // Parent exit must not orphan supervised or in-flight provisioning `t3 serve` children.
   const onParentExit = () => {
     for (const entry of [...running.values()]) entry.t3?.terminate();
+    terminateProvisioningChildren();
   };
   process.once("exit", onParentExit);
   function stopAll(): void {
     stopped = true;
-    // Terminate managed `t3 serve` children synchronously while `onParentExit` is still
-    // registered, then run the usual cleanup. Unregistering first (the old order) left a
-    // live child unprotected if this process exited during `sync([])`.
+    // Terminate managed `t3 serve` children (both supervised and in-flight provisioning)
+    // synchronously while `onParentExit` is still registered, then run the usual cleanup.
     for (const entry of [...running.values()]) entry.t3?.terminate();
+    terminateProvisioningChildren();
     sync([]);
     process.off("exit", onParentExit);
   }

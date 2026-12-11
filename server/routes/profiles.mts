@@ -17,7 +17,7 @@ import {
   renewProfileToken,
   startProfileGateways,
 } from "../profiles.mts";
-import { findT3Binary } from "../profile-t3-manager.mts";
+import { findT3Binary, terminateProvisioningChildren } from "../profile-t3-manager.mts";
 import { sameOriginRequest } from "../request-origin.mts";
 import type { SendFn } from "./router.mts";
 
@@ -98,6 +98,7 @@ export function createProfileRoutes({
   }
 
   function stop() {
+    terminateProvisioningChildren();
     managedProfiles?.stop();
   }
 

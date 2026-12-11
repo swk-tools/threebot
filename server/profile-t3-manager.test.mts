@@ -10,8 +10,11 @@ import {
   createManagedT3Supervisor,
   findT3Binary,
   pickManagedT3Port,
+  profileChildEnv,
   provisionManagedT3,
   spawnCommand,
+  terminateProcessTree,
+  terminateProvisioningChildren,
 } from "./profile-t3-manager.mts";
 
 async function writeFakeT3Script(dir: string, {
@@ -20,7 +23,17 @@ async function writeFakeT3Script(dir: string, {
   failAuth = false,
   neverReady = false,
   readyDelayMs = 0,
-}: { environmentId?: string; token?: string; failAuth?: boolean; neverReady?: boolean; readyDelayMs?: number } = {}) {
+  exitWithStdout,
+  recordEnv = false,
+}: {
+  environmentId?: string;
+  token?: string;
+  failAuth?: boolean;
+  neverReady?: boolean;
+  readyDelayMs?: number;
+  exitWithStdout?: string;
+  recordEnv?: boolean;
+} = {}) {
   const scriptPath = path.join(dir, "fake-t3.mjs");
   const source = `#!/usr/bin/env node
 import http from "node:http";
@@ -45,8 +58,19 @@ if (args[0] === "serve") {
     console.error("serve requires --base-dir and --no-browser:", args.join(" "));
     process.exit(2);
   }
+  if (${JSON.stringify(exitWithStdout ?? null)}) {
+    process.stdout.write(${JSON.stringify(exitWithStdout ?? "")} + "\\n");
+    process.exit(1);
+  }
   mkdirSync(baseDir, { recursive: true });
-  writeFileSync(path.join(baseDir, "started"), String(process.pid));
+  if (${JSON.stringify(recordEnv)}) {
+    writeFileSync(path.join(baseDir, "env-serve.json"), JSON.stringify({
+      T3_TOKEN: process.env.T3_TOKEN ?? null,
+      EXECUTOR_TOKEN: process.env.EXECUTOR_TOKEN ?? null,
+      BOT_PASSWORD: process.env.BOT_PASSWORD ?? null,
+      PATH: Boolean(process.env.PATH),
+    }));
+  }
 
   const server = http.createServer((req, res) => {
     if (${JSON.stringify(neverReady)} && req.url === "/.well-known/t3/environment") {
@@ -55,9 +79,7 @@ if (args[0] === "serve") {
       return;
     }
     // Let a test restart land inside waitForT3Environment: answer ready only after a delay.
-    // The second (post-restart) child must also become ready, so count starts via the pid file.
     if (${JSON.stringify(readyDelayMs)} > 0 && req.url === "/.well-known/t3/environment") {
-      appendFileSync(path.join(baseDir, "starts.log"), String(process.pid) + "\\n");
       setTimeout(() => {
         if (server.listening) {
           res.writeHead(200, { "content-type": "application/json" });
@@ -82,8 +104,14 @@ if (args[0] === "serve") {
     res.end();
   });
 
-  server.listen(port, host);
-  const shutdown = () => { server.close(() => process.exit(0)); };
+  server.listen(port, host, () => {
+    appendFileSync(path.join(baseDir, "starts.log"), String(process.pid) + "\\n");
+    writeFileSync(path.join(baseDir, "started"), String(process.pid));
+  });
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+    server.closeAllConnections?.();
+  };
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
 } else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
@@ -97,6 +125,14 @@ if (args[0] === "serve") {
     console.error("auth session issue requires --base-dir, --ttl, and --token-only:", args.join(" "));
     process.exit(1);
   }
+  if (${JSON.stringify(recordEnv)}) {
+    writeFileSync(path.join(baseDir, "env-issue.json"), JSON.stringify({
+      T3_TOKEN: process.env.T3_TOKEN ?? null,
+      EXECUTOR_TOKEN: process.env.EXECUTOR_TOKEN ?? null,
+      BOT_PASSWORD: process.env.BOT_PASSWORD ?? null,
+      PATH: Boolean(process.env.PATH),
+    }));
+  }
   console.log(${JSON.stringify(token)});
 } else {
   console.error("unknown command:", args.join(" "));
@@ -108,10 +144,11 @@ if (args[0] === "serve") {
   return scriptPath;
 }
 
-async function waitFor(check: () => Promise<boolean> | boolean, message: string) {
-  for (let i = 0; i < 60; i++) {
+async function waitFor(check: () => Promise<boolean> | boolean, message: string, intervalMs = 100) {
+  const attempts = Math.max(60, Math.ceil(6_000 / intervalMs));
+  for (let i = 0; i < attempts; i++) {
     if (await Promise.resolve(check()).catch(() => false)) return;
-    await delay(100);
+    await delay(intervalMs);
   }
   throw new Error(message);
 }
@@ -261,8 +298,8 @@ test("createManagedT3Supervisor restart() during startup leaves exactly one read
   const root = await mkdtemp(path.join(tmpdir(), "threebot-supervisor-restart-race-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  // Ready answers are delayed so the restart lands inside waitForT3Environment.
-  const scriptPath = await writeFakeT3Script(root, { environmentId: "env-race", token: "tok-race", readyDelayMs: 800 });
+  // Ready answers are delayed so the restart deterministically lands inside waitForT3Environment.
+  const scriptPath = await writeFakeT3Script(root, { environmentId: "env-race", token: "tok-race", readyDelayMs: 600 });
   const profileDir = path.join(root, "profiles", "race");
   const port = await pickManagedT3Port();
 
@@ -276,16 +313,22 @@ test("createManagedT3Supervisor restart() during startup leaves exactly one read
   });
   t.after(() => supervisor.stop());
 
+  const startedPath = path.join(profileDir, "t3-data", "started");
   supervisor.start();
-  // Both the initial start and this restart run while `starting` is true.
-  await delay(150);
+  // Synchronize deterministically on child #1 starting before issuing restarts during startup.
+  await waitFor(
+    async () => (await readFile(startedPath, "utf8").catch(() => "")).trim() !== "",
+    "Initial managed T3 child did not start",
+    25,
+  );
+  assert.equal(supervisor.status().running, false, "Initial child became ready before restart()");
+  // Both restarts run while `starting` is true and must coalesce into a single replacement child.
   supervisor.restart();
-  await delay(150);
   supervisor.restart();
 
   await waitFor(() => supervisor.status().running, "Supervisor did not become running after restart during startup");
-  // Give a stray second child (or the old catch's kill/retry) time to show up.
-  await delay(500);
+  // Give any stray second child (or stale retry) time to appear.
+  await delay(300);
 
   const starts = (await readFile(path.join(profileDir, "t3-data", "starts.log"), "utf8").catch(() => ""))
     .trim().split("\n").filter(Boolean);
@@ -311,4 +354,229 @@ test("spawnCommand wraps Windows .cmd/.bat shims via cmd.exe with quoted argumen
   assert.equal(cmd.windowsVerbatimArguments, true);
   assert.deepEqual(cmd.args.slice(0, 3), ["/d", "/s", "/c"]);
   assert.equal(cmd.args[3], '""C:\\Users\\Test User\\bin\\t3.cmd" "serve" "--base-dir" "C:\\My Data\\t3-data""');
+});
+
+test("profileChildEnv and managed T3 spawns strip T3_TOKEN and EXECUTOR_TOKEN", async (t) => {
+  const filtered = profileChildEnv({
+    PATH: "/usr/bin",
+    HOME: "/tmp/home",
+    THREEBOT_T3_BIN: "/usr/local/bin/t3",
+    T3_TOKEN: "primary-t3-secret",
+    T3_TOKEN_FILE: "/tmp/t3-token",
+    EXECUTOR_TOKEN: "primary-executor-secret",
+    EXECUTOR_TOKEN_FILE: "/tmp/exec-token",
+    BOT_PASSWORD: "primary-password",
+    BOT_MCP_TOKEN: "primary-mcp-token",
+  });
+  assert.equal(filtered.PATH, "/usr/bin");
+  assert.equal(filtered.HOME, "/tmp/home");
+  assert.equal(filtered.THREEBOT_T3_BIN, "/usr/local/bin/t3");
+  assert.equal(filtered.T3_TOKEN, undefined);
+  assert.equal(filtered.T3_TOKEN_FILE, undefined);
+  assert.equal(filtered.EXECUTOR_TOKEN, undefined);
+  assert.equal(filtered.EXECUTOR_TOKEN_FILE, undefined);
+  assert.equal(filtered.BOT_PASSWORD, undefined);
+  assert.equal(filtered.BOT_MCP_TOKEN, undefined);
+
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-env-strip-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const prevT3 = process.env.T3_TOKEN;
+  const prevExec = process.env.EXECUTOR_TOKEN;
+  const prevPass = process.env.BOT_PASSWORD;
+  process.env.T3_TOKEN = "leaked-primary-t3-token";
+  process.env.EXECUTOR_TOKEN = "leaked-primary-executor-token";
+  process.env.BOT_PASSWORD = "leaked-primary-password";
+  t.after(() => {
+    if (prevT3 === undefined) delete process.env.T3_TOKEN; else process.env.T3_TOKEN = prevT3;
+    if (prevExec === undefined) delete process.env.EXECUTOR_TOKEN; else process.env.EXECUTOR_TOKEN = prevExec;
+    if (prevPass === undefined) delete process.env.BOT_PASSWORD; else process.env.BOT_PASSWORD = prevPass;
+  });
+
+  const scriptPath = await writeFakeT3Script(root, { environmentId: "env-clean", token: "tok-clean", recordEnv: true });
+  const profileDir = path.join(root, "profiles", "clean");
+  const provisioned = await provisionManagedT3({ t3Bin: scriptPath, profileDir });
+  try {
+    const serveEnv = JSON.parse(await readFile(path.join(provisioned.dataDir, "env-serve.json"), "utf8"));
+    const issueEnv = JSON.parse(await readFile(path.join(provisioned.dataDir, "env-issue.json"), "utf8"));
+    assert.deepEqual(serveEnv, { T3_TOKEN: null, EXECUTOR_TOKEN: null, BOT_PASSWORD: null, PATH: true });
+    assert.deepEqual(issueEnv, { T3_TOKEN: null, EXECUTOR_TOKEN: null, BOT_PASSWORD: null, PATH: true });
+  } finally {
+    await provisioned.stop();
+  }
+
+  const supDir = path.join(root, "profiles", "clean-sup");
+  const port = await pickManagedT3Port();
+  const supervisor = createManagedT3Supervisor({
+    t3Bin: scriptPath,
+    profileId: "clean-sup",
+    profileDir: supDir,
+    port,
+  });
+  t.after(() => supervisor.stop());
+  supervisor.start();
+  await waitFor(() => supervisor.status().running, "Supervised T3 did not start");
+  const supEnv = JSON.parse(await readFile(path.join(supDir, "t3-data", "env-serve.json"), "utf8"));
+  assert.deepEqual(supEnv, { T3_TOKEN: null, EXECUTOR_TOKEN: null, BOT_PASSWORD: null, PATH: true });
+  await supervisor.stop();
+});
+
+test("provisionManagedT3 handles spawn ENOENT/EACCES errors cleanly without crashing", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-spawn-err-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const missingDir = path.join(root, "profiles", "missing-bin");
+  await assert.rejects(
+    provisionManagedT3({ t3Bin: path.join(root, "definitely-missing-t3-bin"), profileDir: missingDir, readyTimeoutMs: 5_000 }),
+    /ENOENT|Failed to start managed T3/i,
+  );
+  assert.equal(existsSync(path.join(missingDir, "t3-data")), false, "t3-data should be rolled back on ENOENT");
+
+  if (process.platform !== "win32") {
+    const nonExec = path.join(root, "no-exec-t3");
+    await writeFile(nonExec, "#!/bin/sh\necho hi\n", "utf8");
+    await chmod(nonExec, 0o600);
+    const noExecDir = path.join(root, "profiles", "no-exec");
+    await assert.rejects(
+      provisionManagedT3({ t3Bin: nonExec, profileDir: noExecDir, readyTimeoutMs: 5_000 }),
+      /EACCES|Failed to start managed T3/i,
+    );
+    assert.equal(existsSync(path.join(noExecDir, "t3-data")), false, "t3-data should be rolled back on EACCES");
+  }
+});
+
+test("terminateProvisioningChildren stops an in-flight provisioning child and leaves zero orphans", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-prov-shutdown-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const scriptPath = await writeFakeT3Script(root, { neverReady: true });
+  const profileDir = path.join(root, "profiles", "inflight");
+  const startedPath = path.join(profileDir, "t3-data", "started");
+
+  const provPromise = provisionManagedT3({ t3Bin: scriptPath, profileDir, readyTimeoutMs: 15_000 });
+  await waitFor(async () => (await readFile(startedPath, "utf8").catch(() => "")).trim() !== "", "Provisioning child did not start", 25);
+  const pid = Number((await readFile(startedPath, "utf8")).trim());
+  assert.ok(Number.isInteger(pid) && pid > 0);
+
+  terminateProvisioningChildren();
+
+  await assert.rejects(provPromise, /exited before becoming ready/i);
+  assert.equal(existsSync(path.join(profileDir, "t3-data")), false, "t3-data should be cleaned up after termination");
+  await waitFor(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  }, "Provisioning child process survived terminateProvisioningChildren()", 25);
+});
+
+test("createManagedT3Supervisor repeat start() while running is a no-op and stop() leaves zero orphans", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-sup-idempotent-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const scriptPath = await writeFakeT3Script(root, { environmentId: "env-idem", token: "tok-idem" });
+  const profileDir = path.join(root, "profiles", "idem");
+  const port = await pickManagedT3Port();
+
+  let readyCount = 0;
+  const supervisor = createManagedT3Supervisor({
+    t3Bin: scriptPath,
+    profileId: "idem",
+    profileDir,
+    port,
+    onReady: () => { readyCount += 1; },
+  });
+  t.after(() => supervisor.stop());
+
+  supervisor.start();
+  await waitFor(() => supervisor.status().running, "Supervisor did not become running");
+  const pid1 = Number((await readFile(path.join(profileDir, "t3-data", "started"), "utf8")).trim());
+  assert.ok(Number.isInteger(pid1) && pid1 > 0);
+
+  // Repeat start() calls while already running must not spawn a second child or overwrite the tracked PID.
+  supervisor.start();
+  supervisor.start();
+  await delay(250);
+
+  const starts = (await readFile(path.join(profileDir, "t3-data", "starts.log"), "utf8")).trim().split("\n").filter(Boolean);
+  assert.deepEqual(starts, [String(pid1)], `expected single child start, got: ${starts.join(",")}`);
+  assert.equal(readyCount, 1);
+
+  await supervisor.stop();
+  assert.equal(supervisor.status().running, false);
+  await waitFor(() => {
+    try {
+      process.kill(pid1, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  }, "Managed T3 child remained alive after stop()", 25);
+});
+
+test("terminateProcessTree uses taskkill /T /F on Windows and process-group kill with fallback on POSIX", () => {
+  const winCalls: Array<{ args: string[]; sync: boolean }> = [];
+  const winChild = { pid: 4242, exitCode: null, signalCode: null, kill: () => true };
+  terminateProcessTree(winChild, "SIGTERM", {
+    platform: "win32",
+    sync: false,
+    runTaskkill: (args, sync) => { winCalls.push({ args, sync }); },
+  });
+  terminateProcessTree(winChild, "SIGKILL", {
+    platform: "win32",
+    sync: true,
+    runTaskkill: (args, sync) => { winCalls.push({ args, sync }); },
+  });
+  assert.deepEqual(winCalls, [
+    { args: ["/PID", "4242", "/T", "/F"], sync: false },
+    { args: ["/PID", "4242", "/T", "/F"], sync: true },
+  ]);
+
+  const posixKills: Array<{ pid: number; signal: NodeJS.Signals | number | undefined }> = [];
+  let directKillSignal: NodeJS.Signals | number | undefined;
+  const posixChild = {
+    pid: 5150,
+    exitCode: null,
+    signalCode: null,
+    kill: (sig?: NodeJS.Signals | number) => { directKillSignal = sig; return true; },
+  };
+  terminateProcessTree(posixChild, "SIGTERM", {
+    platform: "linux",
+    killPid: (pid, signal) => { posixKills.push({ pid, signal }); return true; },
+  });
+  assert.deepEqual(posixKills, [{ pid: -5150, signal: "SIGTERM" }]);
+  assert.equal(directKillSignal, undefined);
+
+  // Fallback to child.kill() when process-group signaling fails.
+  terminateProcessTree(posixChild, "SIGKILL", {
+    platform: "linux",
+    killPid: () => { throw new Error("ESRCH"); },
+  });
+  assert.equal(directKillSignal, "SIGKILL");
+
+  // Exited child is a no-op.
+  let called = false;
+  terminateProcessTree(
+    { pid: 9999, exitCode: 0, signalCode: null, kill: () => { called = true; return true; } },
+    "SIGTERM",
+    { platform: "win32", runTaskkill: () => { called = true; } },
+  );
+  assert.equal(called, false);
+});
+
+test("provisionManagedT3 includes stdout tail in failure diagnostics when stderr is empty", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-prov-stdout-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const pinoLog = JSON.stringify({ level: 50, msg: "ServeError: EADDRINUSE address already in use" });
+  const scriptPath = await writeFakeT3Script(root, { exitWithStdout: pinoLog });
+  const profileDir = path.join(root, "profiles", "stdout-diag");
+
+  await assert.rejects(
+    provisionManagedT3({ t3Bin: scriptPath, profileDir }),
+    /ServeError: EADDRINUSE address already in use/,
+  );
+  assert.equal(existsSync(path.join(profileDir, "t3-data")), false);
 });
