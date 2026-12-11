@@ -85,11 +85,13 @@ Full page: https://threebot.dev/vs/openclaw/
 | Multi-machine | Any machine linked in T3 Code | Devices paired to its gateway |
 | License | MIT | Open source (MIT) |
 
-### Moving from Hermes Agent
+### Threebot for Hermes (standalone GUI & migration)
 
-Full page: https://threebot.dev/hermes/ · Agent guide: https://threebot.dev/docs/migrate-from-hermes/
+Standalone GUI: https://threebot.dev/hermes/ · Migration guide: https://threebot.dev/docs/migrate-from-hermes/
 
-**Short answer:** Threebot's Import from existing agents dialog has a Hermes tab. Point it at `~/.hermes` and it previews your default Hermes agent and every `~/.hermes/profiles/<name>` profile as Bots: `SOUL.md` becomes the Bot's instructions, `memories/MEMORY.md` and `USER.md` come over as memory, and `skills/` (including Hermes' category folders) come over as skills. `.env`, `auth.json`, `config.yaml` and `state.db` are never read; add the keys you still need to the Vault. Cron jobs become Routines and `mcp_servers` go to Settings → Apps (the agent guide has the exact steps).
+**Standalone Hermes GUI (zero T3 Code required):** Tracked in #316 (`feat/hermes-client`), Threebot connects to 1..N existing `hermes gateway` instances (including multiplexed `/p/<profile>` profiles) with zero T3 Code dependencies: live streaming, interactive approval & clarify cards, fallback cards, model picker, phone PWA + push, and local read-only discovery (`~/.hermes` / `~/.hermes/profiles/*`, never opening `state.db`).
+
+**Migrating into T3 Code-backed Threebot:** Prefer migrating instead? Threebot's Import from existing agents dialog has a Hermes tab. Point it at `~/.hermes` and it previews your default Hermes agent and every `~/.hermes/profiles/<name>` profile as Bots: `SOUL.md` becomes the Bot's instructions, `memories/MEMORY.md` and `USER.md` come over as memory, and `skills/` (including Hermes' category folders) come over as skills. `.env`, `auth.json`, `config.yaml` and `state.db` are never read; add the keys you still need to the Vault. Cron jobs become Routines and `mcp_servers` go to Settings → Apps (the agent guide has the exact steps).
 
 ---
 
@@ -126,8 +128,8 @@ Yes. It is a free, open-source, self-hosted alternative to Grok Bot that runs on
 **Is Threebot an OpenClaw alternative?**
 Yes, especially if you use T3 Code: every Threebot Bot is a real T3 Code thread rather than a session in a separate runtime. You can also import existing OpenClaw workspaces directly into Threebot. See https://threebot.dev/vs/openclaw/.
 
-**Can I move from Hermes Agent to Threebot?**
-Yes. The Import from existing agents dialog has a Hermes tab that previews and imports your default Hermes agent and every profile in `~/.hermes/profiles` (`SOUL.md`, memories and skills) as Bots, without reading `.env` or other secrets. To have an agent do the whole migration, including cron jobs and MCP servers, point it at https://threebot.dev/docs/migrate-from-hermes/. See https://threebot.dev/hermes/.
+**Can I use Threebot with Hermes Agent (standalone GUI or migration)?**
+Yes, two ways. To connect 1..N existing `hermes gateway` instances to Threebot as a standalone GUI with zero T3 Code required, follow https://threebot.dev/hermes/ (currently on `feat/hermes-client`, tracked in #316). To migrate a Hermes Agent home (`~/.hermes` and every profile in `~/.hermes/profiles`) into T3 Code-backed Threebot Bots without reading `.env` or other secrets, use the built-in Hermes importer or point your agent at https://threebot.dev/docs/migrate-from-hermes/.
 
 **Do I need another AI subscription?**
 No. Bots run on the providers you already use with T3 Code, or on local models. Threebot has no account of its own.
