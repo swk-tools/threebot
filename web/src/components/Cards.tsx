@@ -32,7 +32,7 @@ import {
   secretReceiptFromItem,
   type ApprovalRulePayload,
 } from "./RequestReceipt";
-import { useT, type MessageKey } from "../i18n";
+import { useFormat, useT, type MessageKey } from "../i18n";
 
 export function DateSep({ at }: { at: string }) {
   const date = new Date(at);
@@ -85,6 +85,7 @@ const ROUTINE_STATE_KEY = {
 /** A routine's report, derived from T3's run; it is not a model turn and never wakes the Bot. */
 export function RoutineReportLine({ entry, bot }: { entry: Extract<Entry, { kind: "routine-report" }>; bot: Bot }) {
   const t = useT();
+  const format = useFormat();
   const state = t(ROUTINE_STATE_KEY[entry.state]);
   return (
     <div role="group" aria-label={t("cards.routine.reportAria", { bot: bot.name, title: entry.title, state })} className="fade-up flex flex-wrap items-center justify-start gap-x-2 gap-y-1 py-2 text-left text-[13px] text-muted sm:justify-center sm:text-center">
@@ -94,7 +95,7 @@ export function RoutineReportLine({ entry, bot }: { entry: Extract<Entry, { kind
       <span className="break-words text-fg">{entry.title}</span>
       <span className={clsx("shrink-0", entry.state === "failed" ? "text-danger" : entry.state === "waiting" ? "text-attention" : entry.state === "running" || entry.state === "passed" ? "text-muted" : "text-fg")}>{state}</span>
       <span className={clsx("line-clamp-2 min-w-0 flex-1 sm:line-clamp-1 sm:flex-none", entry.state === "failed" ? "text-danger" : entry.state === "passed" ? "text-muted" : "text-fg")}>{entry.summary}</span>
-      <time dateTime={entry.at} className="shrink-0 text-[12px]">{timeAgo(entry.at)}</time>
+      <time dateTime={entry.at} className="shrink-0 text-[12px]">{timeAgo(entry.at, Date.now(), t, format)}</time>
       {entry.threadId && <button type="button" aria-label={t("cards.routine.openConversationAria", { title: entry.title })} className="inline-flex min-h-6 min-w-6 shrink-0 items-center px-1 underline underline-offset-2 hover:text-fg max-sm:min-h-11" onClick={() => selectThread(bot, entry.threadId!)}>{t("common.open")}</button>}
     </div>
   );

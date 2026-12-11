@@ -18,7 +18,7 @@ import {
 import { Avatar, type AvatarState } from "./Avatar";
 import { ProviderAccountList } from "./AddProviderButton";
 import { Pill, Spinner, Switch } from "./ui";
-import { NextPing, PRIVACY_URL, TELEMETRY_TRUST_LINE } from "./UsageStats";
+import { NextPing, PRIVACY_URL } from "./UsageStats";
 import { completeT3Setup, createBot as createStoreBot, saveSettings, useApp } from "../store";
 import { api, type SetupStatus } from "../lib/api";
 import { STAR_URL, dismissedHere, rememberDismissedHere } from "../lib/starReminder";
@@ -31,21 +31,20 @@ import {
   STARTER_TEMPLATES,
   T3_INSTALL_URL,
   T3_SETUP_STEPS,
-  WIZARD_STEP_TITLES,
   accentTint,
   autonomyInstructions,
   firstStep,
-  greeting,
   nextStep,
   previousStep,
   rememberFirstRunDone,
   stepPosition,
-  t3SetupAction,
   templateById,
   visibleSteps,
   type AutonomyLevel,
+  type StarterTemplate,
   type WizardStep,
 } from "../lib/firstRun";
+import { useT, type MessageKey, type TranslateFn } from "../i18n";
 
 export type WizardBot = { slug: string; name: string };
 export type WizardBotInput = { name: string; label: string; instructions: string; shape: string; color: string };
@@ -80,18 +79,94 @@ const defaultSetup: WizardSetup = { status: () => api.setupStatus(), start: () =
 const SETUP_POLL_MS = 1_000;
 const setupStepIndex = (step: string | null | undefined) => T3_SETUP_STEPS.findIndex((item) => item.id === step);
 
-const RAIL_LABELS: Record<WizardStep, string> = {
-  "connect-t3": "Connect to T3 Code",
-  account: "Connect an AI account",
-  bot: "Meet your first Bot",
-  celebrate: "You're ready",
+const RAIL_LABEL_KEYS: Record<WizardStep, MessageKey> = {
+  "connect-t3": "setup.wizard.rail.connectT3",
+  account: "setup.wizard.rail.account",
+  bot: "setup.welcome.meetFirstBot",
+  celebrate: "setup.wizard.rail.celebrate",
 };
 
-const AUTONOMY_SHORT: Record<AutonomyLevel, string> = {
-  ask: "Ask before acting",
-  routine: "Act on routine work",
-  full: "Full autonomy",
+const STEP_TITLE_KEYS: Record<WizardStep, MessageKey> = {
+  "connect-t3": "setup.wizard.stepTitle.connectT3",
+  account: "setup.wizard.rail.account",
+  bot: "nav.createFirstBot",
+  celebrate: "setup.wizard.stepTitle.celebrate",
 };
+
+const T3_STEP_LABEL_KEYS: Record<string, MessageKey> = {
+  checking: "setup.wizard.t3Step.checking",
+  installing: "setup.wizard.t3Step.installing",
+  starting: "setup.wizard.t3Step.starting",
+  token: "setup.wizard.t3Step.token",
+  ready: "rooms.members.statusReady",
+};
+
+const AUTONOMY_KEYS: Record<AutonomyLevel, { title: MessageKey; short: MessageKey; detail: MessageKey; summary: MessageKey }> = {
+  ask: {
+    title: "setup.wizard.autonomy.askTitle",
+    short: "setup.wizard.autonomy.askShort",
+    detail: "setup.wizard.autonomy.askDetail",
+    summary: "setup.wizard.autonomy.askTitle",
+  },
+  routine: {
+    title: "setup.wizard.autonomy.routineTitle",
+    short: "bots.routines.singular",
+    detail: "setup.wizard.autonomy.routineDetail",
+    summary: "setup.wizard.autonomy.routineShort",
+  },
+  full: {
+    title: "setup.wizard.autonomy.fullTitle",
+    short: "setup.wizard.autonomy.fullShort",
+    detail: "setup.wizard.autonomy.fullDetail",
+    summary: "setup.wizard.autonomy.fullTitle",
+  },
+};
+
+const SHAPE_LABEL_KEYS: Record<string, MessageKey> = {
+  ball: "setup.wizard.shape.ball",
+  squircle: "setup.wizard.shape.squircle",
+  hex: "setup.wizard.shape.hex",
+  gem: "setup.wizard.shape.gem",
+  cloud: "setup.wizard.shape.cloud",
+  star: "setup.wizard.shape.star",
+  drop: "setup.wizard.shape.drop",
+};
+
+const COLOR_LABEL_KEYS: Record<string, MessageKey> = {
+  violet: "setup.wizard.color.violet",
+  teal: "setup.wizard.color.teal",
+  green: "setup.wizard.color.green",
+  blue: "setup.wizard.color.blue",
+  purple: "setup.wizard.color.purple",
+  pink: "setup.wizard.color.pink",
+  red: "setup.wizard.color.red",
+  orange: "setup.wizard.color.orange",
+  amber: "setup.wizard.color.amber",
+  brown: "setup.wizard.color.brown",
+  gray: "setup.wizard.color.gray",
+};
+
+const TEMPLATE_IDS = new Set(["blank", "reviewer", "triage", "researcher", "ops", "coordinator"]);
+
+function localizedTemplate(option: StarterTemplate, t: TranslateFn) {
+  if (!TEMPLATE_IDS.has(option.id)) {
+    return { name: option.name, label: option.label, prompts: option.prompts };
+  }
+  return {
+    name: t(`setup.wizard.template.${option.id}.name` as MessageKey),
+    label: t(`setup.wizard.template.${option.id}.label` as MessageKey),
+    prompts: [
+      t(`setup.wizard.template.${option.id}.prompt1` as MessageKey),
+      t(`setup.wizard.template.${option.id}.prompt2` as MessageKey),
+      t(`setup.wizard.template.${option.id}.prompt3` as MessageKey),
+    ] as [string, string, string],
+  };
+}
+
+function localizedT3SetupAction(status: { t3Installed: boolean; t3Reachable: boolean }, t: TranslateFn): string {
+  if (status.t3Reachable) return t("setup.wizard.stepTitle.connectT3");
+  return status.t3Installed ? t("setup.wizard.t3Action.startAndConnect") : t("setup.wizard.t3Action.installAndConnect");
+}
 
 const AUTONOMY_ICON: Record<AutonomyLevel, typeof ShieldCheck> = {
   ask: ShieldCheck,
@@ -133,6 +208,7 @@ export function FirstRunWizard({
   createBot?: (input: WizardBotInput) => Promise<WizardBot>;
   setup?: WizardSetup;
 }) {
+  const t = useT();
   const [t3Ready, setT3Ready] = useState<boolean | null>(null);
   const [connectShown, setConnectShown] = useState(false);
   const [step, setStep] = useState<WizardStep | null>(null);
@@ -204,6 +280,7 @@ export function FirstRunWizard({
   const accountUntouched = useRef(true);
 
   const template = templateById(templateId);
+  const templateCopy = useMemo(() => localizedTemplate(template, t), [template, t]);
   // Step 1 stays in this run's numbering once it was shown, even after T3 answers.
   const ready = t3Ready === true && !connectShown;
   const skips = useMemo(() => ({ t3Ready: ready, accountReady }), [ready, accountReady]);
@@ -257,7 +334,7 @@ export function FirstRunWizard({
     const answer = await checkT3().catch(() => false);
     setChecking(false);
     if (answer) t3Connected();
-    else setError("T3 Code still isn't answering. Start it, then check again.");
+    else setError(t("setup.wizard.error.t3NotAnswering"));
   };
 
   const arrivedReady = readyProviders.length > 0;
@@ -291,7 +368,7 @@ export function FirstRunWizard({
     void checkT3().catch(() => false).then((answer) => {
       if (!live) return;
       if (answer) t3Connected();
-      else setError("T3 Code is set up but isn't answering yet. Give it a moment, then check again.");
+      else setError(t("setup.wizard.error.t3StartingSlow"));
     });
     return () => { live = false; };
   }, [setupDone, step]);
@@ -303,7 +380,7 @@ export function FirstRunWizard({
       const status = await setupApi.current.start();
       if (status?.task) setT3Setup(status);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Couldn't start setting up T3 Code.");
+      setError(failure instanceof Error ? failure.message : t("setup.wizard.error.t3SetupFailed"));
     } finally {
       setSetupRequesting(false);
     }
@@ -313,7 +390,7 @@ export function FirstRunWizard({
     setTemplateId(option.id);
     setShape(normalizeWizardShape(option.shape));
     setColor(option.color);
-    if (!named) setName(option.name);
+    if (!named) setName(localizedTemplate(option, t).name);
   };
 
   const create = async () => {
@@ -324,7 +401,7 @@ export function FirstRunWizard({
     try {
       const made = await createBot({
         name: name.trim(),
-        label: template.label,
+        label: templateCopy.label,
         shape,
         color,
         instructions: `${template.instructions}\n\n${autonomyInstructions(autonomy)}`,
@@ -332,7 +409,7 @@ export function FirstRunWizard({
       setBot(made);
       setStep("celebrate");
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Couldn't create the Bot.");
+      setError(failure instanceof Error ? failure.message : t("bots.create.error"));
     } finally {
       setBusy(false);
     }
@@ -347,25 +424,25 @@ export function FirstRunWizard({
   const position = step ? stepPosition(step, skips) : null;
 
   const speech = useMemo((): { title: string; subtitle: string; state: AvatarState } => {
-    if (!step) return { title: "Checking T3 Code…", subtitle: "Making sure the engine is awake.", state: "searching" };
+    if (!step) return { title: t("setup.wizard.checkingT3"), subtitle: t("setup.wizard.speech.checkingSubtitle"), state: "searching" };
     if (step === "connect-t3") {
       return t3Setup?.localAllowed && !t3Setup.remoteOnly
-        ? { title: "First, T3 Code.", subtitle: "One click installs and starts it.", state: "curious" }
-        : { title: "First, T3 Code.", subtitle: "Start it on this computer, then check again.", state: "curious" };
+        ? { title: t("setup.wizard.speech.connectT3Title"), subtitle: t("setup.wizard.speech.connectT3OneClick"), state: "curious" }
+        : { title: t("setup.wizard.speech.connectT3Title"), subtitle: t("setup.wizard.speech.connectT3Manual"), state: "curious" };
     }
     if (step === "account") {
       return hasConnectedAccount
-        ? { title: "Accounts look ready!", subtitle: "Continue now, or connect another one.", state: "happy" }
-        : { title: "Now your AI account.", subtitle: "Pick the one you already pay for.", state: "happy" };
+        ? { title: t("setup.wizard.speech.accountReadyTitle"), subtitle: t("setup.wizard.speech.accountReadySubtitle"), state: "happy" }
+        : { title: t("setup.wizard.speech.accountTitle"), subtitle: t("setup.wizard.speech.accountSubtitle"), state: "happy" };
     }
-    if (step === "bot") return { title: "Ooh, a new friend!", subtitle: "Give it a face, a name, and a job.", state: "excited" };
-    return { title: "You did it!", subtitle: `${bot?.name ?? "Your Bot"} just joined the crew.`, state: "celebrate" };
-  }, [step, hasConnectedAccount, bot?.name, t3Setup]);
+    if (step === "bot") return { title: t("setup.wizard.speech.botTitle"), subtitle: t("setup.wizard.speech.botSubtitle"), state: "excited" };
+    return { title: t("setup.wizard.speech.celebrateTitle"), subtitle: t("setup.wizard.speech.celebrateSubtitle", { name: bot?.name ?? t("setup.wizard.yourBot") }), state: "celebrate" };
+  }, [step, hasConnectedAccount, bot?.name, t3Setup, t]);
 
-  const railSubtitle = (item: WizardStep, idx: number): { text: string; ok?: boolean } | null => {
-    if (item === "connect-t3" && t3Ready) return { text: "Connected", ok: true };
-    if (item === "account" && readyCount > 0) return { text: `${readyCount} connected`, ok: true };
-    if (item === "bot" && bot) return { text: `${bot.name} is ready`, ok: true };
+  const railSubtitle = (item: WizardStep): { text: string; ok?: boolean } | null => {
+    if (item === "connect-t3" && t3Ready) return { text: t("common.connected"), ok: true };
+    if (item === "account" && readyCount > 0) return { text: t("setup.wizard.connectedCount", { count: readyCount }), ok: true };
+    if (item === "bot" && bot) return { text: t("setup.wizard.botIsReady", { name: bot.name }), ok: true };
     return null;
   };
 
@@ -377,8 +454,8 @@ export function FirstRunWizard({
       <div className="flex items-center gap-3 rounded-2xl border border-line bg-card/70 px-4 py-5" role="status">
         <Spinner />
         <div>
-          <p className="text-[14px] font-medium text-fg">Checking T3 Code…</p>
-          <p className="text-[12.5px] text-muted">Looking for your local T3 Code server.</p>
+          <p className="text-[14px] font-medium text-fg">{t("setup.wizard.checkingT3")}</p>
+          <p className="text-[12.5px] text-muted">{t("setup.wizard.checkingLocalServer")}</p>
         </div>
       </div>
     );
@@ -400,10 +477,10 @@ export function FirstRunWizard({
           )}
         >
           <Download size={14} aria-hidden="true" />
-          Get T3 Code
+          {t("setup.wizard.getT3Code")}
         </a>
         <Pill variant="soft" className="h-9 px-4" disabled={checking || working} onClick={() => void recheck()}>
-          {checking ? "Checking…" : "Check again"}
+          {checking ? t("common.checking") : t("common.checkAgain")}
         </Pill>
       </div>
     );
@@ -411,8 +488,8 @@ export function FirstRunWizard({
       <>
         <p className="text-[14.5px] leading-relaxed text-muted">
           {oneClick
-            ? "Threebot runs your Bots through T3 Code on this machine. Threebot can install it, start it and connect to it for you."
-            : "Threebot runs your Bots through T3 Code on this machine. Install or start it, then check again."}
+            ? t("setup.wizard.t3IntroOneClick")
+            : t("setup.wizard.t3IntroManual")}
         </p>
         <div className="rounded-2xl border border-line bg-card/70 p-4">
           <div className="flex flex-wrap items-center gap-3.5">
@@ -421,29 +498,30 @@ export function FirstRunWizard({
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[14px] font-medium text-fg">
-                {oneClick && t3Setup?.t3Installed ? "T3 Code is installed but isn't running" : "T3 Code isn't answering yet"}
+                {oneClick && t3Setup?.t3Installed ? t("setup.wizard.t3InstalledNotRunning") : t("setup.wizard.t3NotAnsweringYet")}
               </p>
               <p className="mt-0.5 text-[12.5px] text-muted">
-                {oneClick ? "One click: no terminal, no account needed." : "Once it's running locally, Threebot connects automatically."}
+                {oneClick ? t("setup.wizard.t3OneClickSub") : t("setup.wizard.t3ManualSub")}
               </p>
             </div>
             {oneClick ? (
               <Pill className="h-9 gap-1.5 px-5" data-setup-t3 disabled={working} onClick={() => void startT3Setup()}>
-                {working ? <><Spinner />Setting up…</> : <>{t3SetupAction(t3Setup!)}<ArrowRight size={14} aria-hidden="true" /></>}
+                {working ? <><Spinner />{t("common.settingUp")}</> : <>{localizedT3SetupAction(t3Setup!, t)}<ArrowRight size={14} aria-hidden="true" /></>}
               </Pill>
             ) : manual}
           </div>
           {showProgress && (
-            <ol className="mt-4 space-y-1.5 border-t border-line pt-3.5" aria-label="T3 Code setup" data-setup-progress>
+            <ol className="mt-4 space-y-1.5 border-t border-line pt-3.5" aria-label={t("setup.wizard.t3ProgressAria")} data-setup-progress>
               {T3_SETUP_STEPS.map((item, idx) => {
                 const done = task.state === "done" || idx < current;
                 const active = !done && idx === current;
+                const labelKey = T3_STEP_LABEL_KEYS[item.id];
                 return (
                   <li key={item.id} data-setup-step={item.id} data-state={done ? "done" : active ? "active" : "waiting"} className="flex items-center gap-2.5 text-[13px]">
                     <span className="grid size-4 shrink-0 place-items-center" aria-hidden="true">
                       {done ? <Check size={13} strokeWidth={2.5} className="text-success" /> : active ? <Spinner /> : <span className="size-1.5 rounded-full bg-line-strong" />}
                     </span>
-                    <span className={done || active ? "text-fg" : "text-muted"}>{item.label}</span>
+                    <span className={done || active ? "text-fg" : "text-muted"}>{labelKey ? t(labelKey) : item.label}</span>
                   </li>
                 );
               })}
@@ -459,7 +537,7 @@ export function FirstRunWizard({
         </div>
         {oneClick && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-[12.5px] text-muted">Prefer to do it yourself? Get T3 Code, start it, then check again.</p>
+            <p className="text-[12.5px] text-muted">{t("setup.wizard.t3ManualPrefer")}</p>
             {manual}
           </div>
         )}
@@ -471,8 +549,8 @@ export function FirstRunWizard({
       <div className="contents" onPointerDownCapture={touched} onKeyDownCapture={touched}>
         <p className="text-[14.5px] leading-relaxed text-muted">
           {readyCount > 0
-            ? `${readyCount} AI ${readyCount === 1 ? "account is" : "accounts are"} already ready in T3 Code. Continue now or connect another.`
-            : "Your Bots think with an AI account you already pay for, like Claude or ChatGPT. Connect one to start; you can add more later in Settings."}
+            ? t("setup.wizard.accountReadyCount", { count: readyCount })
+            : t("setup.wizard.accountIntro")}
         </p>
         <ProviderAccountList
           variant="grouped"
@@ -482,7 +560,7 @@ export function FirstRunWizard({
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <p className="flex items-center gap-1.5 text-[12.5px] text-muted">
             <Info size={13} className="shrink-0 opacity-75" aria-hidden="true" />
-            <span>No AI account yet? Claude Pro or ChatGPT Plus is the easiest start.</span>
+            <span>{t("setup.wizard.accountHint")}</span>
           </p>
           {onImport && (
             <button
@@ -490,7 +568,7 @@ export function FirstRunWizard({
               className="text-[13px] text-muted underline underline-offset-2 transition-colors hover:text-fg"
               onClick={onImport}
             >
-              Import from your existing agents
+              {t("setup.wizard.importAgents")}
             </button>
           )}
         </div>
@@ -501,21 +579,21 @@ export function FirstRunWizard({
         <div>
           {back ? (
             <Pill variant="soft" className="h-9 gap-1.5 px-4" onClick={() => { setError(null); setStep(back); }}>
-              <ArrowLeft size={14} aria-hidden="true" />Back
+              <ArrowLeft size={14} aria-hidden="true" />{t("common.back")}
             </Pill>
           ) : <span />}
         </div>
         <div className="flex items-center gap-3">
           {hasConnectedAccount && (
             <span className="text-[12.5px] font-medium text-success">
-              {readyCount} connected
+              {t("setup.wizard.connectedCount", { count: readyCount })}
             </span>
           )}
           <Pill className="h-9 gap-1.5 px-5" onClick={advance}>
             {hasConnectedAccount ? (
-              <>Continue<ArrowRight size={14} aria-hidden="true" /></>
+              <>{t("common.continue")}<ArrowRight size={14} aria-hidden="true" /></>
             ) : (
-              "Skip for now"
+              t("setup.actions.skipForNow")
             )}
           </Pill>
         </div>
@@ -527,13 +605,13 @@ export function FirstRunWizard({
     body = (
       <>
         <p className="text-[14.5px] leading-relaxed text-muted">
-          A Bot is a personal agent that remembers you and works on its own. Pick a face, a name, and what it helps with.
+          {t("setup.wizard.botIntro")}
         </p>
         {accountReady && (
           <div className="rounded-2xl border border-line bg-card/70 px-4 py-2.5" data-accounts-ready>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
               <Check size={14} className="shrink-0 text-success" aria-hidden="true" />
-              <span className="font-medium text-fg">{readyCount} AI {readyCount === 1 ? "account" : "accounts"} ready</span>
+              <span className="font-medium text-fg">{t("setup.wizard.aiAccountsReady", { count: readyCount })}</span>
               <span className="text-muted" aria-hidden="true">·</span>
               <button
                 type="button"
@@ -541,7 +619,7 @@ export function FirstRunWizard({
                 className="text-muted underline underline-offset-2 transition-colors hover:text-fg"
                 onClick={() => setShowAccounts((open) => !open)}
               >
-                {showAccounts ? "Done" : "Add another"}
+                {showAccounts ? t("common.done") : t("setup.wizard.addAnother")}
               </button>
             </div>
             {showAccounts && (
@@ -564,13 +642,13 @@ export function FirstRunWizard({
             >
               <Avatar shape={shape} color={color} size={104} state={busy ? "spawning" : "happy"} />
               <p className="mt-4 max-w-full truncate text-[17px] font-semibold text-fg">
-                {name.trim() || template.name}
+                {name.trim() || templateCopy.name}
               </p>
               <span
                 className="mt-1.5 inline-block max-w-full truncate rounded-full border border-line px-3 py-0.5 text-[11.5px] font-medium text-fg/90"
                 style={{ background: badgeTint }}
               >
-                {template.label}
+                {templateCopy.label}
               </span>
             </div>
 
@@ -578,32 +656,33 @@ export function FirstRunWizard({
             <div className="min-w-0 space-y-4">
               <div>
                 <label htmlFor="wizard-bot-name" className="block text-[12px] font-medium text-muted">
-                  Name
+                  {t("bots.edit.nameLabel")}
                 </label>
                 <input
                   id="wizard-bot-name"
-                  aria-label="Name your Bot"
+                  aria-label={t("bots.create.namePlaceholder")}
                   value={name}
                   maxLength={60}
                   onChange={(event) => { setName(event.target.value); setNamed(true); }}
                   onKeyDown={(event) => { if (event.key === "Enter") void create(); }}
                   className="mt-1.5 h-10 w-full rounded-xl border border-line-strong bg-elevated px-3.5 text-[14.5px] font-medium text-fg outline-none transition-colors focus:border-accent"
                 />
-                <p className="mt-1 text-[11.5px] text-muted">Short and friendly. It's how you'll @mention it.</p>
+                <p className="mt-1 text-[11.5px] text-muted">{t("setup.wizard.botNameHint")}</p>
               </div>
 
               <div>
-                <p className="text-[12px] font-medium text-muted">Shape</p>
-                <div className="mt-1.5 flex flex-wrap gap-2" role="radiogroup" aria-label="Shape">
+                <p className="text-[12px] font-medium text-muted">{t("bots.avatar.shape")}</p>
+                <div className="mt-1.5 flex flex-wrap gap-2" role="radiogroup" aria-label={t("bots.avatar.shape")}>
                   {WIZARD_SHAPES.map((option) => {
                     const selected = shape === option;
+                    const shapeKey = SHAPE_LABEL_KEYS[option];
                     return (
                       <button
                         key={option}
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        aria-label={option === "t3" ? "Shape: Threebot" : `Shape: ${option}`}
+                        aria-label={option === "t3" ? t("setup.wizard.shapeThreebotAria") : t("setup.wizard.shapeAria", { shape: shapeKey ? t(shapeKey) : option })}
                         onClick={() => setShape(option)}
                         className={clsx(
                           "grid size-10 place-items-center rounded-xl border transition-all",
@@ -621,19 +700,20 @@ export function FirstRunWizard({
 
               <div>
                 <p className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
-                  <span>Color</span>
-                  {shape === "t3" && <span className="font-normal text-muted/75">· room tint</span>}
+                  <span>{t("bots.avatar.color")}</span>
+                  {shape === "t3" && <span className="font-normal text-muted/75">{t("setup.wizard.roomTint")}</span>}
                 </p>
-                <div className="mt-1.5 flex flex-wrap gap-2" role="radiogroup" aria-label="Color">
+                <div className="mt-1.5 flex flex-wrap gap-2" role="radiogroup" aria-label={t("bots.avatar.color")}>
                   {WIZARD_COLORS.map((swatch) => {
                     const selected = color === swatch;
+                    const colorKey = COLOR_LABEL_KEYS[swatch];
                     return (
                       <button
                         key={swatch}
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        aria-label={`Color: ${swatch}`}
+                        aria-label={t("setup.wizard.colorAria", { color: colorKey ? t(colorKey) : swatch })}
                         onClick={() => setColor(swatch)}
                         className={clsx(
                           "size-6 rounded-full transition-transform",
@@ -647,8 +727,8 @@ export function FirstRunWizard({
               </div>
 
               <div>
-                <p className="text-[12px] font-medium text-muted">Helps with</p>
-                <div role="radiogroup" aria-label="Starter template" className="mt-1.5 flex flex-wrap gap-2">
+                <p className="text-[12px] font-medium text-muted">{t("setup.wizard.helpsWith")}</p>
+                <div role="radiogroup" aria-label={t("setup.wizard.starterTemplateAria")} className="mt-1.5 flex flex-wrap gap-2">
                   {STARTER_TEMPLATES.map((option) => {
                     const selected = templateId === option.id;
                     return (
@@ -667,7 +747,7 @@ export function FirstRunWizard({
                         )}
                       >
                         <span className="inline-block size-2 shrink-0 rounded-full" style={{ background: colorHex(option.color) }} aria-hidden="true" />
-                        <span>{option.name}</span>
+                        <span>{localizedTemplate(option, t).name}</span>
                       </button>
                     );
                   })}
@@ -675,19 +755,20 @@ export function FirstRunWizard({
               </div>
 
               <div>
-                <p className="text-[12px] font-medium text-muted">On its own, it should</p>
-                <div role="radiogroup" aria-label="Autonomy" className="mt-1.5 inline-flex max-w-full rounded-full border border-line bg-elevated/70 p-0.5">
+                <p className="text-[12px] font-medium text-muted">{t("setup.wizard.autonomyLabel")}</p>
+                <div role="radiogroup" aria-label={t("setup.wizard.autonomyAria")} className="mt-1.5 inline-flex max-w-full rounded-full border border-line bg-elevated/70 p-0.5">
                   {AUTONOMY_LEVELS.map((level) => {
                     const Icon = AUTONOMY_ICON[level.id];
                     const selected = autonomy === level.id;
+                    const title = t(AUTONOMY_KEYS[level.id].title);
                     return (
                       <button
                         key={level.id}
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        aria-label={level.title}
-                        title={level.title}
+                        aria-label={title}
+                        title={title}
                         data-autonomy={level.id}
                         onClick={() => setAutonomy(level.id)}
                         className={clsx(
@@ -696,13 +777,13 @@ export function FirstRunWizard({
                         )}
                       >
                         <Icon size={13} aria-hidden="true" />
-                        {level.short}
+                        {t(AUTONOMY_KEYS[level.id].short)}
                       </button>
                     );
                   })}
                 </div>
                 <p className="mt-1.5 text-[11.5px] leading-snug text-muted" data-autonomy-detail>
-                  {AUTONOMY_LEVELS.find((level) => level.id === autonomy)?.detail} Change it per Bot anytime.
+                  {t("setup.wizard.autonomyDetailSuffix", { detail: t(AUTONOMY_KEYS[autonomy].detail) })}
                 </p>
               </div>
             </div>
@@ -715,14 +796,14 @@ export function FirstRunWizard({
         <div className="flex items-center gap-2">
           {back && (
             <Pill variant="soft" className="h-9 gap-1.5 px-4" onClick={() => { setError(null); setStep(back); }}>
-              <ArrowLeft size={14} aria-hidden="true" />Back
+              <ArrowLeft size={14} aria-hidden="true" />{t("common.back")}
             </Pill>
           )}
-          <Pill variant="ghost" onClick={() => finish(null)}>Not now</Pill>
+          <Pill variant="ghost" onClick={() => finish(null)}>{t("cards.handoff.notNow")}</Pill>
         </div>
-        <Pill className="h-9 gap-1.5 px-5" aria-label="Create Bot" disabled={busy || !name.trim()} onClick={() => void create()}>
-          {busy ? "Creating…" : (
-            <>Create {name.trim() || "Bot"}<ArrowRight size={14} aria-hidden="true" /></>
+        <Pill className="h-9 gap-1.5 px-5" aria-label={t("bots.primary.createBot")} disabled={busy || !name.trim()} onClick={() => void create()}>
+          {busy ? t("setup.wizard.creating") : (
+            <>{t("setup.wizard.createNamedBot", { name: name.trim() || t("nav.commandPalette.kindBot") })}<ArrowRight size={14} aria-hidden="true" /></>
           )}
         </Pill>
       </div>
@@ -731,7 +812,7 @@ export function FirstRunWizard({
     body = (
       <>
         <p className="text-[14.5px] leading-relaxed text-muted" data-greeting>
-          {greeting(bot.name)}
+          {t("setup.wizard.greeting", { name: bot.name.trim() || t("setup.wizard.yourBot") })}
         </p>
 
         {/* Summary checklist */}
@@ -739,28 +820,28 @@ export function FirstRunWizard({
           <div className="flex items-center gap-3 px-4 py-2.5">
             <Check size={14} className="shrink-0 text-success" aria-hidden="true" />
             <span className="font-medium text-fg">T3 Code</span>
-            <span className="text-muted">Connected on this computer</span>
+            <span className="text-muted">{t("setup.wizard.connectedOnComputer")}</span>
           </div>
           <div className="flex items-center gap-3 px-4 py-2.5">
             <Check size={14} className={clsx("shrink-0", hasConnectedAccount ? "text-success" : "text-muted")} aria-hidden="true" />
-            <span className="font-medium text-fg">AI accounts</span>
+            <span className="font-medium text-fg">{t("setup.wizard.aiAccounts")}</span>
             <span className="text-muted">
               {hasConnectedAccount
-                ? `${readyCount} ${readyCount === 1 ? "account" : "accounts"} ready`
-                : "Skipped · add anytime in Settings"}
+                ? t("setup.wizard.accountsReady", { count: readyCount })
+                : t("setup.wizard.accountsSkipped")}
             </span>
           </div>
           <div className="flex items-center gap-3 px-4 py-2.5">
             <Check size={14} className="shrink-0 text-success" aria-hidden="true" />
             <span className="font-medium text-fg">{bot.name}</span>
-            <span className="text-muted">{template.label} · {AUTONOMY_SHORT[autonomy]}</span>
+            <span className="text-muted">{templateCopy.label} · {t(AUTONOMY_KEYS[autonomy].summary)}</span>
           </div>
         </div>
 
         {/* Starter prompts */}
-        <div className="space-y-2" aria-label="Starter prompts" role="group">
-          <p className="text-[12px] font-medium text-muted">Or kick off with a prompt</p>
-          {template.prompts.map((prompt) => (
+        <div className="space-y-2" aria-label={t("setup.wizard.starterPromptsAria")} role="group">
+          <p className="text-[12px] font-medium text-muted">{t("setup.wizard.starterPromptsTitle")}</p>
+          {templateCopy.prompts.map((prompt) => (
             <button
               key={prompt}
               type="button"
@@ -780,9 +861,9 @@ export function FirstRunWizard({
               <div data-wizard-stats className="px-4 py-3">
                 <div className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium text-fg">Share anonymous usage stats</p>
+                    <p className="font-medium text-fg">{t("settings.usageStats.shareTitle")}</p>
                     <p className="mt-0.5 text-[12px] leading-5 text-muted">
-                      {TELEMETRY_TRUST_LINE}{" "}
+                      {t("setup.wizard.telemetryTrustLine")}{" "}
                       <button
                         type="button"
                         data-wizard-stats-preview
@@ -790,13 +871,13 @@ export function FirstRunWizard({
                         className="underline underline-offset-2 hover:text-fg"
                         onClick={() => setShowPing((open) => !open)}
                       >
-                        {showPing ? "Hide payload" : "Preview payload"}
+                        {showPing ? t("setup.wizard.hidePayload") : t("setup.wizard.previewPayload")}
                       </button>
                       {" · "}
-                      <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-fg">Privacy details</a>
+                      <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-fg">{t("settings.usageStats.privacyDetails")}</a>
                     </p>
                   </div>
-                  <Switch checked={shareStats} onChange={setShareStats} label="Share anonymous usage stats" />
+                  <Switch checked={shareStats} onChange={setShareStats} label={t("settings.usageStats.shareTitle")} />
                 </div>
                 {showPing && <div className="mt-3"><NextPing /></div>}
               </div>
@@ -804,11 +885,11 @@ export function FirstRunWizard({
             {(!starDismissed || starred) && (
               <div data-wizard-star className="flex items-center gap-3 px-4 py-3">
                 <Star size={14} className="shrink-0 text-muted" aria-hidden="true" />
-                <p className="min-w-0 flex-1 text-muted">Enjoying Threebot? Star us on GitHub.</p>
+                <p className="min-w-0 flex-1 text-muted">{t("setup.wizard.starAsk")}</p>
                 {starred
-                  ? <span role="status" className="shrink-0 text-[12.5px] font-medium text-success">Thanks!</span>
+                  ? <span role="status" className="shrink-0 text-[12.5px] font-medium text-success">{t("setup.wizard.starThanks")}</span>
                   : <a href={STAR_URL} target="_blank" rel="noopener noreferrer" onClick={star} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-pill-soft px-2.5 text-[12.5px] font-medium text-fg hover:bg-active">
-                    <Star size={13} aria-hidden="true" />Star on GitHub
+                    <Star size={13} aria-hidden="true" />{t("setup.wizard.starOnGithub")}
                   </a>}
               </div>
             )}
@@ -818,9 +899,9 @@ export function FirstRunWizard({
     );
     footer = (
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-[12px] text-muted">Guided setup is always available from Home.</span>
+        <span className="text-[12px] text-muted">{t("setup.wizard.celebrateNote")}</span>
         <Pill className="h-9 gap-1.5 px-5" onClick={() => finish(bot)}>
-          Say hi to {bot.name}
+          {t("setup.wizard.sayHiTo", { name: bot.name })}
           <MessageCircle size={14} aria-hidden="true" />
         </Pill>
       </div>
@@ -831,7 +912,7 @@ export function FirstRunWizard({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Welcome to Threebot"
+      aria-label={t("setup.wizard.dialogAria")}
       data-step={step ?? "checking"}
       data-accent={tinted ? accentHex : undefined}
       className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-app text-fg lg:flex-row"
@@ -845,15 +926,15 @@ export function FirstRunWizard({
         </div>
 
         <div className="mt-7">
-          <h2 className="text-[22px] font-semibold tracking-tight text-fg">Set up Threebot</h2>
-          <p className="mt-1 text-[13px] text-muted">Takes a minute. Every step can wait.</p>
+          <h2 className="text-[22px] font-semibold tracking-tight text-fg">{t("setup.title")}</h2>
+          <p className="mt-1 text-[13px] text-muted">{t("setup.wizard.railSubtitle")}</p>
         </div>
 
-        <ol className="mt-7 space-y-1.5" aria-label="Setup steps">
+        <ol className="mt-7 space-y-1.5" aria-label={t("setup.wizard.stepsAria")}>
           {steps.map((item, idx) => {
             const active = item === step;
             const completed = currentIndex > idx || (item === "celebrate" && Boolean(bot));
-            const sub = railSubtitle(item, idx);
+            const sub = railSubtitle(item);
             return (
               <li
                 key={item}
@@ -877,7 +958,7 @@ export function FirstRunWizard({
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className={clsx("text-[13.5px] leading-snug", active ? "font-medium text-fg" : completed ? "font-medium text-fg/90" : "text-muted")}>
-                    {RAIL_LABELS[item]}
+                    {t(RAIL_LABEL_KEYS[item])}
                   </p>
                   {sub && (
                     <p className={clsx("mt-0.5 truncate text-[11.5px]", sub.ok ? "text-success" : "text-muted")}>
@@ -896,8 +977,8 @@ export function FirstRunWizard({
             onClick={() => finish(step === "celebrate" ? bot : null)}
             className="text-start transition-opacity hover:opacity-80"
           >
-            <span className="block text-[13px] font-medium text-fg">Skip setup for now</span>
-            <span className="mt-0.5 block text-[12px] text-muted">Finish it later from Home or Settings.</span>
+            <span className="block text-[13px] font-medium text-fg">{t("setup.wizard.skipTitle")}</span>
+            <span className="mt-0.5 block text-[12px] text-muted">{t("setup.wizard.skipSubtitle")}</span>
           </button>
         </div>
       </aside>
@@ -930,7 +1011,7 @@ export function FirstRunWizard({
                     <div key={`${member.shape}-${member.color}`} className="relative flex flex-col items-center">
                       {replaceCenter && (
                         <span className="mb-1.5 max-w-[120px] truncate rounded-full bg-[color-mix(in_srgb,var(--success,#3fa45b)_22%,var(--bg-elevated))] px-2 py-0.5 text-[10px] font-semibold tracking-wider text-success uppercase">
-                          NEW · {bot.name}
+                          {t("setup.wizard.newCrewBadge", { name: bot.name })}
                         </span>
                       )}
                       <Avatar
@@ -950,7 +1031,7 @@ export function FirstRunWizard({
               <div className="flex items-center gap-2.5">
                 {position && (
                   <p className="font-mono text-[11px] font-medium tracking-[0.14em] text-muted uppercase" data-position>
-                    Step {position.index} of {position.total}
+                    {t("cards.question.stepProgress", { current: position.index, total: position.total })}
                   </p>
                 )}
                 {position && (
@@ -972,13 +1053,13 @@ export function FirstRunWizard({
                     onClick={() => finish(null)}
                     className="ms-auto text-[12.5px] font-medium text-muted transition-colors hover:text-fg"
                   >
-                    Not now
+                    {t("cards.handoff.notNow")}
                   </button>
                 )}
               </div>
 
               <h1 className="text-[26px] leading-tight font-semibold tracking-tight text-fg">
-                {step ? WIZARD_STEP_TITLES[step] : "Welcome"}
+                {step ? t(STEP_TITLE_KEYS[step]) : t("setup.wizard.stepTitle.welcome")}
               </h1>
 
               {body}

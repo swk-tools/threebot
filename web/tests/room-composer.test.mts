@@ -36,7 +36,9 @@ const bundle = await buildOnce({
       export { RoomComposer } from ${JSON.stringify(roomView)};
       export { useApp } from ${JSON.stringify(`${src}store.ts`)};
       export { t3 } from ${JSON.stringify(`${src}lib/t3.ts`)};
-      export { readRoomDraft } from ${JSON.stringify(`${src}lib/roomDrafts.ts`)};` : undefined,
+      export { readRoomDraft } from ${JSON.stringify(`${src}lib/roomDrafts.ts`)};
+      export { I18nProvider } from ${JSON.stringify(`${src}i18n/index.tsx`)};
+      export { catalog as es } from ${JSON.stringify(fileURLToPath(new URL("../../shared/i18n/locales/es.mts", import.meta.url)))};` : undefined,
     transform: (code, id) => isModule(id, roomView) ? { code: `${code}\nexport { RoomComposer };`, map: null } : undefined,
   }],
   ssr: { noExternal: true }, build: { ssr: "virtual:room-composer", write: false },
@@ -276,4 +278,28 @@ test("unmounting releases ready and uploading attachment previews", async () => 
   assert.deepEqual(revoked, ["blob:unmount-1", "blob:unmount-2", "blob:unmount-3"]);
   await finishUpload(1);
   assert.deepEqual(revoked, ["blob:unmount-1", "blob:unmount-2", "blob:unmount-3", "blob:unmount-4"]);
+});
+
+test("clicking a translated everyone mention chip removes the canonical @everyone or @all token", async () => {
+  await runtime.act(async () => root.render(runtime.createElement(
+    runtime.I18nProvider,
+    { initialLocale: "es", loaders: { es: async () => runtime.es }, persist: false, syncDocument: false },
+    runtime.createElement(runtime.RoomComposer, props),
+  )));
+  await runtime.act(async () => {});
+
+  await type("@everyone Please review");
+  const everyoneChip = host.querySelector('button[aria-label="Quitar @Todos"]');
+  assert.ok(everyoneChip, "expected Spanish recipient chip for @everyone");
+  assert.equal(everyoneChip.textContent.trim(), "Todos");
+  await click(everyoneChip);
+  assert.equal(textarea().value, "Please review");
+  assert.equal(host.querySelector('button[aria-label="Quitar @Todos"]'), null);
+
+  await type("@all Please review");
+  const allChip = host.querySelector('button[aria-label="Quitar @Todos"]');
+  assert.ok(allChip, "expected Spanish recipient chip for @all");
+  await click(allChip);
+  assert.equal(textarea().value, "Please review");
+  assert.equal(host.querySelector('button[aria-label="Quitar @Todos"]'), null);
 });

@@ -4,7 +4,7 @@ import { Check, Copy, X } from "lucide-react";
 import { api, type InstallKind, type ReleaseInfo, type SystemInfo, type UpdateNotice } from "../lib/api";
 import { timeAgo } from "../lib/projects";
 import { copyText } from "../lib/t3";
-import { useT } from "../i18n";
+import { useFormat, useT } from "../i18n";
 import { openDialog, toast, useApp } from "../store";
 import { ReleaseNotesView } from "./ReleaseNotes";
 import { ReportBugLink } from "./FeedbackCard";
@@ -176,6 +176,7 @@ async function runUpdate(onStarted: (version: string, statusMessage?: string) =>
  * Anchored above the button on a wide screen; a sheet along the bottom on a phone.
  */
 export function UpdatePopover({ anchor, release, onClose }: { anchor: HTMLElement; release: ReleaseInfo; onClose: () => void }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<React.CSSProperties>({ visibility: "hidden" });
   const [updating, setUpdating] = useState(false);
@@ -204,19 +205,19 @@ export function UpdatePopover({ anchor, release, onClose }: { anchor: HTMLElemen
     try { const failed = await runUpdate(() => setUpdating(true), controller.signal); if (failed && !controller.signal.aborted) { setUpdating(false); setError(failed); } }
     catch (e) { if (!controller.signal.aborted) { setUpdating(false); setError(message(e)); } }
   };
-  return createPortal(<div ref={ref} role="dialog" aria-label={`Update to v${release.version}`} tabIndex={-1}
+  return createPortal(<div ref={ref} role="dialog" aria-label={t("settings.updates.aboutVersion", { version: release.version })} tabIndex={-1}
     className="update-popover pop-in fixed z-[60] flex flex-col overflow-hidden rounded-2xl border border-line bg-elevated text-fg shadow-[var(--shadow-pop)] outline-none" style={place}>
     <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-      <span className="min-w-0 flex-1 text-[14px] font-medium">Update available</span>
-      <IconButton onClick={onClose} aria-label="Close" className="-me-1.5 size-7"><X size={15} /></IconButton>
+      <span className="min-w-0 flex-1 text-[14px] font-medium">{t("settings.updates.updateAvailableTitle")}</span>
+      <IconButton onClick={onClose} aria-label={t("common.close")} className="-me-1.5 size-7"><X size={15} /></IconButton>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
       <ReleaseNotesView release={release} />
     </div>
     <div className="flex items-center gap-2 border-t border-line px-4 py-3">
       {error ? <p role="alert" className="min-w-0 flex-1 text-[12.5px] text-danger">{error}</p>
-        : <p className="min-w-0 flex-1 text-[12.5px] text-muted">{updating ? "Updating. Threebot restarts and this page reloads." : "Threebot restarts to update. Your Bots keep their work."}</p>}
-      {updating ? <Spinner /> : <Pill onClick={() => void update()}>Update</Pill>}
+        : <p className="min-w-0 flex-1 text-[12.5px] text-muted">{updating ? t("settings.updates.popoverUpdating") : t("settings.updates.restartNote")}</p>}
+      {updating ? <Spinner /> : <Pill onClick={() => void update()}>{t("settings.updates.updateButton")}</Pill>}
     </div>
   </div>, document.body);
 }
@@ -224,6 +225,7 @@ export function UpdatePopover({ anchor, release, onClose }: { anchor: HTMLElemen
 /** Settings → Updates: managed runtime self-update, verified Windows installer update, or source checkout command. */
 export function UpdatesPane({ t3 }: { t3: React.ReactNode }) {
   const t = useT();
+  const format = useFormat();
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
@@ -368,7 +370,7 @@ export function UpdatesPane({ t3 }: { t3: React.ReactNode }) {
     <Group>
       <Row title={<span className="inline-flex flex-wrap items-center gap-2"><span>Threebot</span><NightlyBadge version={info?.version} channel={channel} /></span>} desc={desc}>
         {updating || startingUpdate ? <Spinner /> : <span className="flex shrink-0 items-center gap-3">
-          {info?.checkedAt && <span className="text-[12.5px] text-muted">{t("settings.updates.lastChecked", { when: timeAgo(info.checkedAt) })}</span>}
+          {info?.checkedAt && <span className="text-[12.5px] text-muted">{t("settings.updates.lastChecked", { when: timeAgo(info.checkedAt, Date.now(), t, format) })}</span>}
           {info?.updateAvailable && canUpdate && latest
             ? <Pill onClick={() => void update()}>{isWindowsInstaller ? t("nav.updateToVersion", { version: latest.version }) : t("settings.updates.updateButton")}</Pill>
             : <Pill variant="soft" disabled={checking} onClick={() => void check(true)}>{checking ? t("common.checking") : t("settings.updates.checkNow")}</Pill>}

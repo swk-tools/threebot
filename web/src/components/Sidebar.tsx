@@ -451,7 +451,7 @@ function ProjectsRow({ large, current, short = false }: { large: boolean; curren
   return (
     <button onClick={() => openProjects()} aria-current={current ? "page" : undefined} className={clsx("projects-nav flex w-full min-w-0 items-center gap-3 rounded-[10px] px-2 text-left transition-colors", large ? "py-[9px]" : "py-[7px]", current ? "bg-active" : "hover:bg-hover")}>
       <span className={clsx("grid shrink-0 place-items-center rounded-[12px] border border-line text-muted", large ? "size-11" : "size-9")}><FolderKanban size={large ? 20 : 17} /></span>
-      <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] leading-5">{t("nav.projects")}</span><span className="block truncate text-[12.5px] leading-[18px] text-muted">{open === null ? short ? t("nav.projectsShortDesc") : t("nav.projectsDesc") : open ? `${open}${short ? "" : " open"} to-do${open === 1 ? "" : "s"}` : t("nav.projectsOpenTodos", { count: 0 })}</span></span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] leading-5">{t("nav.projects")}</span><span className="block truncate text-[12.5px] leading-[18px] text-muted">{open === null ? (short ? t("nav.projectsShortDesc") : t("nav.projectsDesc")) : open ? (short ? `${open}` : t("projects.openTodosCount", { count: open })) : t("nav.projectsOpenTodos", { count: 0 })}</span></span>
     </button>
   );
 }
