@@ -4,6 +4,7 @@ import "./index.css";
 import App from "./App";
 import { I18nProvider } from "./i18n";
 import "./threebot.css";
+import "./styles/theme-grokbot.css";
 import { applyCorners } from "./lib/corners";
 import { keepFullscreen } from "./lib/fullscreen";
 import { trackAppViewport } from "./lib/appViewport";

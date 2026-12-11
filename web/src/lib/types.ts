@@ -1,4 +1,5 @@
 import type { AvatarMaterialName } from "../../../shared/avatar-material.mts";
+import type { BuiltinPaletteId } from "../../../shared/theme-preferences.mts";
 
 export type DetailsTab = "details" | "instructions" | "library" | "computer" | "memory";
 
@@ -87,7 +88,7 @@ export type GithubFeedbackMode = "ask" | "background" | "off";
 export type Settings = {
   userName: string;
   theme: "system" | "light" | "dark";
-  palette: "amoled" | "graphite" | "midnight" | "t3" | "t3-chat" | "grove" | "ocean" | "ember" | "iris";
+  palette: BuiltinPaletteId;
   accent: "bot" | "black";
   locale?: string;
   timezone: string;

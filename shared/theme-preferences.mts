@@ -1,7 +1,7 @@
 // Shared theme, typography, and custom CSS preferences schema.
 // Used by both the gateway (server/) and the browser app (web/), and strict TS 7.1 (tsrs) compatible.
 
-export const THEME_SOURCES = ["builtin", "vscode", "openvsx", "t3-sync"] as const;
+export const THEME_SOURCES = ["builtin", "vscode", "openvsx", "t3-sync", "custom"] as const;
 export type ThemeSource = (typeof THEME_SOURCES)[number];
 
 export const THEME_APPEARANCES = ["light", "dark", "system"] as const;
@@ -10,9 +10,16 @@ export type ThemeAppearance = (typeof THEME_APPEARANCES)[number];
 export const THEME_DENSITIES = ["compact", "comfortable"] as const;
 export type ThemeDensity = (typeof THEME_DENSITIES)[number];
 
+export const IMPORTED_THEME_UI_STYLES = ["default", "grokbot"] as const;
+export type ImportedThemeUiStyle = (typeof IMPORTED_THEME_UI_STYLES)[number];
+
+export const THEME_UI_STYLES = ["auto", "default", "grokbot"] as const;
+export type ThemeUiStyle = (typeof THEME_UI_STYLES)[number];
+
 export const BUILTIN_PALETTE_IDS = [
   "amoled",
   "graphite",
+  "grokbot",
   "midnight",
   "t3",
   "t3-chat",
@@ -41,19 +48,43 @@ export type ShikiTokenColor = {
 /** CSS custom properties mapped to Threebot's token surface. Keys must start with `--`. */
 export type ThreebotCssVariables = Record<string, string>;
 
+/** Per-appearance CSS variable maps for adaptive custom themes supporting both light and dark modes. */
+export type ThemeModeVariables = {
+  light?: ThreebotCssVariables;
+  dark?: ThreebotCssVariables;
+};
+
 export type ImportedTheme = {
   id: string;
   name: string;
   type: ThemePolarity;
-  source?: "vscode" | "openvsx";
+  source?: "vscode" | "openvsx" | "custom";
   extensionId?: string;
   version?: string;
+  description?: string;
+  author?: string;
+  /** Optional structural chrome/surface style preset applied with this theme. */
+  uiStyle?: ImportedThemeUiStyle;
   cssVariables: ThreebotCssVariables;
+  /** Optional light & dark variable maps; when both are supplied, the theme adapts to System / Light / Dark. */
+  modes?: ThemeModeVariables;
+  /** Optional theme-bundled CSS overrides (sanitized identically to user Custom CSS, <= 100 KB). */
+  customCss?: string;
   tokenColors: ShikiTokenColor[];
+  lightTokenColors?: ShikiTokenColor[];
+  darkTokenColors?: ShikiTokenColor[];
   editorBackground?: string;
   editorForeground?: string;
   importedAt?: string;
 };
+
+/** True when an imported/custom theme provides both light and dark variable sets. */
+export function isAdaptiveImportedTheme(theme: Pick<ImportedTheme, "modes"> | null | undefined): boolean {
+  if (!theme?.modes) return false;
+  const hasLight = Boolean(theme.modes.light && Object.keys(theme.modes.light).length > 0);
+  const hasDark = Boolean(theme.modes.dark && Object.keys(theme.modes.dark).length > 0);
+  return hasLight && hasDark;
+}
 
 export type ThemeTypography = {
   /** 12-20 px base UI text size. */
@@ -75,6 +106,7 @@ export type ThemePreferences = {
   customCss: string;
   typography: ThemeTypography;
   density: ThemeDensity;
+  uiStyle: ThemeUiStyle;
   perBotAccentTint: boolean;
   matchT3Theme: boolean;
 };
@@ -132,6 +164,7 @@ export const DEFAULT_THEME_PREFERENCES: Readonly<ThemePreferences> = Object.free
   customCss: "",
   typography: DEFAULT_THEME_TYPOGRAPHY,
   density: "comfortable",
+  uiStyle: "auto",
   perBotAccentTint: false,
   matchT3Theme: false,
 });
@@ -165,7 +198,7 @@ export function sanitizeFontFamily(value: unknown, fallback: string): string {
 }
 
 const SAFE_CSS_VAR_NAME = /^--[a-z0-9-]+$/i;
-const SAFE_CSS_VAR_VALUE = /^[^;{}\r\n\0<>]{1,180}$/;
+const SAFE_CSS_VAR_VALUE = /^[^;{}\r\n\0<>]{1,320}$/;
 
 export function isSafeCssVariable(key: string, value: string): boolean {
   if (!SAFE_CSS_VAR_NAME.test(key)) return false;
@@ -218,6 +251,17 @@ export function normalizeShikiTokenColors(value: unknown): ShikiTokenColor[] {
 
 const SAFE_THEME_ID = /^[a-z0-9][a-z0-9._:/-]{0,127}$/i;
 
+function normalizeCssVariableMap(value: unknown): ThreebotCssVariables {
+  const out: ThreebotCssVariables = {};
+  if (!isRecord(value)) return out;
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === "string" && isSafeCssVariable(k, v.trim())) {
+      out[k] = v.trim();
+    }
+  }
+  return out;
+}
+
 export function normalizeImportedTheme(value: unknown): ImportedTheme | null {
   if (!isRecord(value)) return null;
   const id = typeof value.id === "string" ? value.id.trim() : "";
@@ -225,14 +269,7 @@ export function normalizeImportedTheme(value: unknown): ImportedTheme | null {
   const type = value.type === "light" || value.type === "dark" ? value.type : null;
   if (!id || !SAFE_THEME_ID.test(id) || !name || name.length > 160 || !type) return null;
 
-  const cssVariables: ThreebotCssVariables = {};
-  if (isRecord(value.cssVariables)) {
-    for (const [k, v] of Object.entries(value.cssVariables)) {
-      if (typeof v === "string" && isSafeCssVariable(k, v.trim())) {
-        cssVariables[k] = v.trim();
-      }
-    }
-  }
+  const cssVariables = normalizeCssVariableMap(value.cssVariables);
 
   const theme: ImportedTheme = {
     id,
@@ -242,7 +279,39 @@ export function normalizeImportedTheme(value: unknown): ImportedTheme | null {
     tokenColors: normalizeShikiTokenColors(value.tokenColors),
   };
 
-  if (value.source === "vscode" || value.source === "openvsx") theme.source = value.source;
+  if (value.source === "vscode" || value.source === "openvsx" || value.source === "custom") {
+    theme.source = value.source;
+  }
+  if (isOneOf(value.uiStyle, IMPORTED_THEME_UI_STYLES)) {
+    theme.uiStyle = value.uiStyle;
+  }
+  if (isRecord(value.modes)) {
+    const light = normalizeCssVariableMap(value.modes.light);
+    const dark = normalizeCssVariableMap(value.modes.dark);
+    if (Object.keys(light).length > 0 || Object.keys(dark).length > 0) {
+      theme.modes = {
+        ...(Object.keys(light).length > 0 ? { light } : {}),
+        ...(Object.keys(dark).length > 0 ? { dark } : {}),
+      };
+    }
+  }
+  if (typeof value.customCss === "string" && value.customCss.trim().length > 0 && utf8ByteLength(value.customCss) <= CUSTOM_CSS_MAX_BYTES) {
+    theme.customCss = value.customCss;
+  }
+  if (Array.isArray(value.lightTokenColors)) {
+    const lightTokens = normalizeShikiTokenColors(value.lightTokenColors);
+    if (lightTokens.length > 0) theme.lightTokenColors = lightTokens;
+  }
+  if (Array.isArray(value.darkTokenColors)) {
+    const darkTokens = normalizeShikiTokenColors(value.darkTokenColors);
+    if (darkTokens.length > 0) theme.darkTokenColors = darkTokens;
+  }
+  if (typeof value.description === "string" && value.description.trim().length > 0 && value.description.length <= 280) {
+    theme.description = value.description.trim();
+  }
+  if (typeof value.author === "string" && value.author.trim().length > 0 && value.author.length <= 120) {
+    theme.author = value.author.trim();
+  }
   if (typeof value.extensionId === "string" && value.extensionId.trim().length > 0 && value.extensionId.length <= 160) {
     theme.extensionId = value.extensionId.trim();
   }
@@ -315,6 +384,9 @@ export function normalizeThemePreferences(input: unknown): ThemePreferences {
   const density: ThemeDensity = isOneOf(input.density, THEME_DENSITIES)
     ? input.density
     : DEFAULT_THEME_PREFERENCES.density;
+  const uiStyle: ThemeUiStyle = isOneOf(input.uiStyle, THEME_UI_STYLES)
+    ? input.uiStyle
+    : DEFAULT_THEME_PREFERENCES.uiStyle;
 
   const seenIds = new Set<string>();
   const importedThemes: ImportedTheme[] = [];
@@ -347,6 +419,7 @@ export function normalizeThemePreferences(input: unknown): ThemePreferences {
     customCss,
     typography: normalizeTypography(input.typography),
     density,
+    uiStyle,
     perBotAccentTint: typeof input.perBotAccentTint === "boolean"
       ? input.perBotAccentTint
       : DEFAULT_THEME_PREFERENCES.perBotAccentTint,
@@ -412,6 +485,13 @@ export function patchThemePreferences(current: unknown, patch: unknown): ThemePr
     next.density = patch.density;
   }
 
+  if ("uiStyle" in patch) {
+    if (!isOneOf(patch.uiStyle, THEME_UI_STYLES)) {
+      throw badRequest(`uiStyle must be one of ${THEME_UI_STYLES.join(", ")}`);
+    }
+    next.uiStyle = patch.uiStyle;
+  }
+
   if ("perBotAccentTint" in patch) {
     if (typeof patch.perBotAccentTint !== "boolean") throw badRequest("perBotAccentTint must be true or false");
     next.perBotAccentTint = patch.perBotAccentTint;
@@ -466,6 +546,9 @@ export function patchThemePreferences(current: unknown, patch: unknown): ThemePr
     const seen = new Set<string>();
     const normalizedThemes: ImportedTheme[] = [];
     for (const item of patch.importedThemes) {
+      if (isRecord(item) && typeof item.customCss === "string" && utf8ByteLength(item.customCss) > CUSTOM_CSS_MAX_BYTES) {
+        throw badRequest(`imported theme customCss exceeds the ${CUSTOM_CSS_MAX_BYTES} byte (100 KB) limit`);
+      }
       const normalized = normalizeImportedTheme(item);
       if (!normalized) throw badRequest("Invalid imported theme entry");
       if (seen.has(normalized.id)) throw badRequest(`Duplicate imported theme id: ${normalized.id}`);
