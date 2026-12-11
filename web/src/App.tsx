@@ -24,6 +24,7 @@ import { runBackGuard } from "./lib/backGuard";
 import "./home-avatar.css";
 import { DEFAULT_PALETTE } from "./lib/themes";
 import { resolveThemePreferences, watchThemePreferences } from "./lib/themeEngine";
+import { useGrokBotUi } from "./lib/useUiStyle";
 import { globalShortcutsActive } from "./lib/shortcuts";
 import { readStoredLocale, useLocale } from "./i18n";
 import { WhatsNewDialog, whatsNewOnLaunch, writeLastSeenVersion } from "./components/WhatsNewDialog";
@@ -254,6 +255,7 @@ function Shell() {
   // A thread on a machine Threebot reaches only through T3's link reads over the gateway.
   const remoteLinked = useApp((s) => { const route = machineOf(activeThreadId, s.machines)?.route; return route === "linked" || route === "none"; });
   const narrow = useNarrow();
+  const grokBotUi = useGrokBotUi();
   useNavigationHistory(narrow);
   const shell = useEdgeNavigation(narrow);
 
@@ -284,7 +286,7 @@ function Shell() {
       {/* On a phone the list stays mounted under an open screen, for the back swipe to reveal. */}
       <div className={narrow && (bot || page || showSetup) ? "edge-underlay" : "contents"}><Sidebar wide={narrow} quiet={wizardOpen} /></div>
       {!narrow && !sidebarCompact && <ColumnDivider column="sidebar" />}
-      <main className={narrow ? bot || page || showSetup ? "flex min-w-0 flex-1 overflow-hidden" : "hidden" : "flex min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-t border-l border-line"}>
+      <main className={narrow ? bot || page || showSetup ? "flex min-w-0 flex-1 overflow-hidden" : "hidden" : grokBotUi ? "flex min-w-0 flex-1 overflow-hidden" : "flex min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-t border-l border-line"}>
         <Suspense fallback={<div className="grid flex-1 place-items-center bg-chat text-muted"><Spinner size={18} /></div>}>
           {showSetup ? (
             <ErrorBoundary key="setup"><SetupExperience onSkip={() => useApp.setState({ setupFlowActive: false })} /></ErrorBoundary>
