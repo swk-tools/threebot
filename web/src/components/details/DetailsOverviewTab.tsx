@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { ArrowRightLeft, Brain, ChevronRight, Clock, FileText, Folder, Library as LibraryIcon, Monitor, Sparkles } from "lucide-react";
 import { api } from "../../lib/api";
-import { ModelPicker } from "../ModelPicker";
+import { QuickModelPicker } from "../QuickModelPicker";
 import { CodingWorkRows } from "../MachinesPane";
 import { BotExportDialog } from "../BotArchive";
 import { BotMcpSection } from "../McpServers";
@@ -113,7 +113,7 @@ function ModelSection({ bot, threadId }: { bot: Bot; threadId: string | null }) 
   const change = (selection: ModelSelection) => (threadId && threadId !== bot.mainThreadId
     ? t3.dispatch({ type: "thread.model-selection.set", threadId, modelSelection: selection })
     : setBotModel(bot.slug, selection)).catch((error: unknown) => toast(error instanceof Error ? error.message : t("bots.details.changeModelError")));
-  return <div className="details-model"><DetailsSection title={t("bots.details.modelTitle")}><div className="flex min-h-11 items-center rounded-2xl bg-card px-2.5 py-1.5"><ModelPicker value={model} onChange={change} /></div></DetailsSection></div>;
+  return <div className="details-model"><DetailsSection title={t("bots.details.modelTitle")}><div className="flex min-h-11 items-center rounded-2xl bg-card px-2.5 py-1.5"><QuickModelPicker value={model} onModel={change} /></div></DetailsSection></div>;
 }
 
 /** Which machine hosts this Bot right now, plus native T3 ThreadHandoff ("Move to machine…"). */

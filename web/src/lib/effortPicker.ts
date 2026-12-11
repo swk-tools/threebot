@@ -1,5 +1,4 @@
-// The composer's one-click model picker: which option is a model's effort, the selection a click on an
-// effort bar makes, and the permission steps the permissions slider moves between.
+// The one-click model picker: which option is a model's effort, and the selection a click on an effort bar makes.
 import { getSelectedTraits, REASONING_SELECT_DESCRIPTOR_IDS, selectionForModel, type BooleanDescriptor, type SelectDescriptor } from "./modelTraits.ts";
 import type { ModelSelection, ProviderModel, ProviderOptionSelection } from "./types";
 
@@ -50,20 +49,6 @@ export function selectionWithEffort(
 /** The same selection with one option replaced (or added). */
 export function withOption(selection: ModelSelection, id: string, value: string | boolean): ModelSelection {
   return { ...selection, options: [...(selection.options ?? []).filter((o) => o.id !== id), { id, value }] };
-}
-
-export type PermissionMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
-
-/** Least to most access: the order the permissions slider runs in. */
-export const PERMISSION_STEPS: ReadonlyArray<{ mode: PermissionMode; label: string; description: string }> = [
-  { mode: "approval-required", label: "Supervised", description: "Ask before commands and file changes." },
-  { mode: "auto-accept-edits", label: "Auto-accept edits", description: "Allow file edits. Ask before other actions." },
-  { mode: "auto", label: "Auto", description: "Supported providers approve routine actions; others still ask." },
-  { mode: "full-access", label: "Full access", description: "Allow commands and edits without prompts." },
-];
-
-export function permissionIndex(mode: string | null | undefined): number {
-  return PERMISSION_STEPS.findIndex((step) => step.mode === mode);
 }
 
 /** A hue from indigo (least) through violet to orange (most) for a slider at `index` of `count` stops. */

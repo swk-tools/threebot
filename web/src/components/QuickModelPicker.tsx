@@ -1,56 +1,24 @@
-// The composer's model picker: pick a model and its effort in one click (hover a model, click an
-// effort bar), set effort and permissions on sliders, and toggle Fast, all without leaving the chat.
+// The model selector in a Bot's details: pick a model and its effort in one click (hover a model, click an
+// effort bar), set effort on a slider, and toggle Fast, with every other option under "All options".
 import clsx from "clsx";
-import { ChevronUp, Lock, Search, Pencil, ShieldCheck, SlidersHorizontal, Sparkles, Star, Zap, type LucideIcon } from "lucide-react";
+import { ChevronRight, Search, SlidersHorizontal, Star, Zap } from "lucide-react";
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import {
-  effortDescriptor,
-  effortIndex,
-  fastSwitch,
-  PERMISSION_STEPS,
-  permissionIndex,
-  selectionWithEffort,
-  sliderHue,
-  withOption,
-  type PermissionMode,
-} from "../lib/effortPicker";
+import { effortDescriptor, effortIndex, fastSwitch, selectionWithEffort, sliderHue, withOption } from "../lib/effortPicker";
 import { getDisplayModelName, getTriggerDisplayModelName } from "../lib/modelTraits";
 import type { ModelSelection, Provider, ProviderModel } from "../lib/types";
+import { useMobileChat } from "../lib/useMobileChat";
 import { useApp } from "../store";
-import { listModelItems, ModelPicker, readFavoriteKeys, writeFavoriteKeys } from "./ModelPicker";
+import { listModelItems, ModelLabel, ModelPicker, readFavoriteKeys, writeFavoriteKeys } from "./ModelPicker";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
-const PERMISSION_ICONS: Record<PermissionMode, LucideIcon> = {
-  "approval-required": Lock,
-  "auto-accept-edits": Pencil,
-  auto: ShieldCheck,
-  "full-access": Sparkles,
-};
-
-/** Supervised reads as safe (green); full access as a warning. */
-function permissionTint(mode: PermissionMode): string | undefined {
-  return mode === "approval-required" ? "text-emerald-500" : mode === "auto" ? "text-violet-400" : mode === "full-access" ? "text-amber-500" : undefined;
-}
-
-export function ComposerModelPicker({ value, onModel, runtimeMode, onRuntimeMode, mobile, disabled }: {
+export function QuickModelPicker({ value, onModel }: {
   value: ModelSelection | null;
   onModel: (selection: ModelSelection) => void;
-  /** The thread's permission mode; the permissions control is hidden without one. */
-  runtimeMode: string | null;
-  onRuntimeMode: (mode: PermissionMode) => void;
-  mobile: boolean;
-  disabled?: boolean;
 }) {
   const providers = useApp((s) => s.providers);
-  const [open, setOpen] = useState<false | "models" | "permissions">(false);
-  const provider = providers.find((p) => p.instanceId === value?.instanceId);
-  const model = provider?.models.find((m) => m.slug === value?.model);
-  const effort = effortDescriptor(model, value?.options);
-  const effortLabel = effort?.options[effortIndex(effort)]?.label;
-  const fast = fastSwitch(model, value?.options)?.on === true;
-  const permission = PERMISSION_STEPS[permissionIndex(runtimeMode)];
-  const PermissionIcon = permission ? PERMISSION_ICONS[permission.mode] : Lock;
-  // Closing returns focus to the chip that opened the popover, so keyboard users don't land on the page.
+  const mobile = useMobileChat();
+  const [open, setOpen] = useState(false);
+  // Closing returns focus to the trigger, so keyboard users don't land on the page.
   const opener = useRef<HTMLButtonElement | null>(null);
   const close = () => { setOpen(false); opener.current?.focus({ preventScroll: true }); };
 
@@ -63,61 +31,23 @@ export function ComposerModelPicker({ value, onModel, runtimeMode, onRuntimeMode
   }, [open]);
 
   return (
-    <div className="composer-model-bar relative flex min-w-0 items-center gap-1 px-1.5 pb-1.5">
-      <button
-        type="button"
-        disabled={disabled}
-        aria-haspopup="dialog"
-        aria-expanded={open === "models"}
-        onClick={(event) => { opener.current = event.currentTarget; setOpen((current) => current === "models" ? false : "models"); }}
-        className="flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
-      >
-        {provider && <ProviderInstanceIcon driver={provider.driver} displayName={provider.displayName} className="size-3.5 shrink-0" iconClassName="size-3.5" />}
-        <span className="truncate font-medium text-fg">{model ? getTriggerDisplayModelName(model, provider?.driver) : value?.model || "Choose a model"}</span>
-        {effortLabel && <span className="shrink-0">{effortLabel}</span>}
-        {fast && <Zap size={12} aria-label="Fast" className="shrink-0 fill-amber-400 text-amber-400" />}
-        <ChevronUp size={13} aria-hidden="true" className="shrink-0" />
+    <div className="relative w-full min-w-0">
+      <button ref={opener} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        <ModelLabel value={value} />
+        <ChevronRight size={15} className="go" />
       </button>
-      {permission && (
-        <button
-          type="button"
-          disabled={disabled}
-          aria-haspopup="dialog"
-          aria-expanded={open === "permissions"}
-          onClick={(event) => { opener.current = event.currentTarget; setOpen((current) => current === "permissions" ? false : "permissions"); }}
-          className="ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-[12px] text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
-        >
-          <PermissionIcon size={13} aria-hidden="true" className={permissionTint(permission.mode)} />
-          <span>{permission.label}</span>
-          <ChevronUp size={13} aria-hidden="true" />
-        </button>
-      )}
       {open && <>
         <div className="fixed inset-0 z-40" onClick={close} />
-        <ModelPopover
-          providers={providers}
-          value={value}
-          onModel={onModel}
-          runtimeMode={runtimeMode}
-          onRuntimeMode={onRuntimeMode}
-          permissionsOpen={open === "permissions"}
-          onPermissionsOpen={(show) => setOpen(show ? "permissions" : "models")}
-          onClose={close}
-          mobile={mobile}
-        />
+        <ModelPopover providers={providers} value={value} onModel={onModel} onClose={close} mobile={mobile} />
       </>}
     </div>
   );
 }
 
-function ModelPopover({ providers, value, onModel, runtimeMode, onRuntimeMode, permissionsOpen, onPermissionsOpen, onClose, mobile }: {
+function ModelPopover({ providers, value, onModel, onClose, mobile }: {
   providers: Provider[];
   value: ModelSelection | null;
   onModel: (selection: ModelSelection) => void;
-  runtimeMode: string | null;
-  onRuntimeMode: (mode: PermissionMode) => void;
-  permissionsOpen: boolean;
-  onPermissionsOpen: (open: boolean) => void;
   onClose: () => void;
   mobile: boolean;
 }) {
@@ -126,14 +56,18 @@ function ModelPopover({ providers, value, onModel, runtimeMode, onRuntimeMode, p
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState<Set<string>>(() => readFavoriteKeys());
   const search = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (!mobile && !permissionsOpen) search.current?.focus(); }, [mobile, permissionsOpen]);
+  const popover = useRef<HTMLDivElement>(null);
+  // The details scroll; bring the whole popover into view (on a phone it opens near the bottom).
+  useEffect(() => {
+    if (!mobile) search.current?.focus({ preventScroll: true });
+    popover.current?.scrollIntoView({ block: "nearest" });
+  }, [mobile]);
 
   const items = listModelItems(providers, preferences, activeTab, query, favorites);
   const currentProvider = providers.find((p) => p.instanceId === value?.instanceId);
   const currentModel = currentProvider?.models.find((m) => m.slug === value?.model);
   const effort = effortDescriptor(currentModel, value?.options);
   const fast = fastSwitch(currentModel, value?.options);
-  const permission = permissionIndex(runtimeMode);
 
   const toggleFavorite = (key: string) => setFavorites((prev) => {
     const next = new Set(prev);
@@ -156,9 +90,10 @@ function ModelPopover({ providers, value, onModel, runtimeMode, onRuntimeMode, p
 
   return (
     <div
+      ref={popover}
       role="dialog"
       aria-label="Model and effort"
-      className="composer-model-popover pop-in absolute bottom-full left-1.5 z-50 mb-1 flex max-h-[min(560px,70vh)] w-[380px] max-w-[calc(100%-0.75rem)] flex-col overflow-hidden rounded-2xl border border-line bg-elevated shadow-[var(--shadow-pop)]"
+      className="pop-in absolute inset-x-0 top-full z-50 mt-2 flex scroll-mb-4 max-h-[min(560px,70vh)] flex-col overflow-hidden rounded-2xl border border-line bg-elevated shadow-[var(--shadow-pop)]"
     >
       <label className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
       <Search size={14} aria-hidden="true" className="shrink-0 text-muted" />
@@ -224,7 +159,7 @@ function ModelPopover({ providers, value, onModel, runtimeMode, onRuntimeMode, p
           />
         </div>
       )}
-      <div className="relative flex shrink-0 items-center gap-1 border-t border-line p-1.5">
+      <div className="flex shrink-0 items-center gap-1 border-t border-line p-1.5">
         {fast && value && (
           <button
             type="button"
@@ -247,39 +182,7 @@ function ModelPopover({ providers, value, onModel, runtimeMode, onRuntimeMode, p
             </button>
           )}
         />
-        {permission >= 0 && (
-          <button
-            type="button"
-            aria-expanded={permissionsOpen}
-            onClick={() => onPermissionsOpen(!permissionsOpen)}
-            className="ml-auto flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] text-muted hover:bg-hover hover:text-fg"
-          >
-            {(() => { const mode = PERMISSION_STEPS[permission].mode; const Icon = PERMISSION_ICONS[mode]; return <Icon size={13} className={permissionTint(mode)} />; })()}
-            {PERMISSION_STEPS[permission].label}
-            <ChevronUp size={13} />
-          </button>
-        )}
-        {permissionsOpen && permission >= 0 && (
-          <PermissionsPanel index={permission} onChange={(index) => onRuntimeMode(PERMISSION_STEPS[index].mode)} />
-        )}
       </div>
-    </div>
-  );
-}
-
-function PermissionsPanel({ index, onChange }: { index: number; onChange: (index: number) => void }) {
-  const step = PERMISSION_STEPS[index];
-  return (
-    <div role="group" aria-label="Permissions" className="pop-in absolute bottom-full right-1.5 z-10 mb-1 w-[290px] max-w-[calc(100vw-3rem)] rounded-xl border border-line bg-elevated p-3 shadow-[var(--shadow-pop)]">
-      <div className="mb-2 text-[12px] text-muted">Permissions</div>
-      <StepSlider
-        label="Permissions"
-        steps={PERMISSION_STEPS.map((s) => ({ id: s.mode, label: s.label, icon: PERMISSION_ICONS[s.mode] }))}
-        index={index}
-        onChange={onChange}
-      />
-      <div className="mt-2 text-[13px] font-medium">{step.label}</div>
-      <p className="text-[12px] leading-snug text-muted">{step.description}</p>
     </div>
   );
 }
@@ -308,7 +211,7 @@ function ModelRow({ model, icon, selected, effortSelection, favorite, onFavorite
     setPreview(Math.min(options.length - 1, Math.max(0, from + (event.key === "ArrowRight" ? 1 : -1))));
   };
   return (
-    <div className={clsx("composer-model-row group flex items-center gap-1 rounded-xl pr-1 transition-colors hover:bg-hover", selected && "bg-[var(--bg-active)]")} onMouseLeave={() => setPreview(null)}>
+    <div className={clsx("group flex items-center gap-1 rounded-xl pr-1 transition-colors hover:bg-hover", selected && "bg-[var(--bg-active)]")} onMouseLeave={() => setPreview(null)}>
       <button
         type="button"
         role="radio"
@@ -362,11 +265,11 @@ function ModelRow({ model, icon, selected, effortSelection, favorite, onFavorite
 
 /**
  * A discrete slider: a native range input for keyboard and screen readers under a track that fills
- * from cool to warm as it moves right. Labels (or icons) under each stop are clickable too.
+ * from cool to warm as it moves right. Labels under each stop are clickable too.
  */
 function StepSlider({ label, steps, index, onChange, showLabels }: {
   label: string;
-  steps: ReadonlyArray<{ id: string; label: string; icon?: LucideIcon }>;
+  steps: ReadonlyArray<{ id: string; label: string }>;
   index: number;
   onChange: (index: number) => void;
   showLabels?: boolean;
@@ -381,16 +284,10 @@ function StepSlider({ label, steps, index, onChange, showLabels }: {
       <div className="relative h-7">
         <div className="step-slider-track absolute inset-x-0 top-1/2 h-6 -translate-y-1/2 rounded-full" />
         <div className="step-slider-fill absolute left-0 top-1/2 h-6 -translate-y-1/2 rounded-full" />
-        {steps.map((step, i) => {
-          const Icon = step.icon;
-          const left = `calc(12px + (100% - 24px) * ${i / last})`;
-          return Icon
-            ? <Icon key={step.id} aria-hidden="true" size={12} className={clsx("pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2", i === at ? "opacity-0" : "text-muted")} style={{ left }} />
-            : <span key={step.id} aria-hidden="true" className="pointer-events-none absolute top-1/2 size-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--fg-muted)] opacity-60" style={{ left }} />;
-        })}
-        <div className="step-slider-thumb pointer-events-none absolute top-1/2 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white shadow" style={{ left: `calc(12px + (100% - 24px) * ${at / last})` }}>
-          {(() => { const Icon = steps[at]?.icon; return Icon ? <Icon size={11} className="text-black" aria-hidden="true" /> : null; })()}
-        </div>
+        {steps.map((step, i) => (
+          <span key={step.id} aria-hidden="true" className="pointer-events-none absolute top-1/2 size-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--fg-muted)] opacity-60" style={{ left: `calc(12px + (100% - 24px) * ${i / last})` }} />
+        ))}
+        <div className="step-slider-thumb pointer-events-none absolute top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow" style={{ left: `calc(12px + (100% - 24px) * ${at / last})` }} />
         <input
           id={id}
           type="range"

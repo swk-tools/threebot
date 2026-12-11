@@ -207,7 +207,7 @@
 }
 @keyframes question-pick { 50% { transform: scale(1.02); } }
 
-/* Composer model picker: a discrete slider that fills from cool to warm. */
+/* Quick model picker: a discrete slider that fills from cool to warm. */
 .step-slider-track { background: var(--bg-active); }
 .step-slider-fill {
   width: var(--step-fill);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { effortDescriptor, effortIndex, fastSwitch, permissionIndex, PERMISSION_STEPS, selectionWithEffort, sliderHue, withOption } from "../src/lib/effortPicker.ts";
+import { effortDescriptor, effortIndex, fastSwitch, selectionWithEffort, sliderHue, withOption } from "../src/lib/effortPicker.ts";
 import type { ProviderModel } from "../src/lib/types.ts";
 
 const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
@@ -56,13 +56,6 @@ test("withOption replaces one option and fast mode is found", () => {
   const tiered = { slug: "luna", name: "luna", capabilities: { optionDescriptors: [{ id: "serviceTier", label: "Speed", type: "select", options: [{ id: "default", label: "Standard" }, { id: "priority", label: "Fast" }] }] } } as ProviderModel;
   assert.deepEqual(fastSwitch(tiered, [{ id: "serviceTier", value: "priority" }]), { id: "serviceTier", on: true, onValue: "priority", offValue: "default" });
   assert.equal(fastSwitch(tiered, [])?.on, false);
-});
-
-test("permissions run from least to most access", () => {
-  assert.deepEqual(PERMISSION_STEPS.map((s) => s.mode), ["approval-required", "auto-accept-edits", "auto", "full-access"]);
-  assert.equal(permissionIndex("auto"), 2);
-  assert.equal(permissionIndex("read-only"), -1);
-  assert.equal(permissionIndex(undefined), -1);
 });
 
 test("the slider warms from indigo through violet to orange, never green", () => {
