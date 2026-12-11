@@ -114,14 +114,17 @@ export type UserProfile = {
   archived?: boolean;
   t3Url?: string;
   t3SecretsDir?: string;
+  managedT3?: boolean;
+  managedT3Port?: number;
 };
-export type ProfileDirectory = { current: string; entries: UserProfile[] };
+export type ProfileDirectory = { current: string; entries: UserProfile[]; managedT3Available?: boolean };
 export type ProfileConnection = {
   url: string; label?: string | null; version?: string | null;
   status: "connected" | "offline" | "different-environment" | "token-required" | "unchecked" | "archived";
   gateway?: "available" | "unavailable" | "archived";
   gatewayError?: string | null;
   retryInMs?: number | null;
+  managedT3?: { running: boolean; lastError: string | null };
   /** Enabled providers whose status is not "ready" on this T3 (a sign-in is usually missing). */
   unreadyProviders?: Array<{ id: string; name: string; status: string; message?: string | null }>;
 };
@@ -137,6 +140,10 @@ export type EditProfilePatch = {
   t3Url?: string;
   t3SecretsDir?: string;
 };
+
+export type AddProfileInput =
+  | { name: string; color: ProfileColor; avatar: ProfileAvatar; managedT3: true }
+  | { name: string; color: ProfileColor; avatar: ProfileAvatar; managedT3?: false; t3Url: string; token: string; t3SecretsDir?: string };
 
 export type SetupTaskState = {
   state: "idle" | "running" | "done" | "error";
@@ -164,7 +171,7 @@ export const api = {
   profiles: (signal?: AbortSignal) => req<ProfileDirectory | null>("/api/profiles", { signal, cache: "no-store" }),
   profileConnections: (signal?: AbortSignal) =>
     req<{ connections: Record<string, ProfileConnection> }>("/api/profile-connections", { signal, cache: "no-store" }),
-  addProfile: (input: { name: string; color: ProfileColor; avatar: ProfileAvatar; t3Url: string; token: string; t3SecretsDir?: string }) =>
+  addProfile: (input: AddProfileInput) =>
     req<ProfileDirectory & { created: string }>("/api/profiles", { method: "POST", body: JSON.stringify(input) }),
   editProfile: (id: string, patch: EditProfilePatch) =>
     req<ProfileDirectory>(`/api/profiles/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),

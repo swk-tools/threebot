@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,10 +12,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { startFakeT3 } from "../scripts/fixture-t3.mts";
+import { provisionManagedT3 } from "./profile-t3-manager.mts";
 import {
+  addLocalProfile,
   addProfile,
   editProfile,
   profileConnections,
+  profileUrl,
   readProfiles,
   removeProfile,
   startProfileGateways,
@@ -579,6 +582,119 @@ test("editProfile updates t3Token alongside name, supports t3Url changes, and en
   await assert.rejects(removeProfile(root, primaryPort, "../other"), /Profile not found/);
 });
 
+test("addLocalProfile with an explicit id runs a managed T3 profile through start/archive/restore/delete", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-managed-profile-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const primaryPortRes = await reservePort();
+  const primaryPort = primaryPortRes.port;
+  await primaryPortRes.close();
+  const t3Personal = await startFakeT3(root, 0, { environmentId: "managed-test-personal", tokens: ["fixture-personal"] });
+  t.after(() => t3Personal.close());
+
+  // Fake `t3` binary using startFakeT3 so WebSocket auth + environmentId checks succeed.
+  const fixtureT3Url = new URL("../scripts/fixture-t3.mts", import.meta.url).href;
+  const fakeT3 = path.join(root, "fake-t3.mjs");
+  await writeFile(fakeT3, `#!/usr/bin/env node
+import { mkdirSync } from "node:fs";
+import { startFakeT3 } from ${JSON.stringify(fixtureT3Url)};
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+if (args[0] === "serve") {
+  const port = Number(flag("--port") || 4774);
+  const baseDir = flag("--base-dir") || process.cwd();
+  mkdirSync(baseDir, { recursive: true });
+  const srv = await startFakeT3(baseDir, port, { environmentId: "managed-work-env", tokens: ["managed-token"] });
+  const shutdown = () => srv.close().finally(() => process.exit(0));
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+} else if (args[0] === "auth") {
+  console.log("managed-token");
+} else {
+  process.exit(2);
+}
+`, "utf8");
+  await chmod(fakeT3, 0o755);
+
+  // startProfileGateways discovers the binary itself; route it through the env override.
+  const previousT3Bin = process.env.THREEBOT_T3_BIN;
+  process.env.THREEBOT_T3_BIN = fakeT3;
+  const restoreT3Bin = () => {
+    if (previousT3Bin === undefined) delete process.env.THREEBOT_T3_BIN;
+    else process.env.THREEBOT_T3_BIN = previousT3Bin;
+  };
+  t.after(restoreT3Bin);
+
+  const profile = await addLocalProfile({
+    home: root,
+    primaryPort,
+    primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+    primaryToken: "fixture-personal",
+    id: "custom-id",
+    name: "My Work",
+    color: undefined,
+    avatar: undefined,
+    managedT3: true,
+    t3Bin: fakeT3,
+  });
+  assert.equal(profile.id, "custom-id", "addLocalProfile ignored the requested id");
+  assert.equal(profile.name, "My Work");
+  assert.equal(profile.environmentId, "managed-work-env");
+  assert.equal(profile.managedT3, true);
+  assert.ok(profile.managedT3Port, "managed profile has no managedT3Port");
+  assert.equal(profile.t3Url, `http://127.0.0.1:${profile.managedT3Port}`);
+  assert.deepEqual(readProfiles(root, primaryPort).map(p => p.id), ["custom-id"]);
+  assert.equal((await readFile(path.join(root, "profiles", "custom-id", "t3-token"), "utf8")).trim(), "managed-token");
+
+  const url = profileUrl(profile);
+  let mgr: ReturnType<typeof startProfileGateways> | undefined;
+  try {
+    mgr = startProfileGateways({
+      home: root,
+      profiles: [profile],
+      primaryPort,
+      primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+      staticDir: root,
+    });
+    // start: the managed t3 and its gateway both come up under the requested id.
+    await waitFor(async () => (await http(url + "/api/health").catch(() => null))?.status === 200, "Managed profile gateway did not start");
+    assert.equal(mgr.status()["custom-id"]?.managedT3?.running, true, "managed T3 supervisor is not running");
+    const health = await http(url + "/api/health");
+    assert.equal(health.status, 200);
+    assert.equal(health.body.profile, "custom-id");
+
+    // archive: both the gateway and its managed T3 stop.
+    await editProfile(root, primaryPort, "custom-id", { archived: true });
+    mgr.sync(readProfiles(root, primaryPort));
+    await waitFor(async () => !(await http(url + "/api/health").catch(() => null)), "Archived managed profile stayed open");
+    await waitFor(async () => {
+      try {
+        const res = await fetch(`${profile.t3Url}/.well-known/t3/environment`, { signal: AbortSignal.timeout(500) });
+        return !res.ok;
+      } catch { return true; }
+    }, "Managed T3 kept answering after archive");
+
+    // restore: both come back.
+    await editProfile(root, primaryPort, "custom-id", { archived: false });
+    mgr.sync(readProfiles(root, primaryPort));
+    await waitFor(async () => (await http(url + "/api/health").catch(() => null))?.status === 200, "Restored managed profile did not start");
+    assert.equal(mgr.status()["custom-id"]?.managedT3?.running, true, "managed T3 supervisor did not restart on restore");
+
+    // delete: archive again, tear the gateways down, then remove the profile folder.
+    await editProfile(root, primaryPort, "custom-id", { archived: true });
+    mgr.sync(readProfiles(root, primaryPort));
+    await mgr.stopAndWait("custom-id");
+    await mgr.stop();
+    mgr = undefined;
+    await removeProfile(root, primaryPort, "custom-id");
+    assert.deepEqual(readProfiles(root, primaryPort), []);
+    assert.equal(existsSync(path.join(root, "profiles", "custom-id")), false);
+  } finally {
+    mgr?.stop();
+    await rm(root, { recursive: true, force: true });
+    await t3Personal.close();
+  }
+});
+
 test("startProfileGateways records backoff crash diagnostics, supports restart, and resolves stopAndWait cleanly", async t => {
   const root = await mkdtemp(path.join(tmpdir(), "threebot-gw-diag-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -609,7 +725,10 @@ test("startProfileGateways records backoff crash diagnostics, supports restart, 
     primaryT3Url: sameT3Url,
     staticDir: root,
   });
-  t.after(() => mgr.stop());
+  t.after(async () => {
+    mgr.stop();
+    await mgr.stopAndWait("sync-test");
+  });
 
   await waitFor(async () => Boolean(mgr.status().broken?.gatewayError), "Gateway diagnostic error was not recorded");
   const diag = mgr.status().broken;
@@ -641,6 +760,285 @@ test("startProfileGateways records backoff crash diagnostics, supports restart, 
   assert.equal(mgr.status().broken, undefined);
 });
 
+test("concurrent managed addLocalProfile calls never delete the winner's directory or token", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-concurrent-managed-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const primaryPortRes = await reservePort();
+  const primaryPort = primaryPortRes.port;
+  await primaryPortRes.close();
+  const t3Personal = await startFakeT3(root, 0, { environmentId: "concurrent-personal", tokens: ["fixture-personal"] });
+  t.after(() => t3Personal.close());
+
+  const fixtureT3Url = new URL("../scripts/fixture-t3.mts", import.meta.url).href;
+  const fakeT3Unique = path.join(root, "fake-t3-unique.mjs");
+  await writeFile(fakeT3Unique, `#!/usr/bin/env node
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { startFakeT3 } from ${JSON.stringify(fixtureT3Url)};
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+if (args[0] === "serve") {
+  const port = Number(flag("--port") || 4774);
+  const baseDir = flag("--base-dir") || process.cwd();
+  const profileId = path.basename(path.dirname(baseDir));
+  mkdirSync(baseDir, { recursive: true });
+  const srv = await startFakeT3(baseDir, port, { environmentId: "env-" + profileId, tokens: ["tok-" + profileId] });
+  const shutdown = () => srv.close().finally(() => process.exit(0));
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+} else if (args[0] === "auth") {
+  const baseDir = flag("--base-dir") || process.cwd();
+  const profileId = path.basename(path.dirname(baseDir));
+  console.log("tok-" + profileId);
+} else {
+  process.exit(2);
+}
+`, "utf8");
+  await chmod(fakeT3Unique, 0o755);
+
+  // Case 1: Concurrent adds with the same explicit ID — loser must reject without removing winner's directory/token.
+  const explicitResults = await Promise.allSettled([
+    addLocalProfile({
+      home: root, primaryPort, primaryT3Url: `http://127.0.0.1:${t3Personal.port}`, primaryToken: "fixture-personal",
+      id: "work", name: "Work", color: undefined, avatar: undefined, managedT3: true, t3Bin: fakeT3Unique,
+    }),
+    addLocalProfile({
+      home: root, primaryPort, primaryT3Url: `http://127.0.0.1:${t3Personal.port}`, primaryToken: "fixture-personal",
+      id: "work", name: "Work", color: undefined, avatar: undefined, managedT3: true, t3Bin: fakeT3Unique,
+    }),
+  ]);
+  const explicitFulfilled = explicitResults.filter((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof addLocalProfile>>> => r.status === "fulfilled");
+  const explicitRejected = explicitResults.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  assert.equal(explicitFulfilled.length, 1, "expected exactly one winner for duplicate explicit id");
+  assert.equal(explicitRejected.length, 1, "expected exactly one rejection for duplicate explicit id");
+  assert.match(String(explicitRejected[0].reason), /already exists/i);
+  assert.equal((await readFile(path.join(root, "profiles", "work", "t3-token"), "utf8")).trim(), "tok-work");
+  assert.equal(existsSync(path.join(root, "profiles", "work", "t3-data")), true);
+
+  // Case 2: Concurrent adds with the same derived name — atomic reservation allocates distinct slugs & ports.
+  const derivedResults = await Promise.all([
+    addLocalProfile({
+      home: root, primaryPort, primaryT3Url: `http://127.0.0.1:${t3Personal.port}`, primaryToken: "fixture-personal",
+      name: "Shared Team", color: undefined, avatar: undefined, managedT3: true, t3Bin: fakeT3Unique,
+    }),
+    addLocalProfile({
+      home: root, primaryPort, primaryT3Url: `http://127.0.0.1:${t3Personal.port}`, primaryToken: "fixture-personal",
+      name: "Shared Team", color: undefined, avatar: undefined, managedT3: true, t3Bin: fakeT3Unique,
+    }),
+  ]);
+  const derivedIds = derivedResults.map(p => p.id).sort();
+  assert.deepEqual(derivedIds, ["shared-team", "shared-team-2"]);
+  assert.notEqual(derivedResults[0].managedT3Port, derivedResults[1].managedT3Port);
+  for (const id of derivedIds) {
+    assert.equal((await readFile(path.join(root, "profiles", id, "t3-token"), "utf8")).trim(), `tok-${id}`);
+    assert.equal(existsSync(path.join(root, "profiles", id, "t3-data")), true);
+  }
+
+  // Case 3: Concurrent adds with the same derived name when loser fails in addProfile (duplicate environmentId) —
+  // loser rolls back only its own directory and never touches the winner's directory or token.
+  const fakeT3SameEnv = path.join(root, "fake-t3-same-env.mjs");
+  await writeFile(fakeT3SameEnv, `#!/usr/bin/env node
+import { mkdirSync } from "node:fs";
+import { startFakeT3 } from ${JSON.stringify(fixtureT3Url)};
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+if (args[0] === "serve") {
+  const port = Number(flag("--port") || 4774);
+  const baseDir = flag("--base-dir") || process.cwd();
+  mkdirSync(baseDir, { recursive: true });
+  const srv = await startFakeT3(baseDir, port, { environmentId: "env-duplicate", tokens: ["tok-dup"] });
+  const shutdown = () => srv.close().finally(() => process.exit(0));
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+} else if (args[0] === "auth") {
+  console.log("tok-dup");
+} else {
+  process.exit(2);
+}
+`, "utf8");
+  await chmod(fakeT3SameEnv, 0o755);
+
+  const dupResults = await Promise.allSettled([
+    addLocalProfile({
+      home: root, primaryPort, primaryT3Url: `http://127.0.0.1:${t3Personal.port}`, primaryToken: "fixture-personal",
+      name: "Dup Env", color: undefined, avatar: undefined, managedT3: true, t3Bin: fakeT3SameEnv,
+    }),
+    addLocalProfile({
+      home: root, primaryPort, primaryT3Url: `http://127.0.0.1:${t3Personal.port}`, primaryToken: "fixture-personal",
+      name: "Dup Env", color: undefined, avatar: undefined, managedT3: true, t3Bin: fakeT3SameEnv,
+    }),
+  ]);
+  const dupWinner = dupResults.find((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof addLocalProfile>>> => r.status === "fulfilled");
+  const dupLoser = dupResults.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  assert.ok(dupWinner, "expected one winner");
+  assert.ok(dupLoser, "expected one loser");
+  const winnerId = dupWinner.value.id;
+  const loserId = winnerId === "dup-env" ? "dup-env-2" : "dup-env";
+  assert.equal((await readFile(path.join(root, "profiles", winnerId, "t3-token"), "utf8")).trim(), "tok-dup");
+  assert.equal(existsSync(path.join(root, "profiles", winnerId, "t3-data")), true);
+  assert.equal(existsSync(path.join(root, "profiles", loserId)), false, "loser directory should be rolled back");
+});
+
+test("startProfileGateways awaits prior managed T3 teardown in sync() and stops in-flight provisioning on stop()", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-sync-teardown-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const primaryPortRes = await reservePort();
+  const primaryPort = primaryPortRes.port;
+  await primaryPortRes.close();
+  const t3Personal = await startFakeT3(root, 0, { environmentId: "teardown-personal", tokens: ["fixture-personal"] });
+  t.after(() => t3Personal.close());
+
+  // Fake `t3` that delays shutdown slightly on SIGTERM so an uncoordinated replacement would hit EADDRINUSE.
+  const fixtureT3Url = new URL("../scripts/fixture-t3.mts", import.meta.url).href;
+  const fakeT3SlowStop = path.join(root, "fake-t3-slow-stop.mjs");
+  await writeFile(fakeT3SlowStop, `#!/usr/bin/env node
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { startFakeT3 } from ${JSON.stringify(fixtureT3Url)};
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+if (args[0] === "serve") {
+  const port = Number(flag("--port") || 4774);
+  const baseDir = flag("--base-dir") || process.cwd();
+  mkdirSync(baseDir, { recursive: true });
+  const srv = await startFakeT3(baseDir, port, { environmentId: "env-slow-stop", tokens: ["tok-slow-stop"] });
+  appendFileSync(path.join(baseDir, "events.log"), "start:" + process.pid + "\\n");
+  writeFileSync(path.join(baseDir, "started"), String(process.pid));
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    setTimeout(() => {
+      srv.close().finally(() => {
+        appendFileSync(path.join(baseDir, "events.log"), "stop:" + process.pid + "\\n");
+        process.exit(0);
+      });
+    }, 250);
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+} else if (args[0] === "auth") {
+  console.log("tok-slow-stop");
+} else {
+  process.exit(2);
+}
+`, "utf8");
+  await chmod(fakeT3SlowStop, 0o755);
+
+  const prevT3Bin = process.env.THREEBOT_T3_BIN;
+  process.env.THREEBOT_T3_BIN = fakeT3SlowStop;
+  t.after(() => {
+    if (prevT3Bin === undefined) delete process.env.THREEBOT_T3_BIN;
+    else process.env.THREEBOT_T3_BIN = prevT3Bin;
+  });
+
+  const profile = await addLocalProfile({
+    home: root,
+    primaryPort,
+    primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+    primaryToken: "fixture-personal",
+    id: "sync-test",
+    name: "Sync Test",
+    color: undefined,
+    avatar: undefined,
+    managedT3: true,
+    t3Bin: fakeT3SlowStop,
+  });
+
+  const mgr = startProfileGateways({
+    home: root,
+    profiles: [profile],
+    primaryPort,
+    primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+    staticDir: root,
+  });
+  t.after(async () => {
+    mgr.stop();
+    await mgr.stopAndWait("sync-test");
+  });
+
+  await waitFor(async () => mgr.status()["sync-test"]?.managedT3?.running === true, "Initial managed T3 did not start");
+  await waitFor(async () => (await http(profileUrl(profile) + "/api/health").catch(() => null))?.status === 200, "Initial managed gateway did not start");
+
+  // Trigger a config change (new gateway port, SAME managedT3Port & t3-data): sync() stops the old
+  // entry and immediately creates a replacement supervisor that must await prior teardown.
+  const usedPorts = new Set([primaryPort, primaryPort + 1, profile.port, profile.managedT3Port]);
+  let nextGatewayPort = 0;
+  for (let i = 0; i < 10; i++) {
+    const res = await reservePort();
+    await res.close();
+    if (!usedPorts.has(res.port)) { nextGatewayPort = res.port; break; }
+  }
+  assert.ok(nextGatewayPort > 0, "Could not allocate a distinct replacement gateway port");
+  const updated = await editProfile(root, primaryPort, "sync-test", { port: nextGatewayPort });
+  assert.ok(updated);
+  mgr.sync(readProfiles(root, primaryPort));
+
+  await waitFor(async () => (await http(profileUrl(updated) + "/api/health").catch(() => null))?.status === 200, "Replacement managed gateway did not start");
+  await waitFor(async () => mgr.status()["sync-test"]?.managedT3?.running === true, "Replacement managed T3 did not start");
+  assert.equal(mgr.status()["sync-test"]?.managedT3?.lastError, null, "Replacement managed T3 should not hit EADDRINUSE");
+
+  // Verify the prior supervised T3 fully stopped before the replacement started.
+  const events = (await readFile(path.join(root, "profiles", "sync-test", "t3-data", "events.log"), "utf8"))
+    .trim().split("\n").filter(Boolean);
+  if (process.platform === "win32") {
+    // On Windows, terminateProcessTree() uses `taskkill /T /F`, so fake-t3's SIGTERM handler
+    // does not write `stop:<pid>`. Verify three distinct start PIDs (provision, sup1, sup2)
+    // and that sup1 exited cleanly while sup2 bound the same managedT3Port with lastError === null.
+    const startPids = events.filter(e => e.startsWith("start:")).map(e => e.split(":")[1]);
+    assert.ok(startPids.length >= 3 && new Set(startPids).size >= 3, `expected >= 3 distinct start PIDs (provision, sup1, sup2), got: ${events.join(", ")}`);
+    const sup1Pid = Number(startPids[1]);
+    await waitFor(async () => {
+      try { process.kill(sup1Pid, 0); return false; }
+      catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+    }, `Prior supervised T3 (${sup1Pid}) remained alive after sync()`);
+  } else {
+    // Events: [provision start, provision stop, sup1 start, sup1 stop, sup2 start]
+    const sup1StartIdx = events.findIndex((e, i) => i >= 2 && e.startsWith("start:"));
+    const sup1Pid = events[sup1StartIdx]?.split(":")[1];
+    const sup1StopIdx = events.indexOf(`stop:${sup1Pid}`);
+    const sup2StartIdx = events.findIndex((e, i) => i > sup1StartIdx && e.startsWith("start:"));
+    assert.ok(sup1StopIdx > sup1StartIdx && sup2StartIdx > sup1StopIdx, `expected prior managed T3 to stop before replacement started, got: ${events.join(", ")}`);
+  }
+
+  // Also verify mgr.stop() stops an in-flight provisioning child.
+  const fakeT3NeverReady = path.join(root, "fake-t3-never-ready.mjs");
+  await writeFile(fakeT3NeverReady, `#!/usr/bin/env node
+import http from "node:http";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+if (args[0] === "serve") {
+  const port = Number(flag("--port") || 4774);
+  const baseDir = flag("--base-dir") || process.cwd();
+  mkdirSync(baseDir, { recursive: true });
+  const srv = http.createServer((_req, res) => { res.writeHead(503); res.end(); });
+  srv.listen(port, "127.0.0.1", () => writeFileSync(path.join(baseDir, "started"), String(process.pid)));
+  const shutdown = () => { srv.close(() => process.exit(0)); srv.closeAllConnections?.(); };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+`, "utf8");
+  await chmod(fakeT3NeverReady, 0o755);
+
+  const inflightDir = path.join(root, "profiles", "inflight-stop");
+  const inflightPromise = provisionManagedT3({ t3Bin: fakeT3NeverReady, profileDir: inflightDir, readyTimeoutMs: 15_000 });
+  const startedPath = path.join(inflightDir, "t3-data", "started");
+  await waitFor(async () => (await readFile(startedPath, "utf8").catch(() => "")).trim() !== "", "In-flight provisioning child did not start");
+  const inflightPid = Number((await readFile(startedPath, "utf8")).trim());
+  t.after(() => { try { process.kill(inflightPid, "SIGKILL"); } catch { /* already gone */ } });
+
+  mgr.stop();
+
+  await assert.rejects(inflightPromise, /exited before becoming ready/i);
+  await mgr.stopAndWait("sync-test");
+  await waitFor(async () => {
+    try { process.kill(inflightPid, 0); return false; }
+    catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+  }, "In-flight provisioning child survived mgr.stop()");
+});
+
 test("profileConnections reports enabled providers that are not ready, and fails open", async t => {
   const root = await mkdtemp(path.join(tmpdir(), "threebot-provider-diag-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -663,4 +1061,124 @@ test("profileConnections reports enabled providers that are not ready, and fails
   const offline = await profileConnections({ home: root, profiles: [], current: "personal", t3Url: `http://127.0.0.1:${dead.port}`, token: "tok-diag" });
   assert.equal(offline.personal?.status, "offline");
   assert.equal(offline.personal?.unreadyProviders, undefined);
+});
+
+test("addProfile rejects existing/in-flight profile dirs and managed rollback preserves committed winners", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-cli-race-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const reserved = await Promise.all([reservePort(), reservePort(), reservePort(), reservePort()]);
+  await Promise.all(reserved.map(r => r.close()));
+  const [primaryPort, , cliPort, winnerPort] = reserved.map(r => r.port).sort((a, b) => a - b);
+
+  const t3Personal = await startFakeT3(root, 0, { environmentId: "race-personal", tokens: ["tok-personal"] });
+  const t3Cli = await startFakeT3(root, 0, { environmentId: "race-cli-env", tokens: ["tok-cli"] });
+  t.after(async () => { await Promise.all([t3Personal.close(), t3Cli.close()]); });
+
+  const fakeT3NeverReady = path.join(root, "fake-t3-never-ready.mjs");
+  await writeFile(fakeT3NeverReady, `#!/usr/bin/env node
+import http from "node:http";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+if (args[0] === "serve") {
+  const port = Number(flag("--port") || 4774);
+  const baseDir = flag("--base-dir") || process.cwd();
+  mkdirSync(baseDir, { recursive: true });
+  const srv = http.createServer((_req, res) => { res.writeHead(503); res.end(); });
+  srv.listen(port, "127.0.0.1", () => writeFileSync(path.join(baseDir, "started"), String(process.pid)));
+  const shutdown = () => { srv.close(() => process.exit(0)); srv.closeAllConnections?.(); };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+`, "utf8");
+  await chmod(fakeT3NeverReady, 0o755);
+
+  // Layer 1a: Concurrent addProfile() against an in-flight managed add must reject cleanly without touching the dir.
+  const inflightManaged = addLocalProfile({
+    home: root,
+    primaryPort,
+    primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+    primaryToken: "tok-personal",
+    id: "work",
+    name: "Work",
+    color: undefined,
+    avatar: undefined,
+    managedT3: true,
+    t3Bin: fakeT3NeverReady,
+    readyTimeoutMs: 1_200,
+  });
+  const startedPath = path.join(root, "profiles", "work", "t3-data", "started");
+  await waitFor(async () => (await readFile(startedPath, "utf8").catch(() => "")).trim() !== "", "Managed provisioning child did not start");
+
+  await assert.rejects(
+    addProfile({
+      home: root,
+      primaryPort,
+      primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+      primaryToken: "tok-personal",
+      id: "work",
+      name: "Work CLI",
+      port: cliPort,
+      t3Url: `http://127.0.0.1:${t3Cli.port}`,
+      token: "tok-cli",
+    }),
+    /already exists/i,
+  );
+  // Managed provisioning eventually times out and rolls back its own uncommitted directory.
+  await assert.rejects(inflightManaged, /did not become ready/i);
+  assert.equal(existsSync(path.join(root, "profiles", "work")), false);
+
+  // Layer 1b: addProfile() on a pre-existing directory (e.g. another process's dir) rejects on EEXIST without deleting it.
+  const preexistingDir = path.join(root, "profiles", "preexisting");
+  await mkdir(preexistingDir, { recursive: true });
+  await writeFile(path.join(preexistingDir, "keep.txt"), "keep", "utf8");
+  await assert.rejects(
+    addProfile({
+      home: root,
+      primaryPort,
+      primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+      primaryToken: "tok-personal",
+      id: "preexisting",
+      name: "Preexisting",
+      port: cliPort,
+      t3Url: `http://127.0.0.1:${t3Cli.port}`,
+      token: "tok-cli",
+    }),
+    /already exists/i,
+  );
+  assert.equal(await readFile(path.join(preexistingDir, "keep.txt"), "utf8"), "keep");
+
+  // Layer 2: Even if another writer commits the profile into profiles.json before a failing managed add rolls back,
+  // rollback checks profiles.json under the store lock and preserves the committed winner's directory and token.
+  const committedManaged = addLocalProfile({
+    home: root,
+    primaryPort,
+    primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+    primaryToken: "tok-personal",
+    id: "winner",
+    name: "Winner",
+    color: undefined,
+    avatar: undefined,
+    managedT3: true,
+    t3Bin: fakeT3NeverReady,
+    readyTimeoutMs: 1_200,
+  });
+  const winnerStarted = path.join(root, "profiles", "winner", "t3-data", "started");
+  await waitFor(async () => (await readFile(winnerStarted, "utf8").catch(() => "")).trim() !== "", "Winner provisioning child did not start");
+
+  await writeFile(path.join(root, "profiles", "winner", "t3-token"), "cli-winner-token\n", { mode: 0o600 });
+  await writeFile(path.join(root, "profiles.json"), JSON.stringify([{
+    id: "winner",
+    name: "Winner CLI",
+    color: "slate",
+    avatar: "initials",
+    port: winnerPort,
+    t3Url: `http://127.0.0.1:${t3Cli.port}`,
+    environmentId: "race-cli-env",
+  }], null, 2) + "\n", { mode: 0o600 });
+
+  await assert.rejects(committedManaged, /did not become ready/i);
+  assert.equal(existsSync(path.join(root, "profiles", "winner")), true, "managed rollback deleted a committed profile directory");
+  assert.equal((await readFile(path.join(root, "profiles", "winner", "t3-token"), "utf8")).trim(), "cli-winner-token");
 });

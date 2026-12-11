@@ -17,6 +17,7 @@ import {
   renewProfileToken,
   startProfileGateways,
 } from "../profiles.mts";
+import { findT3Binary, terminateProvisioningChildren } from "../profile-t3-manager.mts";
 import { sameOriginRequest } from "../request-origin.mts";
 import type { SendFn } from "./router.mts";
 
@@ -97,6 +98,7 @@ export function createProfileRoutes({
   }
 
   function stop() {
+    terminateProvisioningChildren();
     managedProfiles?.stop();
   }
 
@@ -138,6 +140,7 @@ export function createProfileRoutes({
     const local = isLocalProfileRequest(req, profileId, port);
     const directory = () => profileDirectory(readProfileList(), profileRootPort, profileId, profileRoot, {
       includeConnectionDetails: !secondaryProfile && local,
+      managedT3Available: !secondaryProfile && local ? Boolean(findT3Binary()) : undefined,
     });
     if (!id && req.method === "GET") {
       send(res, 200, local ? directory() : null, { "cache-control": "no-store" });
@@ -152,7 +155,7 @@ export function createProfileRoutes({
     try {
       if (!id && req.method === "POST") {
         requireJson(req);
-        const { name, color, avatar, t3Url: newT3Url, token: newToken, t3SecretsDir: newSecretsDir } = await readBody(req, 8192);
+        const { name, color, avatar, managedT3, t3Url: newT3Url, token: newToken, t3SecretsDir: newSecretsDir } = await readBody(req, 8192);
         const created = await addLocalProfile({
           home: profileRoot,
           primaryPort: port,
@@ -163,6 +166,7 @@ export function createProfileRoutes({
           name,
           color,
           avatar,
+          managedT3,
           t3Url: newT3Url,
           token: newToken,
           t3SecretsDir: newSecretsDir,

@@ -1172,7 +1172,14 @@ gateway and its own T3 Code environment. It never gets the default profile's T3 
 or sessions, and it only opens on this computer: remote access links always open the default
 profile. To add one, open the profile menu, choose **Add profile**, and enter a name and the T3 Code
 environment's URL and access token. You can also give its secrets directory for Bot login secret
-cards.
+cards. Or, when the `t3` command is already installed on this machine, choose **Managed local T3
+Code (automatic)**: Threebot provisions an isolated T3 Code environment for the profile (under
+`profiles/<id>/t3-data`), issues its token, and supervises its `t3 serve` process alongside the
+profile's gateway — stopping when the profile is archived or Threebot shuts down, and restarting
+with backoff if it exits. Managed environments bind only to `127.0.0.1` on reserved ports and are
+cleaned up if setup fails partway. The automatic option is only offered when an existing `t3`
+binary is found; Threebot never downloads or installs T3 Code from the Add profile form. Without
+one, connect an existing environment manually as described below.
 
 **Manage profiles** lets you edit the appearance, open profiles side by side, archive them, and
 restore their data later. **Show on startup** displays the picker in new tabs. The manager also
@@ -1189,11 +1196,15 @@ from a terminal:
 threebot profile list                          # list profiles, URLs, and archive state
 threebot profile status                        # show gateway and T3 connection status
 threebot profile add <id> --name <Name> ...    # register a new profile
+threebot profile add <id> --name <Name> --managed   # new profile with a managed local T3 Code environment
 threebot profile archive <id>                  # stop a profile and mark it archived
 threebot profile restore <id>                  # unarchive a profile and start it
 threebot profile remove <id>                   # permanently delete an archived profile (Threebot stopped)
 threebot profile renew-token <id> --t3-token-file <path>
 ```
+
+The `--managed` form needs an existing `t3` binary on this machine (nothing is installed for you).
+For a source checkout, run it as `node server/cli.mjs profile add <id> --name <Name> --managed`.
 
 On Linux and macOS, the other mutating profile commands (`add`, `archive`, `restore`, and
 `renew-token`) automatically send `SIGHUP` to a running primary gateway (via `gateway.pid`) so
@@ -1204,6 +1215,22 @@ gateway first), and it deletes only the profile's own folder under `profiles/`, 
 secrets directory.
 
 ##### Setting up a T3 Code environment for a profile
+
+###### Automatic: give the profile a managed local T3 Code environment
+
+When a `t3` binary is already installed on this machine, skip the manual steps: choose **Managed
+local T3 Code (automatic)** in the Add profile form, or run
+`threebot profile add <id> --name <Name> --managed`. Threebot creates `profiles/<id>/t3-data`,
+starts `t3 serve --base-dir <that directory> --host 127.0.0.1` on a reserved free port, issues a
+session token with `t3 auth session issue`, and supervises the process (restart with backoff;
+clean shutdown with the profile's gateway, on archive, and when Threebot exits). The profile's
+secrets live under `t3-data/userdata/secrets/files`. If readiness probing or token issuance fails,
+the child is stopped and the partially initialized data is removed so you can try again. The
+automatic option never installs T3 Code: without an existing `t3` binary it falls back to the
+manual setup below. Set up model providers for the managed environment in T3 Code once it is
+running.
+
+###### Manual: connect an environment you run yourself
 
 First run a second T3 Code environment. Give it a different data directory and port, and keep the
 process running while using the additional profile:
