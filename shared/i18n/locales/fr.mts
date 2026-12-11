@@ -1407,6 +1407,7 @@ export const catalog: MessageCatalog = {
   "profiles.connection.statusUnavailable": "Statut indisponible",
   "profiles.connection.threebotUnavailable": "Threebot indisponible",
   "profiles.connection.retryingIn": "Nouvel essai dans {seconds}\u00A0s",
+  "profiles.connection.unreadyProviders": "Fournisseurs nécessitant une connexion : {providers}",
   "profiles.deleteConfirm": "Supprimer définitivement {name}\u00A0? Cela supprime le profil, ses Bots, salons, paramètres et données du Coffre. Cette action est irréversible.",
   "profiles.deleting": "Suppression…",
   "profiles.deletePermanently": "Supprimer définitivement",

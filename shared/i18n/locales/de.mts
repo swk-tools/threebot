@@ -1407,6 +1407,7 @@ export const catalog: MessageCatalog = {
   "profiles.connection.statusUnavailable": "Status nicht verfügbar",
   "profiles.connection.threebotUnavailable": "Threebot nicht verfügbar",
   "profiles.connection.retryingIn": "Neuer Versuch in {seconds} s",
+  "profiles.connection.unreadyProviders": "Anbieter, die eine Anmeldung benötigen: {providers}",
   "profiles.deleteConfirm": "{name} endgültig löschen? Dadurch werden das Profil sowie seine Bots, Räume, Einstellungen und Tresordaten entfernt. Dies kann nicht rückgängig gemacht werden.",
   "profiles.deleting": "Wird gelöscht…",
   "profiles.deletePermanently": "Endgültig löschen",

@@ -1407,6 +1407,7 @@ export const catalog: MessageCatalog = {
   "profiles.connection.statusUnavailable": "状态不可用",
   "profiles.connection.threebotUnavailable": "Threebot 不可用",
   "profiles.connection.retryingIn": "{seconds} 秒后重试",
+  "profiles.connection.unreadyProviders": "需要登录的提供商：{providers}",
   "profiles.deleteConfirm": "确定要永久删除 {name} 吗？这将移除该配置文件及其 Bot、房间、设置和保险库数据，且无法撤销。",
   "profiles.deleting": "正在删除…",
   "profiles.deletePermanently": "永久删除",

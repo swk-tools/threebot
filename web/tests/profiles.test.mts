@@ -269,7 +269,8 @@ test("ProfileManager renders connection states, Open T3 Code links, and Renew to
       return Response.json({
         connections: {
           personal: { url: "http://127.0.0.1:3773", label: "Main", version: "0.1.9", status: "token-required", gateway: "available" },
-          work: { url: "http://127.0.0.1:4773", label: "Work", status: "connected", gateway: "available" },
+          work: { url: "http://127.0.0.1:4773", label: "Work", status: "connected", gateway: "available",
+            unreadyProviders: [{ id: "antigravity", name: "Antigravity", status: "needs-sign-in", message: "Sign in with Google to use Antigravity" }] },
           lab: { url: "http://127.0.0.1:5773", status: "offline", gateway: "available" },
           moved: { url: "http://127.0.0.1:6773", status: "different-environment", gateway: "available" },
           old: { url: "http://127.0.0.1:7773", status: "archived", gateway: "archived" },
@@ -292,6 +293,7 @@ test("ProfileManager renders connection states, Open T3 Code links, and Renew to
   assert.match(dialogText, /Offline/);
   assert.match(dialogText, /Environment changed/);
   assert.match(dialogText, /Archived/);
+  assert.match(dialogText, /Providers needing sign-in: Antigravity \(needs-sign-in\) — Sign in with Google to use Antigravity/);
 
   // Open T3 Code only appears for personal (token-required) and work (connected), not offline/different-environment/archived.
   const t3Links = [...document.querySelectorAll("a")].filter((a) => a.textContent?.includes("Open T3 Code"));
