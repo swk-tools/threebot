@@ -1041,3 +1041,123 @@ test("profileConnections reports enabled providers that are not ready, and fails
   assert.equal(offline.personal?.status, "offline");
   assert.equal(offline.personal?.unreadyProviders, undefined);
 });
+
+test("addProfile rejects existing/in-flight profile dirs and managed rollback preserves committed winners", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-cli-race-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const reserved = await Promise.all([reservePort(), reservePort(), reservePort(), reservePort()]);
+  await Promise.all(reserved.map(r => r.close()));
+  const [primaryPort, , cliPort, winnerPort] = reserved.map(r => r.port).sort((a, b) => a - b);
+
+  const t3Personal = await startFakeT3(root, 0, { environmentId: "race-personal", tokens: ["tok-personal"] });
+  const t3Cli = await startFakeT3(root, 0, { environmentId: "race-cli-env", tokens: ["tok-cli"] });
+  t.after(async () => { await Promise.all([t3Personal.close(), t3Cli.close()]); });
+
+  const fakeT3NeverReady = path.join(root, "fake-t3-never-ready.mjs");
+  await writeFile(fakeT3NeverReady, `#!/usr/bin/env node
+import http from "node:http";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+if (args[0] === "serve") {
+  const port = Number(flag("--port") || 4774);
+  const baseDir = flag("--base-dir") || process.cwd();
+  mkdirSync(baseDir, { recursive: true });
+  const srv = http.createServer((_req, res) => { res.writeHead(503); res.end(); });
+  srv.listen(port, "127.0.0.1", () => writeFileSync(path.join(baseDir, "started"), String(process.pid)));
+  const shutdown = () => { srv.close(() => process.exit(0)); srv.closeAllConnections?.(); };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+`, "utf8");
+  await chmod(fakeT3NeverReady, 0o755);
+
+  // Layer 1a: Concurrent addProfile() against an in-flight managed add must reject cleanly without touching the dir.
+  const inflightManaged = addLocalProfile({
+    home: root,
+    primaryPort,
+    primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+    primaryToken: "tok-personal",
+    id: "work",
+    name: "Work",
+    color: undefined,
+    avatar: undefined,
+    managedT3: true,
+    t3Bin: fakeT3NeverReady,
+    readyTimeoutMs: 1_200,
+  });
+  const startedPath = path.join(root, "profiles", "work", "t3-data", "started");
+  await waitFor(async () => (await readFile(startedPath, "utf8").catch(() => "")).trim() !== "", "Managed provisioning child did not start");
+
+  await assert.rejects(
+    addProfile({
+      home: root,
+      primaryPort,
+      primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+      primaryToken: "tok-personal",
+      id: "work",
+      name: "Work CLI",
+      port: cliPort,
+      t3Url: `http://127.0.0.1:${t3Cli.port}`,
+      token: "tok-cli",
+    }),
+    /already exists/i,
+  );
+  // Managed provisioning eventually times out and rolls back its own uncommitted directory.
+  await assert.rejects(inflightManaged, /did not become ready/i);
+  assert.equal(existsSync(path.join(root, "profiles", "work")), false);
+
+  // Layer 1b: addProfile() on a pre-existing directory (e.g. another process's dir) rejects on EEXIST without deleting it.
+  const preexistingDir = path.join(root, "profiles", "preexisting");
+  await mkdir(preexistingDir, { recursive: true });
+  await writeFile(path.join(preexistingDir, "keep.txt"), "keep", "utf8");
+  await assert.rejects(
+    addProfile({
+      home: root,
+      primaryPort,
+      primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+      primaryToken: "tok-personal",
+      id: "preexisting",
+      name: "Preexisting",
+      port: cliPort,
+      t3Url: `http://127.0.0.1:${t3Cli.port}`,
+      token: "tok-cli",
+    }),
+    /already exists/i,
+  );
+  assert.equal(await readFile(path.join(preexistingDir, "keep.txt"), "utf8"), "keep");
+
+  // Layer 2: Even if another writer commits the profile into profiles.json before a failing managed add rolls back,
+  // rollback checks profiles.json under the store lock and preserves the committed winner's directory and token.
+  const committedManaged = addLocalProfile({
+    home: root,
+    primaryPort,
+    primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+    primaryToken: "tok-personal",
+    id: "winner",
+    name: "Winner",
+    color: undefined,
+    avatar: undefined,
+    managedT3: true,
+    t3Bin: fakeT3NeverReady,
+    readyTimeoutMs: 1_200,
+  });
+  const winnerStarted = path.join(root, "profiles", "winner", "t3-data", "started");
+  await waitFor(async () => (await readFile(winnerStarted, "utf8").catch(() => "")).trim() !== "", "Winner provisioning child did not start");
+
+  await writeFile(path.join(root, "profiles", "winner", "t3-token"), "cli-winner-token\n", { mode: 0o600 });
+  await writeFile(path.join(root, "profiles.json"), JSON.stringify([{
+    id: "winner",
+    name: "Winner CLI",
+    color: "slate",
+    avatar: "initials",
+    port: winnerPort,
+    t3Url: `http://127.0.0.1:${t3Cli.port}`,
+    environmentId: "race-cli-env",
+  }], null, 2) + "\n", { mode: 0o600 });
+
+  await assert.rejects(committedManaged, /did not become ready/i);
+  assert.equal(existsSync(path.join(root, "profiles", "winner")), true, "managed rollback deleted a committed profile directory");
+  assert.equal((await readFile(path.join(root, "profiles", "winner", "t3-token"), "utf8")).trim(), "cli-winner-token");
+});

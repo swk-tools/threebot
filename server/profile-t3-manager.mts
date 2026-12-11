@@ -80,11 +80,14 @@ export function terminateProcessTree(
 }
 
 const activeProvisioningChildren = new Set<ChildProcess>();
+const onProvisioningParentExit = () => {
+  terminateProvisioningChildren("SIGKILL");
+};
 
 function registerProvisioningChild(child: ChildProcess): void {
   const wasEmpty = activeProvisioningChildren.size === 0;
   activeProvisioningChildren.add(child);
-  if (wasEmpty) process.on("exit", terminateProvisioningChildren);
+  if (wasEmpty) process.on("exit", onProvisioningParentExit);
   child.once("exit", () => unregisterProvisioningChild(child));
   child.once("error", () => {
     if (child.pid === undefined) unregisterProvisioningChild(child);
@@ -94,22 +97,20 @@ function registerProvisioningChild(child: ChildProcess): void {
 function unregisterProvisioningChild(child: ChildProcess): void {
   if (!activeProvisioningChildren.delete(child)) return;
   if (activeProvisioningChildren.size === 0) {
-    process.off("exit", terminateProvisioningChildren);
+    process.off("exit", onProvisioningParentExit);
   }
 }
 
-/** Synchronously terminate all in-flight managed T3 provisioning children (for parent shutdown / exit). */
-export function terminateProvisioningChildren(): void {
+/**
+ * Synchronously terminate all in-flight managed T3 provisioning children (for parent shutdown / exit).
+ * Sends SIGKILL on POSIX (and `taskkill /T /F` synchronously on Windows) with zero timers so
+ * `process.on("exit")` handlers reliably kill children that trap or ignore SIGTERM.
+ */
+export function terminateProvisioningChildren(signal: NodeJS.Signals = "SIGKILL"): void {
   for (const child of [...activeProvisioningChildren]) {
     unregisterProvisioningChild(child);
     if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-      terminateProcessTree(child, "SIGTERM", { sync: true });
-      if (process.platform !== "win32") {
-        const escalation = setTimeout(() => {
-          terminateProcessTree(child, "SIGKILL", { sync: true });
-        }, 250);
-        escalation.unref();
-      }
+      terminateProcessTree(child, signal, { sync: true });
     }
   }
 }
@@ -601,21 +602,18 @@ export function createManagedT3Supervisor({
     return { running, lastError };
   }
 
-  /** Synchronous best-effort kill for parent-exit paths, where awaiting `stop()` may never complete. */
-  function terminate(): void {
+  /**
+   * Synchronous best-effort kill for parent-exit paths, where timers and awaiting `stop()` never run.
+   * Sends SIGKILL on POSIX (and `taskkill /T /F` synchronously on Windows) with zero timers.
+   */
+  function terminate(signal: NodeJS.Signals = "SIGKILL"): void {
     stopped = true;
     clearTimers();
     const proc = child;
     child = undefined;
     running = false;
     if (proc && proc.pid !== undefined && proc.exitCode === null && proc.signalCode === null) {
-      terminateProcessTree(proc, "SIGTERM", { sync: true });
-      if (process.platform !== "win32") {
-        const escalation = setTimeout(() => {
-          terminateProcessTree(proc, "SIGKILL", { sync: true });
-        }, 250);
-        escalation.unref();
-      }
+      terminateProcessTree(proc, signal, { sync: true });
     }
   }
 

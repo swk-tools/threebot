@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -25,6 +27,7 @@ async function writeFakeT3Script(dir: string, {
   readyDelayMs = 0,
   exitWithStdout,
   recordEnv = false,
+  ignoreSigterm = false,
 }: {
   environmentId?: string;
   token?: string;
@@ -33,6 +36,7 @@ async function writeFakeT3Script(dir: string, {
   readyDelayMs?: number;
   exitWithStdout?: string;
   recordEnv?: boolean;
+  ignoreSigterm?: boolean;
 } = {}) {
   const scriptPath = path.join(dir, "fake-t3.mjs");
   const source = `#!/usr/bin/env node
@@ -112,7 +116,11 @@ if (args[0] === "serve") {
     server.close(() => process.exit(0));
     server.closeAllConnections?.();
   };
-  process.on("SIGTERM", shutdown);
+  if (${JSON.stringify(ignoreSigterm)}) {
+    process.on("SIGTERM", () => {});
+  } else {
+    process.on("SIGTERM", shutdown);
+  }
   process.on("SIGINT", shutdown);
 } else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
   if (${JSON.stringify(failAuth)}) {
@@ -579,4 +587,76 @@ test("provisionManagedT3 includes stdout tail in failure diagnostics when stderr
     /ServeError: EADDRINUSE address already in use/,
   );
   assert.equal(existsSync(path.join(profileDir, "t3-data")), false);
+});
+
+test("synchronous process.on(exit) cleanup kills SIGTERM-ignoring managed T3 children immediately", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-exit-sigkill-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const managerUrl = new URL("./profile-t3-manager.mts", import.meta.url).href;
+  const fakeProvT3 = await writeFakeT3Script(root, { neverReady: true, ignoreSigterm: true });
+  const fakeSupDir = path.join(root, "sup-bin");
+  await chmod(fakeProvT3, 0o755);
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(fakeSupDir, { recursive: true });
+  const fakeSupT3 = await writeFakeT3Script(fakeSupDir, { environmentId: "env-trap", token: "tok-trap", ignoreSigterm: true });
+
+  const runParentAndVerifyDead = async (mode: "provision" | "supervisor", profileDir: string, t3Bin: string) => {
+    const port = await pickManagedT3Port();
+    const runner = path.join(root, `parent-${mode}.mts`);
+    const source = `
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { createManagedT3Supervisor, provisionManagedT3 } from ${JSON.stringify(managerUrl)};
+
+const profileDir = ${JSON.stringify(profileDir)};
+const t3Bin = ${JSON.stringify(t3Bin)};
+const port = ${JSON.stringify(port)};
+const startedPath = path.join(profileDir, "t3-data", "started");
+
+if (${JSON.stringify(mode)} === "provision") {
+  void provisionManagedT3({ t3Bin, profileDir, port, readyTimeoutMs: 15_000 }).catch(() => {});
+} else {
+  const sup = createManagedT3Supervisor({ t3Bin, profileId: "exit-trap", profileDir, port });
+  process.once("exit", () => sup.terminate("SIGKILL"));
+  sup.start();
+}
+
+for (let i = 0; i < 200; i++) {
+  const raw = await readFile(startedPath, "utf8").catch(() => "");
+  if (raw.trim()) {
+    process.stdout.write("CHILD_PID=" + raw.trim() + "\\n");
+    process.exit(0);
+  }
+  await delay(25);
+}
+process.exit(2);
+`;
+    await writeFile(runner, source, "utf8");
+    const parent = spawn(process.execPath, [runner], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    parent.stdout.on("data", (chunk) => { stdout += String(chunk); });
+    parent.stderr.on("data", (chunk) => { stderr += String(chunk); });
+    const [code] = await once(parent, "close");
+    assert.equal(code, 0, `parent-${mode} exited with ${code}: ${stderr}`);
+    const match = /CHILD_PID=(\d+)/.exec(stdout);
+    assert.ok(match, `parent-${mode} did not report CHILD_PID: ${stdout}`);
+    const childPid = Number(match[1]);
+    t.after(() => { try { process.kill(childPid, "SIGKILL"); } catch { /* already gone */ } });
+
+    // The SIGTERM-ignoring child must be dead immediately after parent exit (not waiting on any timer).
+    await waitFor(() => {
+      try {
+        process.kill(childPid, 0);
+        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ESRCH";
+      }
+    }, `SIGTERM-ignoring ${mode} child (${childPid}) survived parent exit`, 20);
+  };
+
+  await runParentAndVerifyDead("provision", path.join(root, "profiles", "prov-trap"), fakeProvT3);
+  await runParentAndVerifyDead("supervisor", path.join(root, "profiles", "sup-trap"), fakeSupT3);
 });

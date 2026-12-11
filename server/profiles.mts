@@ -349,24 +349,33 @@ export async function renewProfileToken(home: string, primaryPort: number, id: s
   });
 }
 
-export async function addProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir = defaultT3SecretsDir(), primaryToken, reservedPorts = [], id, name, port, t3Url, token, t3SecretsDir, color, avatar, managedT3, managedT3Port }: {
+type AddProfileInput = {
   home: string; primaryPort: number; primaryT3Url: string; primaryT3SecretsDir?: string; primaryToken?: string; reservedPorts?: number[];
   id: string; name: string; port: number; t3Url: string; token: string; t3SecretsDir?: string; color?: unknown; avatar?: unknown;
   managedT3?: boolean; managedT3Port?: number;
-}) {
+};
+
+async function addProfileInternal(
+  { home, primaryPort, primaryT3Url, primaryT3SecretsDir = defaultT3SecretsDir(), primaryToken, reservedPorts = [], id, name, port, t3Url, token, t3SecretsDir, color, avatar, managedT3, managedT3Port }: AddProfileInput,
+  ownership: { dirReserved: boolean; dirCreated: boolean },
+) {
   if (!ID.test(id) || id === primary.id) throw new Error("Choose a profile ID such as work. Personal is the existing profile");
   const style = profileStyle({ name, color, avatar });
   if (!token || /\s/.test(token)) throw new Error("Enter one T3 Code access token");
   // Personal's token is never sent to another environment, not even to be refused there.
   if (primaryToken && token === primaryToken.trim()) throw new Error("Use a token from this profile's own T3 Code environment");
   t3Url = normalizeT3Url(t3Url);
+  const dir = profileHome(home, id);
+  const dirKey = canonical(dir);
   const existing = readProfiles(home, primaryPort);
-  if (existing.some(p => p.id === id)) throw new Error(`Profile ${id} already exists`);
+  if (existing.some(p => p.id === id) || (!ownership.dirReserved && pendingProfileDirs.has(dirKey)) || (!ownership.dirCreated && existsSync(dir))) {
+    throw new Error(`Profile ${id} already exists`);
+  }
   if (t3SecretsDir !== undefined) {
     if (!path.isAbsolute(t3SecretsDir)) throw new Error("T3 secrets directory must be an absolute path");
     assertNoSecretsOverlap(home, t3SecretsDir, primaryT3SecretsDir, existing, id);
   } else {
-    assertNoSecretsOverlap(home, path.join(profileHome(home, id), "t3-secrets"), primaryT3SecretsDir, existing, id);
+    assertNoSecretsOverlap(home, path.join(dir, "t3-secrets"), primaryT3SecretsDir, existing, id);
   }
   const reserved = reservedProfilePorts(existing, primaryPort, reservedPorts);
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || reserved.has(port) || port === managedT3Port) throw new Error("Choose an unused profile port between 1024 and 65535");
@@ -380,26 +389,55 @@ export async function addProfile({ home, primaryPort, primaryT3Url, primaryT3Sec
   catch { throw new Error("Could not sign in to the T3 Code environment. Check its URL and token"); }
   finally { client.close(); }
 
-  return updateProfiles(home, primaryPort, async (latest, save) => {
-    const latestReserved = reservedProfilePorts(latest, primaryPort, reservedPorts);
-    if (latest.some(p => p.id === id || p.environmentId === targetEnvironment || p.t3Url === t3Url) || latestReserved.has(port) || port === managedT3Port) {
-      throw new Error("That profile ID, port, or T3 environment is already in use");
-    }
-    const candidateSecrets = t3SecretsDir ?? path.join(profileHome(home, id), "t3-secrets");
-    assertNoSecretsOverlap(home, candidateSecrets, primaryT3SecretsDir, latest, id);
-    const dir = profileHome(home, id);
-    const tokenFile = path.join(dir, "t3-token");
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(tokenFile, token + "\n", { flag: "wx", mode: 0o600 });
-    const profile: Profile = {
-      id, ...style, port, t3Url, environmentId: targetEnvironment,
-      ...(t3SecretsDir ? { t3SecretsDir } : {}),
-      ...(managedT3 ? { managedT3: true, ...(managedT3Port ? { managedT3Port } : {}) } : {}),
-    };
-    try { await save([...latest, profile]); }
-    catch (error) { await unlink(tokenFile).catch(() => {}); throw error; }
-    return profile;
-  });
+  const selfReserved = !ownership.dirReserved;
+  if (selfReserved) {
+    if (pendingProfileDirs.has(dirKey)) throw new Error(`Profile ${id} already exists`);
+    pendingProfileDirs.add(dirKey);
+  }
+  try {
+    return await updateProfiles(home, primaryPort, async (latest, save) => {
+      const latestReserved = reservedProfilePorts(latest, primaryPort, reservedPorts);
+      if (latest.some(p => p.id === id || p.environmentId === targetEnvironment || p.t3Url === t3Url) || latestReserved.has(port) || port === managedT3Port) {
+        throw new Error("That profile ID, port, or T3 environment is already in use");
+      }
+      const candidateSecrets = t3SecretsDir ?? path.join(dir, "t3-secrets");
+      assertNoSecretsOverlap(home, candidateSecrets, primaryT3SecretsDir, latest, id);
+      const tokenFile = path.join(dir, "t3-token");
+      let createdDir = false;
+      if (!ownership.dirCreated) {
+        await mkdir(path.join(home, "profiles"), { recursive: true, mode: 0o700 });
+        try {
+          await mkdir(dir, { mode: 0o700 });
+          createdDir = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+            throw new Error(`Profile ${id} already exists`);
+          }
+          throw error;
+        }
+      }
+      try {
+        await writeFile(tokenFile, token + "\n", { flag: "wx", mode: 0o600 });
+        const profile: Profile = {
+          id, ...style, port, t3Url, environmentId: targetEnvironment,
+          ...(t3SecretsDir ? { t3SecretsDir } : {}),
+          ...(managedT3 ? { managedT3: true, ...(managedT3Port ? { managedT3Port } : {}) } : {}),
+        };
+        await save([...latest, profile]);
+        return profile;
+      } catch (error) {
+        await unlink(tokenFile).catch(() => {});
+        if (createdDir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+        throw error;
+      }
+    });
+  } finally {
+    if (selfReserved) pendingProfileDirs.delete(dirKey);
+  }
+}
+
+export async function addProfile(input: AddProfileInput) {
+  return addProfileInternal(input, { dirReserved: false, dirCreated: false });
 }
 
 async function isStaleLock(lockPath: string): Promise<boolean> {
@@ -795,7 +833,7 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
         label: `Threebot ${id}`,
         readyTimeoutMs,
       });
-      const profile = await addProfile({
+      const profile = await addProfileInternal({
         home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts,
         id, ...style, port,
         t3Url: provisioned.t3Url,
@@ -803,7 +841,7 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
         t3SecretsDir: provisioned.secretsDir,
         managedT3: true,
         managedT3Port: provisioned.port,
-      });
+      }, { dirReserved: true, dirCreated: true });
       committed = true;
       releaseHeldListener(profile.id);
       heldListeners.set(profile.id, listener);
@@ -813,9 +851,15 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
     } catch (error) {
       listener?.close();
       if (provisioned) await provisioned.stop().catch(() => {});
-      // Only roll back the profile folder if this call created it and has not committed the profile.
+      // Only roll back the profile folder if this call created it, has not committed the profile,
+      // and profiles.json under the store lock still has no committed profile with this ID.
       if (ownsProfileDir && !committed) {
-        await rm(profileHome(home, id), { recursive: true, force: true }).catch(() => {});
+        const dir = profileHome(home, id);
+        await updateProfiles(home, primaryPort, async (latest) => {
+          if (!latest.some(p => p.id === id)) {
+            await rm(dir, { recursive: true, force: true }).catch(() => {});
+          }
+        }).catch(() => {});
       }
       throw error;
     } finally {
@@ -854,7 +898,10 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
   const listener = await bindProfilePort(primaryPort, avoidPorts);
   const port = (listener.address() as AddressInfo).port;
   try {
-    const profile = await addProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts, id, ...style, port, ...connection });
+    const profile = await addProfileInternal(
+      { home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts, id, ...style, port, ...connection },
+      { dirReserved: true, dirCreated: false },
+    );
     releaseHeldListener(profile.id);
     heldListeners.set(profile.id, listener);
     return profile;
@@ -1195,16 +1242,16 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
   }
   // Parent exit must not orphan supervised or in-flight provisioning `t3 serve` children.
   const onParentExit = () => {
-    for (const entry of [...running.values()]) entry.t3?.terminate();
-    terminateProvisioningChildren();
+    for (const entry of [...running.values()]) entry.t3?.terminate("SIGKILL");
+    terminateProvisioningChildren("SIGKILL");
   };
   process.once("exit", onParentExit);
   function stopAll(): void {
     stopped = true;
     // Terminate managed `t3 serve` children (both supervised and in-flight provisioning)
     // synchronously while `onParentExit` is still registered, then run the usual cleanup.
-    for (const entry of [...running.values()]) entry.t3?.terminate();
-    terminateProvisioningChildren();
+    for (const entry of [...running.values()]) entry.t3?.terminate("SIGKILL");
+    terminateProvisioningChildren("SIGKILL");
     sync([]);
     process.off("exit", onParentExit);
   }
