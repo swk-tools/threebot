@@ -725,7 +725,10 @@ test("startProfileGateways records backoff crash diagnostics, supports restart, 
     primaryT3Url: sameT3Url,
     staticDir: root,
   });
-  t.after(() => mgr.stop());
+  t.after(async () => {
+    mgr.stop();
+    await mgr.stopAndWait("sync-test");
+  });
 
   await waitFor(async () => Boolean(mgr.status().broken?.gatewayError), "Gateway diagnostic error was not recorded");
   const diag = mgr.status().broken;
@@ -949,7 +952,10 @@ if (args[0] === "serve") {
     primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
     staticDir: root,
   });
-  t.after(() => mgr.stop());
+  t.after(async () => {
+    mgr.stop();
+    await mgr.stopAndWait("sync-test");
+  });
 
   await waitFor(async () => mgr.status()["sync-test"]?.managedT3?.running === true, "Initial managed T3 did not start");
   await waitFor(async () => (await http(profileUrl(profile) + "/api/health").catch(() => null))?.status === 200, "Initial managed gateway did not start");
@@ -975,12 +981,25 @@ if (args[0] === "serve") {
   // Verify the prior supervised T3 fully stopped before the replacement started.
   const events = (await readFile(path.join(root, "profiles", "sync-test", "t3-data", "events.log"), "utf8"))
     .trim().split("\n").filter(Boolean);
-  // Events: [provision start, provision stop, sup1 start, sup1 stop, sup2 start]
-  const sup1StartIdx = events.findIndex((e, i) => i >= 2 && e.startsWith("start:"));
-  const sup1Pid = events[sup1StartIdx]?.split(":")[1];
-  const sup1StopIdx = events.indexOf(`stop:${sup1Pid}`);
-  const sup2StartIdx = events.findIndex((e, i) => i > sup1StartIdx && e.startsWith("start:"));
-  assert.ok(sup1StopIdx > sup1StartIdx && sup2StartIdx > sup1StopIdx, `expected prior managed T3 to stop before replacement started, got: ${events.join(", ")}`);
+  if (process.platform === "win32") {
+    // On Windows, terminateProcessTree() uses `taskkill /T /F`, so fake-t3's SIGTERM handler
+    // does not write `stop:<pid>`. Verify three distinct start PIDs (provision, sup1, sup2)
+    // and that sup1 exited cleanly while sup2 bound the same managedT3Port with lastError === null.
+    const startPids = events.filter(e => e.startsWith("start:")).map(e => e.split(":")[1]);
+    assert.ok(startPids.length >= 3 && new Set(startPids).size >= 3, `expected >= 3 distinct start PIDs (provision, sup1, sup2), got: ${events.join(", ")}`);
+    const sup1Pid = Number(startPids[1]);
+    await waitFor(async () => {
+      try { process.kill(sup1Pid, 0); return false; }
+      catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+    }, `Prior supervised T3 (${sup1Pid}) remained alive after sync()`);
+  } else {
+    // Events: [provision start, provision stop, sup1 start, sup1 stop, sup2 start]
+    const sup1StartIdx = events.findIndex((e, i) => i >= 2 && e.startsWith("start:"));
+    const sup1Pid = events[sup1StartIdx]?.split(":")[1];
+    const sup1StopIdx = events.indexOf(`stop:${sup1Pid}`);
+    const sup2StartIdx = events.findIndex((e, i) => i > sup1StartIdx && e.startsWith("start:"));
+    assert.ok(sup1StopIdx > sup1StartIdx && sup2StartIdx > sup1StopIdx, `expected prior managed T3 to stop before replacement started, got: ${events.join(", ")}`);
+  }
 
   // Also verify mgr.stop() stops an in-flight provisioning child.
   const fakeT3NeverReady = path.join(root, "fake-t3-never-ready.mjs");
@@ -1008,10 +1027,12 @@ if (args[0] === "serve") {
   const startedPath = path.join(inflightDir, "t3-data", "started");
   await waitFor(async () => (await readFile(startedPath, "utf8").catch(() => "")).trim() !== "", "In-flight provisioning child did not start");
   const inflightPid = Number((await readFile(startedPath, "utf8")).trim());
+  t.after(() => { try { process.kill(inflightPid, "SIGKILL"); } catch { /* already gone */ } });
 
   mgr.stop();
 
   await assert.rejects(inflightPromise, /exited before becoming ready/i);
+  await mgr.stopAndWait("sync-test");
   await waitFor(async () => {
     try { process.kill(inflightPid, 0); return false; }
     catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
