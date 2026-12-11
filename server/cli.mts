@@ -348,7 +348,7 @@ async function profilesCommand(args: string[], flags: Flags) {
     const managed = await addLocalProfile({
       home, primaryPort: port, primaryT3Url: settings().T3_URL || "http://127.0.0.1:3773",
       primaryT3SecretsDir: defaultT3SecretsDir(), primaryToken: primaryToken(),
-      name: flags.name, color: flags.color, avatar: flags.avatar,
+      id, name: flags.name, color: flags.color, avatar: flags.avatar,
       managedT3: true,
     });
     const reloadedManaged = notifyGatewayProfileReload();

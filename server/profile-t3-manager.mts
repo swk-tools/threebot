@@ -264,6 +264,8 @@ export function createManagedT3Supervisor({
   let lastError: string | null = null;
   let running = false;
   let stopPromise: Promise<void> | undefined;
+  /** A start is under way: a second one would spawn a child nobody tracks on the same port. */
+  let starting = false;
 
   function clearTimers() {
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = undefined; }
@@ -281,14 +283,17 @@ export function createManagedT3Supervisor({
   }
 
   async function spawnT3() {
-    if (stopped) return;
-    if (stopPromise) await stopPromise;
-    if (stopped) return;
-
+    if (starting) return;
+    starting = true;
+    let proc: ChildProcess | undefined;
     try {
+      if (stopped) return;
+      if (stopPromise) await stopPromise;
+      if (stopped) return;
+
       await mkdir(dataDir, { recursive: true, mode: 0o700 });
       await mkdir(resolvedSecretsDir, { recursive: true, mode: 0o700 });
-      if (stopped) return;
+      if (stopped || restarting) return;
 
       const cmd = spawnCommand(t3Bin, [
         "serve",
@@ -297,7 +302,7 @@ export function createManagedT3Supervisor({
         "--port", String(port),
         "--no-browser",
       ]);
-      const proc = spawn(cmd.command, cmd.args, {
+      proc = spawn(cmd.command, cmd.args, {
         stdio: ["ignore", "inherit", "inherit"],
         windowsVerbatimArguments: Boolean(cmd.windowsVerbatimArguments),
         env: process.env,
@@ -311,6 +316,9 @@ export function createManagedT3Supervisor({
         if (healthyTimer) { clearTimeout(healthyTimer); healthyTimer = undefined; }
         if (stopped) return;
         if (restarting) {
+          // A startup is still settling this exit (it is awaiting readiness); leave the
+          // respawn to that startup's finally, which runs once `starting` clears.
+          if (starting) return;
           restarting = false;
           failures = 0;
           lastError = null;
@@ -327,11 +335,14 @@ export function createManagedT3Supervisor({
       });
       proc.once("error", (error) => {
         console.error(`Threebot managed T3 (${profileId}):`, error.message);
-        if (!proc.pid) handleExit(error.message);
+        if (!proc?.pid) handleExit(error.message);
       });
 
       await waitForT3Environment(t3Url, proc);
       if (stopped || child !== proc) return;
+      // A restart arrived during startup: its SIGTERM/exit already queued a fresh start
+      // for this startup's finally; this (dying) child must not be marked ready.
+      if (restarting) return;
       running = true;
       lastError = null;
       healthyTimer = setTimeout(() => {
@@ -342,18 +353,29 @@ export function createManagedT3Supervisor({
       healthyTimer.unref();
       onReady?.();
     } catch (error) {
+      // A start that never spawned a child (or one replaced by a newer start) owns nothing here.
+      if (!proc || child !== proc) return;
+      if (stopped || restarting) return;
       running = false;
       // A start that never became ready may still have a live child holding the port; stop it before retrying.
-      if (child && child.exitCode === null && child.signalCode === null) {
-        const stray = child;
-        if (child === stray) child = undefined;
-        await stopChildProcess(stray);
+      if (proc.exitCode === null && proc.signalCode === null) {
+        if (child === proc) child = undefined;
+        await stopChildProcess(proc);
       }
-      if (stopped) return;
       failures += 1;
       lastError = error instanceof Error ? error.message : String(error);
       console.error(`Threebot managed T3 (${profileId}):`, lastError);
       scheduleRetry();
+    } finally {
+      starting = false;
+      // A restart that arrived while this start was under way: its exit handler queues the
+      // respawn when the child is still live; with no live child, start fresh here.
+      if (restarting && !stopped && !child) {
+        restarting = false;
+        failures = 0;
+        lastError = null;
+        void spawnT3();
+      }
     }
   }
 
@@ -380,6 +402,13 @@ export function createManagedT3Supervisor({
     clearTimers();
     failures = 0;
     lastError = null;
+    // A startup is already under way: queue the restart for when it settles instead of
+    // spawning a second `t3 serve` on the same port.
+    if (starting) {
+      restarting = true;
+      if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+      return;
+    }
     if (child && child.exitCode === null && child.signalCode === null) {
       restarting = true;
       child.kill("SIGTERM");

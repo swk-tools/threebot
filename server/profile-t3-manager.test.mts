@@ -19,11 +19,12 @@ async function writeFakeT3Script(dir: string, {
   token = "managed-token-123",
   failAuth = false,
   neverReady = false,
-}: { environmentId?: string; token?: string; failAuth?: boolean; neverReady?: boolean } = {}) {
+  readyDelayMs = 0,
+}: { environmentId?: string; token?: string; failAuth?: boolean; neverReady?: boolean; readyDelayMs?: number } = {}) {
   const scriptPath = path.join(dir, "fake-t3.mjs");
   const source = `#!/usr/bin/env node
 import http from "node:http";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -51,6 +52,18 @@ if (args[0] === "serve") {
     if (${JSON.stringify(neverReady)} && req.url === "/.well-known/t3/environment") {
       res.writeHead(503, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "not ready" }));
+      return;
+    }
+    // Let a test restart land inside waitForT3Environment: answer ready only after a delay.
+    // The second (post-restart) child must also become ready, so count starts via the pid file.
+    if (${JSON.stringify(readyDelayMs)} > 0 && req.url === "/.well-known/t3/environment") {
+      appendFileSync(path.join(baseDir, "starts.log"), String(process.pid) + "\\n");
+      setTimeout(() => {
+        if (server.listening) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ environmentId: ${JSON.stringify(environmentId)}, label: "Fake Managed T3", serverVersion: "1.0.0-test" }));
+        }
+      }, ${JSON.stringify(readyDelayMs)});
       return;
     }
     if (req.url === "/.well-known/t3/environment") {
@@ -242,6 +255,54 @@ test("createManagedT3Supervisor terminate() stops the child synchronously", asyn
       return true;
     }
   }, "Managed T3 child survived terminate()");
+});
+
+test("createManagedT3Supervisor restart() during startup leaves exactly one ready child", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-supervisor-restart-race-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // Ready answers are delayed so the restart lands inside waitForT3Environment.
+  const scriptPath = await writeFakeT3Script(root, { environmentId: "env-race", token: "tok-race", readyDelayMs: 800 });
+  const profileDir = path.join(root, "profiles", "race");
+  const port = await pickManagedT3Port();
+
+  let readyCount = 0;
+  const supervisor = createManagedT3Supervisor({
+    t3Bin: scriptPath,
+    profileId: "race",
+    profileDir,
+    port,
+    onReady: () => { readyCount += 1; },
+  });
+  t.after(() => supervisor.stop());
+
+  supervisor.start();
+  // Both the initial start and this restart run while `starting` is true.
+  await delay(150);
+  supervisor.restart();
+  await delay(150);
+  supervisor.restart();
+
+  await waitFor(() => supervisor.status().running, "Supervisor did not become running after restart during startup");
+  // Give a stray second child (or the old catch's kill/retry) time to show up.
+  await delay(500);
+
+  const starts = (await readFile(path.join(profileDir, "t3-data", "starts.log"), "utf8").catch(() => ""))
+    .trim().split("\n").filter(Boolean);
+  assert.equal(supervisor.status().running, true);
+  assert.equal(supervisor.status().lastError, null);
+  assert.equal(readyCount, 1, `expected one ready signal, got ${readyCount}`);
+  // The initial child plus exactly one replacement: a second concurrent `t3 serve`
+  // on the same port (or a stray kill of the newer child) would add more starts
+  // or leave a dead final child.
+  assert.equal(starts.length, 2, `expected exactly 2 child starts (initial + one restart), got ${starts.length}: ${starts.join(",")}`);
+  const survivorPid = starts[starts.length - 1];
+  assert.ok(survivorPid);
+  // Only one child remains, and it answers on the managed port.
+  const res = await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`, { signal: AbortSignal.timeout(2000) });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json() as { environmentId?: string }).environmentId, "env-race");
+  await supervisor.stop();
 });
 
 test("spawnCommand wraps Windows .cmd/.bat shims via cmd.exe with quoted arguments", () => {

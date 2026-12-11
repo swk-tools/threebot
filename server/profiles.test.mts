@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,9 +13,11 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { startFakeT3 } from "../scripts/fixture-t3.mts";
 import {
+  addLocalProfile,
   addProfile,
   editProfile,
   profileConnections,
+  profileUrl,
   readProfiles,
   removeProfile,
   startProfileGateways,
@@ -577,6 +579,119 @@ test("editProfile updates t3Token alongside name, supports t3Url changes, and en
   assert.deepEqual((await readdir(path.join(root, "profiles"))).filter(name => name.startsWith(".removed-")), []);
   await assert.rejects(removeProfile(root, primaryPort, "personal"), /default profile cannot be removed/);
   await assert.rejects(removeProfile(root, primaryPort, "../other"), /Profile not found/);
+});
+
+test("addLocalProfile with an explicit id runs a managed T3 profile through start/archive/restore/delete", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-managed-profile-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const primaryPortRes = await reservePort();
+  const primaryPort = primaryPortRes.port;
+  await primaryPortRes.close();
+  const t3Personal = await startFakeT3(root, 0, { environmentId: "managed-test-personal", tokens: ["fixture-personal"] });
+  t.after(() => t3Personal.close());
+
+  // Fake `t3` binary using startFakeT3 so WebSocket auth + environmentId checks succeed.
+  const fixtureT3Url = new URL("../scripts/fixture-t3.mts", import.meta.url).href;
+  const fakeT3 = path.join(root, "fake-t3.mjs");
+  await writeFile(fakeT3, `#!/usr/bin/env node
+import { mkdirSync } from "node:fs";
+import { startFakeT3 } from ${JSON.stringify(fixtureT3Url)};
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+if (args[0] === "serve") {
+  const port = Number(flag("--port") || 4774);
+  const baseDir = flag("--base-dir") || process.cwd();
+  mkdirSync(baseDir, { recursive: true });
+  const srv = await startFakeT3(baseDir, port, { environmentId: "managed-work-env", tokens: ["managed-token"] });
+  const shutdown = () => srv.close().finally(() => process.exit(0));
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+} else if (args[0] === "auth") {
+  console.log("managed-token");
+} else {
+  process.exit(2);
+}
+`, "utf8");
+  await chmod(fakeT3, 0o755);
+
+  // startProfileGateways discovers the binary itself; route it through the env override.
+  const previousT3Bin = process.env.THREEBOT_T3_BIN;
+  process.env.THREEBOT_T3_BIN = fakeT3;
+  const restoreT3Bin = () => {
+    if (previousT3Bin === undefined) delete process.env.THREEBOT_T3_BIN;
+    else process.env.THREEBOT_T3_BIN = previousT3Bin;
+  };
+  t.after(restoreT3Bin);
+
+  const profile = await addLocalProfile({
+    home: root,
+    primaryPort,
+    primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+    primaryToken: "fixture-personal",
+    id: "custom-id",
+    name: "My Work",
+    color: undefined,
+    avatar: undefined,
+    managedT3: true,
+    t3Bin: fakeT3,
+  });
+  assert.equal(profile.id, "custom-id", "addLocalProfile ignored the requested id");
+  assert.equal(profile.name, "My Work");
+  assert.equal(profile.environmentId, "managed-work-env");
+  assert.equal(profile.managedT3, true);
+  assert.ok(profile.managedT3Port, "managed profile has no managedT3Port");
+  assert.equal(profile.t3Url, `http://127.0.0.1:${profile.managedT3Port}`);
+  assert.deepEqual(readProfiles(root, primaryPort).map(p => p.id), ["custom-id"]);
+  assert.equal((await readFile(path.join(root, "profiles", "custom-id", "t3-token"), "utf8")).trim(), "managed-token");
+
+  const url = profileUrl(profile);
+  let mgr: ReturnType<typeof startProfileGateways> | undefined;
+  try {
+    mgr = startProfileGateways({
+      home: root,
+      profiles: [profile],
+      primaryPort,
+      primaryT3Url: `http://127.0.0.1:${t3Personal.port}`,
+      staticDir: root,
+    });
+    // start: the managed t3 and its gateway both come up under the requested id.
+    await waitFor(async () => (await http(url + "/api/health").catch(() => null))?.status === 200, "Managed profile gateway did not start");
+    assert.equal(mgr.status()["custom-id"]?.managedT3?.running, true, "managed T3 supervisor is not running");
+    const health = await http(url + "/api/health");
+    assert.equal(health.status, 200);
+    assert.equal(health.body.profile, "custom-id");
+
+    // archive: both the gateway and its managed T3 stop.
+    await editProfile(root, primaryPort, "custom-id", { archived: true });
+    mgr.sync(readProfiles(root, primaryPort));
+    await waitFor(async () => !(await http(url + "/api/health").catch(() => null)), "Archived managed profile stayed open");
+    await waitFor(async () => {
+      try {
+        const res = await fetch(`${profile.t3Url}/.well-known/t3/environment`, { signal: AbortSignal.timeout(500) });
+        return !res.ok;
+      } catch { return true; }
+    }, "Managed T3 kept answering after archive");
+
+    // restore: both come back.
+    await editProfile(root, primaryPort, "custom-id", { archived: false });
+    mgr.sync(readProfiles(root, primaryPort));
+    await waitFor(async () => (await http(url + "/api/health").catch(() => null))?.status === 200, "Restored managed profile did not start");
+    assert.equal(mgr.status()["custom-id"]?.managedT3?.running, true, "managed T3 supervisor did not restart on restore");
+
+    // delete: archive again, tear the gateways down, then remove the profile folder.
+    await editProfile(root, primaryPort, "custom-id", { archived: true });
+    mgr.sync(readProfiles(root, primaryPort));
+    await mgr.stopAndWait("custom-id");
+    await mgr.stop();
+    mgr = undefined;
+    await removeProfile(root, primaryPort, "custom-id");
+    assert.deepEqual(readProfiles(root, primaryPort), []);
+    assert.equal(existsSync(path.join(root, "profiles", "custom-id")), false);
+  } finally {
+    mgr?.stop();
+    await rm(root, { recursive: true, force: true });
+    await t3Personal.close();
+  }
 });
 
 test("startProfileGateways records backoff crash diagnostics, supports restart, and resolves stopAndWait cleanly", async t => {

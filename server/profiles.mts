@@ -651,20 +651,39 @@ async function bindProfilePort(primaryPort: number, avoidPorts: Set<number>): Pr
   return (await bind(0))!;
 }
 
-export async function addLocalProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts = [], name, color, avatar, managedT3, t3Url, token, t3SecretsDir, t3Bin, readyTimeoutMs }: {
+/** Validate a caller-chosen profile ID (the CLI's `profile add <id>`), matching addProfile's rules. */
+function normalizeProfileId(value: unknown): string {
+  if (typeof value !== "string" || !ID.test(value) || value === primary.id) {
+    throw new Error("Choose a profile ID such as work. Personal is the existing profile");
+  }
+  return value;
+}
+
+export async function addLocalProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts = [], id: requestedId, name, color, avatar, managedT3, t3Url, token, t3SecretsDir, t3Bin, readyTimeoutMs }: {
   home: string; primaryPort: number; primaryT3Url: string; primaryT3SecretsDir?: string; primaryToken?: string;
   /** Ports the default profile may still listen on, such as a Tailscale listener. */
-  reservedPorts?: number[]; name: unknown; color: unknown; avatar: unknown;
+  reservedPorts?: number[];
+  /** Caller-chosen ID (the CLI passes its `<id>` argument); derived from `name` when omitted. */
+  id?: string;
+  name: unknown; color: unknown; avatar: unknown;
   managedT3?: unknown; t3Url?: unknown; token?: unknown; t3SecretsDir?: unknown; t3Bin?: string; readyTimeoutMs?: number;
 }) {
   const style = profileStyle({ name, color, avatar });
   if (managedT3 !== undefined && typeof managedT3 !== "boolean") throw new Error("Invalid managedT3 flag");
 
   const existing = readProfiles(home, primaryPort);
-  const base = style.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "");
-  const prefix = /^[a-z]/.test(base) && base !== primary.id ? base : "profile";
-  let id = prefix;
-  for (let n = 2; existing.some(p => p.id === id) || existsSync(profileHome(home, id)); n++) id = `${prefix}-${n}`;
+  let id: string;
+  if (requestedId !== undefined) {
+    id = normalizeProfileId(requestedId);
+    if (existing.some(p => p.id === id) || existsSync(profileHome(home, id))) {
+      throw new Error(`Profile ${id} already exists`);
+    }
+  } else {
+    const base = style.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "");
+    const prefix = /^[a-z]/.test(base) && base !== primary.id ? base : "profile";
+    id = prefix;
+    for (let n = 2; existing.some(p => p.id === id) || existsSync(profileHome(home, id)); n++) id = `${prefix}-${n}`;
+  }
   const avoidPorts = reservedProfilePorts(existing, primaryPort, reservedPorts);
   try {
     const parsedPrimaryPort = Number(new URL(primaryT3Url).port);
@@ -1064,8 +1083,12 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
   process.once("exit", onParentExit);
   function stopAll(): void {
     stopped = true;
-    process.off("exit", onParentExit);
+    // Terminate managed `t3 serve` children synchronously while `onParentExit` is still
+    // registered, then run the usual cleanup. Unregistering first (the old order) left a
+    // live child unprotected if this process exited during `sync([])`.
+    for (const entry of [...running.values()]) entry.t3?.terminate();
     sync([]);
+    process.off("exit", onParentExit);
   }
   return { sync, reload, restart, status, stopAndWait, stop: stopAll };
 }
