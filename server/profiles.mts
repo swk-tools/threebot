@@ -8,19 +8,24 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withFileLock } from "./file-lock.mts";
+import { findT3, issueT3Token } from "./t3-setup.mts";
 import { T3Client } from "./t3rpc.mts";
 
 /**
  * Another user profile: its own gateway process, data folder and T3 Code environment. It never gets
  * the default profile's T3 token, Vault or sessions, and only answers on this device.
  */
+/** "isolated" (the default) runs its own T3 Code environment. "shared-t3" is a workspace on the
+ * primary profile's T3 Code environment: its own Bots, rooms, memory, settings and Vault, but the
+ * primary's signed-in providers. */
+export type ProfileIsolation = "isolated" | "shared-t3";
 export type Profile = {
   id: string; name: string; port: number; color?: ProfileColor; avatar?: ProfileAvatar; archived?: boolean;
-  t3Url: string; environmentId: string; t3SecretsDir?: string;
+  t3Url: string; environmentId: string; t3SecretsDir?: string; isolation?: ProfileIsolation;
 };
 export type UserProfile = {
   id: string; name: string; url: string; port?: number; color?: ProfileColor; avatar?: ProfileAvatar;
-  archived?: boolean; t3Url?: string; t3SecretsDir?: string;
+  archived?: boolean; t3Url?: string; t3SecretsDir?: string; isolation?: ProfileIsolation;
 };
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 export const PROFILE_COLORS = ["slate", "blue", "green", "purple", "rose", "amber"] as const;
@@ -77,8 +82,11 @@ function assertNoSecretsOverlap(
   primaryT3SecretsDir: string,
   profiles: Profile[],
   excludeId?: string,
+  ignorePrimary: boolean = false,
 ) {
-  if ([candidateDir, ...(excludeId ? [profileHome(home, excludeId)] : [])].some(dir => sharesSecrets(dir, primaryT3SecretsDir))) {
+  // A shared-t3 profile runs on the primary's T3 environment, so its (own-folder) secrets
+  // directory is checked only against other profiles, never against the primary's.
+  if (!ignorePrimary && [candidateDir, ...(excludeId ? [profileHome(home, excludeId)] : [])].some(dir => sharesSecrets(dir, primaryT3SecretsDir))) {
     throw new Error("Choose the secrets directory of this profile's own T3 Code environment");
   }
   for (const other of profiles) {
@@ -107,8 +115,10 @@ export function readProfiles(home: string, primaryPort: number): Profile[] {
   if (!Array.isArray(value)) throw new Error("profiles.json must contain an array");
   const ids = new Set([primary.id]);
   const ports = new Set([primaryPort]);
-  const t3Urls = new Set<string>();
-  const environments = new Set<string>();
+  // Who owns each T3 URL / environment. Isolated profiles each need their own; shared-t3
+  // profiles reuse the primary's environment, so a collision is only refused across that boundary.
+  const t3Owners = new Map<string, ProfileIsolation>();
+  const environmentOwners = new Map<string, ProfileIsolation>();
   for (const profile of value as Profile[]) {
     if (!profile || typeof profile.id !== "string" || !ID.test(profile.id) || ids.has(profile.id)) throw new Error("Invalid or duplicate profile ID");
     profileStyle(profile);
@@ -118,10 +128,14 @@ export function readProfiles(home: string, primaryPort: number): Profile[] {
     ports.add(profile.port);
     if (typeof profile.t3Url !== "string") throw new Error("Each profile needs a T3 URL");
     profile.t3Url = normalizeT3Url(profile.t3Url);
-    if (typeof profile.environmentId !== "string" || !profile.environmentId || environments.has(profile.environmentId) || t3Urls.has(profile.t3Url)) throw new Error("Each profile needs its own T3 Code environment");
+    if (profile.isolation !== undefined && profile.isolation !== "isolated" && profile.isolation !== "shared-t3") throw new Error("Invalid profile isolation mode");
+    const isolation: ProfileIsolation = profile.isolation ?? "isolated";
+    if (typeof profile.environmentId !== "string" || !profile.environmentId) throw new Error("Each profile needs its own T3 Code environment");
+    const collides = (owner: ProfileIsolation | undefined) => owner !== undefined && !(owner === "shared-t3" && isolation === "shared-t3");
+    if (collides(t3Owners.get(profile.t3Url)) || collides(environmentOwners.get(profile.environmentId))) throw new Error("Each profile needs its own T3 Code environment");
     if (profile.t3SecretsDir !== undefined && (typeof profile.t3SecretsDir !== "string" || !path.isAbsolute(profile.t3SecretsDir))) throw new Error("T3 secrets directory must be an absolute path");
-    t3Urls.add(profile.t3Url);
-    environments.add(profile.environmentId);
+    if (!t3Owners.has(profile.t3Url)) t3Owners.set(profile.t3Url, isolation);
+    if (!environmentOwners.has(profile.environmentId)) environmentOwners.set(profile.environmentId, isolation);
   }
   return value as Profile[];
 }
@@ -171,7 +185,35 @@ type ProfileConnection = {
   gateway?: "available" | "unavailable" | "archived";
   gatewayError?: string | null;
   retryInMs?: number | null;
+  /** Enabled providers whose status is not "ready" on this T3 (a sign-in is usually missing). */
+  unreadyProviders?: Array<{ id: string; name: string; status: string; message?: string | null }>;
 };
+
+/** Enabled providers that are not ready on the target T3 (a sign-in is usually missing). Best-effort: any failure reads as none. */
+async function unreadyProvidersFor(url: string, token: string): Promise<Array<{ id: string; name: string; status: string; message?: string | null }>> {
+  const client = new T3Client({ baseUrl: url, token, clientLabel: "threebot profile diagnostics", timeoutMs: 2000 });
+  try {
+    await client.connect();
+    const config = await client.call("server.getConfig", {}, 1500);
+    const providers = Array.isArray(config?.providers) ? config.providers : [];
+    const unready: Array<{ id: string; name: string; status: string; message?: string | null }> = [];
+    for (const provider of providers as Array<Record<string, unknown>>) {
+      if (!provider || typeof provider !== "object" || provider.enabled === false) continue;
+      const id = typeof provider.instanceId === "string" && provider.instanceId ? provider.instanceId : typeof provider.id === "string" ? provider.id : "";
+      if (!id) continue;
+      const status = typeof provider.status === "string" && provider.status ? provider.status : "unknown";
+      if (status === "ready") continue;
+      const name = typeof provider.displayName === "string" && provider.displayName ? provider.displayName : typeof provider.name === "string" && provider.name ? provider.name : id;
+      const message = [provider.message, provider.error, provider.detail, provider.statusMessage].find((value: unknown): value is string => typeof value === "string" && value.length > 0) ?? null;
+      unready.push({ id, name, status, message: message ? message.slice(0, 200) : null });
+    }
+    return unready;
+  } catch {
+    return [];
+  } finally {
+    client.close();
+  }
+}
 
 async function inspectProfileConnection(url: string, token: string, expected?: string): Promise<ProfileConnection> {
   const signal = AbortSignal.timeout(2000);
@@ -190,11 +232,12 @@ async function inspectProfileConnection(url: string, token: string, expected?: s
     if (response.ok) {
       const session = await response.json();
       if (typeof session?.authenticated === "boolean") {
-        return { ...info, status: session.authenticated ? "connected" : "token-required" };
+        if (!session.authenticated) return { ...info, status: "token-required" };
+        return { ...info, status: "connected", unreadyProviders: await unreadyProvidersFor(url, token) };
       }
     }
   } catch { /* Older or unreachable auth endpoints leave the descriptor independently verified. */ }
-  return { ...info, status: "unchecked" };
+  return { ...info, status: "unchecked", unreadyProviders: await unreadyProvidersFor(url, token) };
 }
 
 const profileTokenFile = (home: string, id: string) => path.join(profileHome(home, id), "t3-token");
@@ -300,45 +343,82 @@ export async function renewProfileToken(home: string, primaryPort: number, id: s
   });
 }
 
-export async function addProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir = defaultT3SecretsDir(), primaryToken, reservedPorts = [], id, name, port, t3Url, token, t3SecretsDir, color, avatar }: {
+export async function addProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir = defaultT3SecretsDir(), primaryToken, reservedPorts = [], id, name, port, t3Url, token, t3SecretsDir, color, avatar, isolation, t3Path }: {
   home: string; primaryPort: number; primaryT3Url: string; primaryT3SecretsDir?: string; primaryToken?: string; reservedPorts?: number[];
-  id: string; name: string; port: number; t3Url: string; token: string; t3SecretsDir?: string; color?: unknown; avatar?: unknown;
+  id: string; name: string; port: number; t3Url?: string; token?: string; t3SecretsDir?: string; color?: unknown; avatar?: unknown;
+  isolation?: unknown;
+  /** The `t3` CLI to mint a shared profile's token with: undefined finds it, null means unavailable (tests). */
+  t3Path?: string | null;
 }) {
+  let mode: ProfileIsolation = "isolated";
+  if (isolation !== undefined) {
+    if (isolation !== "isolated" && isolation !== "shared-t3") throw new Error("Choose a profile isolation mode");
+    mode = isolation;
+  }
+  const shared = mode === "shared-t3";
   if (!ID.test(id) || id === primary.id) throw new Error("Choose a profile ID such as work. Personal is the existing profile");
   const style = profileStyle({ name, color, avatar });
-  if (!token || /\s/.test(token)) throw new Error("Enter one T3 Code access token");
-  // Personal's token is never sent to another environment, not even to be refused there.
-  if (primaryToken && token === primaryToken.trim()) throw new Error("Use a token from this profile's own T3 Code environment");
-  t3Url = normalizeT3Url(t3Url);
+  if (!shared && !t3Url) throw new Error("Enter a T3 Code URL");
+  const url = shared ? normalizeT3Url(primaryT3Url) : normalizeT3Url(t3Url ?? "");
+  // A shared profile gets its own revocable token: an explicit one wins, otherwise mint one with
+  // the local `t3` CLI, falling back to the primary's token where there is no CLI (tests, headless).
+  let profileToken: string;
+  if (shared) {
+    if (token !== undefined) {
+      if (!token.trim() || /\s/.test(token.trim())) throw new Error("Enter one T3 Code access token");
+      profileToken = token.trim();
+    } else {
+      profileToken = "";
+      const cli = t3Path === null ? null : (t3Path ?? findT3());
+      if (cli) {
+        const scratch = path.join(home, `.t3-mint-${process.pid}-${randomBytes(6).toString("hex")}`);
+        try { profileToken = await issueT3Token(cli, scratch); }
+        catch { profileToken = ""; }
+        finally { await unlink(scratch).catch(() => {}); }
+      }
+      if (!profileToken && primaryToken?.trim()) profileToken = primaryToken.trim();
+      if (!profileToken) throw new Error("No T3 Code token is available for this shared profile. Pass a token, or install the t3 CLI to mint one");
+    }
+  } else {
+    if (!token || /\s/.test(token)) throw new Error("Enter one T3 Code access token");
+    // Personal's token is never sent to another environment, not even to be refused there.
+    if (primaryToken && token === primaryToken.trim()) throw new Error("Use a token from this profile's own T3 Code environment");
+    profileToken = token;
+  }
   const existing = readProfiles(home, primaryPort);
   if (existing.some(p => p.id === id)) throw new Error(`Profile ${id} already exists`);
-  if (t3SecretsDir !== undefined) {
-    if (!path.isAbsolute(t3SecretsDir)) throw new Error("T3 secrets directory must be an absolute path");
-    assertNoSecretsOverlap(home, t3SecretsDir, primaryT3SecretsDir, existing, id);
-  } else {
-    assertNoSecretsOverlap(home, path.join(profileHome(home, id), "t3-secrets"), primaryT3SecretsDir, existing, id);
-  }
+  if (!shared && t3SecretsDir !== undefined && !path.isAbsolute(t3SecretsDir)) throw new Error("T3 secrets directory must be an absolute path");
+  // A shared profile keeps secrets in its own folder, on the primary's environment but never its directory.
+  const candidateSecrets = shared ? path.join(profileHome(home, id), "t3-secrets") : (t3SecretsDir ?? path.join(profileHome(home, id), "t3-secrets"));
+  assertNoSecretsOverlap(home, candidateSecrets, primaryT3SecretsDir, existing, id, shared);
   const reserved = reservedProfilePorts(existing, primaryPort, reservedPorts);
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || reserved.has(port)) throw new Error("Choose an unused profile port between 1024 and 65535");
-  const [personalEnvironment, targetEnvironment] = await Promise.all([environmentId(normalizeT3Url(primaryT3Url)), environmentId(t3Url)]);
-  if (targetEnvironment === personalEnvironment || existing.some(p => p.environmentId === targetEnvironment || p.t3Url === t3Url)) throw new Error("Choose a different T3 Code environment for this profile");
-  const client = new T3Client({ baseUrl: t3Url, token, clientLabel: "threebot profile setup", beforeRequest: createProfileT3Guard(t3Url, targetEnvironment) });
+  const targetEnvironment = shared
+    ? await environmentId(url)
+    : await (async (): Promise<string> => {
+        const [personalEnvironment, target] = await Promise.all([environmentId(normalizeT3Url(primaryT3Url)), environmentId(url)]);
+        if (target === personalEnvironment || existing.some(p => p.environmentId === target || p.t3Url === url)) throw new Error("Choose a different T3 Code environment for this profile");
+        return target;
+      })();
+  const client = new T3Client({ baseUrl: url, token: profileToken, clientLabel: "threebot profile setup", beforeRequest: createProfileT3Guard(url, targetEnvironment) });
   try { await client.connect(); }
   catch { throw new Error("Could not sign in to the T3 Code environment. Check its URL and token"); }
   finally { client.close(); }
 
   return updateProfiles(home, primaryPort, async (latest, save) => {
     const latestReserved = reservedProfilePorts(latest, primaryPort, reservedPorts);
-    if (latest.some(p => p.id === id || p.environmentId === targetEnvironment || p.t3Url === t3Url) || latestReserved.has(port)) {
+    const clash = latest.some(p => p.id === id
+      || (!shared && (p.environmentId === targetEnvironment || p.t3Url === url))
+      || (shared && (p.isolation ?? "isolated") === "isolated" && (p.environmentId === targetEnvironment || p.t3Url === url)));
+    if (clash || latestReserved.has(port)) {
       throw new Error("That profile ID, port, or T3 environment is already in use");
     }
-    const candidateSecrets = t3SecretsDir ?? path.join(profileHome(home, id), "t3-secrets");
-    assertNoSecretsOverlap(home, candidateSecrets, primaryT3SecretsDir, latest, id);
+    assertNoSecretsOverlap(home, candidateSecrets, primaryT3SecretsDir, latest, id, shared);
     const dir = profileHome(home, id);
     const tokenFile = path.join(dir, "t3-token");
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(tokenFile, token + "\n", { flag: "wx", mode: 0o600 });
-    const profile: Profile = { id, ...style, port, t3Url, environmentId: targetEnvironment, ...(t3SecretsDir ? { t3SecretsDir } : {}) };
+    await writeFile(tokenFile, profileToken + "\n", { flag: "wx", mode: 0o600 });
+    const profile: Profile = { id, ...style, port, t3Url: url, environmentId: targetEnvironment, isolation: mode, ...(!shared && t3SecretsDir ? { t3SecretsDir } : {}) };
     try { await save([...latest, profile]); }
     catch (error) { await unlink(tokenFile).catch(() => {}); throw error; }
     return profile;
@@ -403,7 +483,7 @@ export async function editProfile(
   id: string,
   patch: {
     name?: unknown; color?: unknown; avatar?: unknown; archived?: boolean;
-    port?: unknown; t3Url?: unknown; t3SecretsDir?: unknown; t3Token?: unknown;
+    port?: unknown; t3Url?: unknown; t3SecretsDir?: unknown; t3Token?: unknown; isolation?: unknown;
   },
   context: {
     primaryT3Url?: string;
@@ -413,6 +493,14 @@ export async function editProfile(
   } = {},
 ) {
   const { primaryT3Url, primaryT3SecretsDir = defaultT3SecretsDir(), primaryToken, reservedPorts = [] } = context;
+
+  // Isolation is chosen at creation: restating the same mode is fine, changing it never is.
+  if (patch.isolation !== undefined) {
+    if (id === primary.id) throw new Error("Profile isolation mode cannot be changed after creation");
+    const existing = readProfiles(home, primaryPort).find(p => p.id === id);
+    if (!existing) throw new Error("Choose an additional profile to edit");
+    if (patch.isolation !== (existing.isolation ?? "isolated")) throw new Error("Profile isolation mode cannot be changed after creation");
+  }
 
   // Validate pre-lock async T3 connection / token changes.
   let nextT3Url: string | undefined;
@@ -442,6 +530,16 @@ export async function editProfile(
     if (nextT3Url === existing.t3Url) nextT3Url = undefined;
     // A token belongs to one environment: never send the old one to a new address.
     else if (!nextToken) throw new Error("Enter this environment's T3 Code access token to change its URL");
+  }
+  // A shared-t3 profile's T3 URL and secrets directory are bound to the primary's environment.
+  if (patch.t3Url !== undefined || patch.t3SecretsDir !== undefined) {
+    const existing = readProfiles(home, primaryPort).find(p => p.id === id);
+    if (existing && (existing.isolation ?? "isolated") === "shared-t3") {
+      if (nextT3Url) throw new Error("A shared T3 profile reuses the primary T3 Code environment and cannot change its T3 URL");
+      if (patch.t3SecretsDir !== undefined && (typeof patch.t3SecretsDir !== "string" || canonical(patch.t3SecretsDir) !== canonical(path.join(profileHome(home, id), "t3-secrets")))) {
+        throw new Error("A shared T3 profile cannot change its T3 secrets directory");
+      }
+    }
   }
   if (nextT3Url) {
     if (primaryT3Url && nextT3Url === normalizeT3Url(primaryT3Url)) {
@@ -504,6 +602,13 @@ export async function editProfile(
     if (!profile) throw new Error("Choose an additional profile to edit");
     if (checkedExistingConnection && (profile.t3Url !== checkedExistingConnection.t3Url || profile.environmentId !== checkedExistingConnection.environmentId)) {
       throw new Error("The profile connection changed. Try again");
+    }
+    // The same shared lock as pre-lock, in case the profile changed while the T3 checks ran.
+    if ((profile.isolation ?? "isolated") === "shared-t3") {
+      if (nextT3Url) throw new Error("A shared T3 profile reuses the primary T3 Code environment and cannot change its T3 URL");
+      if (patch.t3SecretsDir !== undefined && (typeof patch.t3SecretsDir !== "string" || canonical(patch.t3SecretsDir) !== canonical(path.join(profileHome(home, id), "t3-secrets")))) {
+        throw new Error("A shared T3 profile cannot change its T3 secrets directory");
+      }
     }
 
     const reserved = reservedProfilePorts(profiles, primaryPort, reservedPorts, id);
@@ -621,18 +726,41 @@ async function bindProfilePort(primaryPort: number, avoidPorts: Set<number>): Pr
   return (await bind(0))!;
 }
 
-export async function addLocalProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts = [], name, color, avatar, t3Url, token, t3SecretsDir }: {
+/** A free profile port without holding it: the CLI's `profile add` validates it again under the lock. */
+export async function findFreeProfilePort(primaryPort: number, reservedPorts: number[] = []): Promise<number> {
+  const listener = await bindProfilePort(primaryPort, reservedProfilePorts([], primaryPort, reservedPorts));
+  const port = (listener.address() as AddressInfo).port;
+  listener.close();
+  return port;
+}
+
+export async function addLocalProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts = [], name, color, avatar, t3Url, token, t3SecretsDir, isolation, t3Path }: {
   home: string; primaryPort: number; primaryT3Url: string; primaryT3SecretsDir?: string; primaryToken?: string;
   /** Ports the default profile may still listen on, such as a Tailscale listener. */
   reservedPorts?: number[]; name: unknown; color: unknown; avatar: unknown;
-  t3Url: unknown; token: unknown; t3SecretsDir?: unknown;
+  t3Url?: unknown; token?: unknown; t3SecretsDir?: unknown; isolation?: unknown;
+  /** The `t3` CLI to mint a shared profile's token with: undefined finds it, null means unavailable (tests). */
+  t3Path?: string | null;
 }) {
   const style = profileStyle({ name, color, avatar });
-  if (typeof token !== "string" || typeof t3Url !== "string") throw new Error("Enter a T3 Code URL and access token");
-  if (t3SecretsDir != null && typeof t3SecretsDir !== "string") throw new Error("T3 secrets directory must be an absolute path");
-  const url = new URL(normalizeT3Url(t3Url.trim()));
-  if (url.hostname !== "127.0.0.1") throw new Error("Enter a local T3 Code URL using 127.0.0.1");
-  const connection = { t3Url: url.origin, token: token.trim(), ...(t3SecretsDir?.trim() ? { t3SecretsDir: t3SecretsDir.trim() } : {}) };
+  let mode: ProfileIsolation = "isolated";
+  if (isolation !== undefined) {
+    if (isolation !== "isolated" && isolation !== "shared-t3") throw new Error("Choose a profile isolation mode");
+    mode = isolation;
+  }
+  const shared = mode === "shared-t3";
+  let connection: { t3Url?: string; token?: string; t3SecretsDir?: string };
+  if (shared) {
+    // The primary's URL is bound in addProfile and any secrets directory sent here is ignored:
+    // a shared profile's secrets live in its own folder.
+    connection = {};
+  } else {
+    if (typeof token !== "string" || typeof t3Url !== "string") throw new Error("Enter a T3 Code URL and access token");
+    if (t3SecretsDir != null && typeof t3SecretsDir !== "string") throw new Error("T3 secrets directory must be an absolute path");
+    const url = new URL(normalizeT3Url(t3Url.trim()));
+    if (url.hostname !== "127.0.0.1") throw new Error("Enter a local T3 Code URL using 127.0.0.1");
+    connection = { t3Url: url.origin, token: token.trim(), ...(t3SecretsDir?.trim() ? { t3SecretsDir: t3SecretsDir.trim() } : {}) };
+  }
   const existing = readProfiles(home, primaryPort);
   const base = style.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "");
   const prefix = /^[a-z]/.test(base) && base !== primary.id ? base : "profile";
@@ -640,6 +768,7 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
   for (let n = 2; existing.some(p => p.id === id) || existsSync(profileHome(home, id)); n++) id = `${prefix}-${n}`;
   const avoidPorts = reservedProfilePorts(existing, primaryPort, reservedPorts);
   for (const rawUrl of [primaryT3Url, connection.t3Url]) {
+    if (!rawUrl) continue;
     try {
       const parsedPort = Number(new URL(rawUrl).port);
       if (Number.isInteger(parsedPort) && parsedPort > 0) avoidPorts.add(parsedPort);
@@ -648,7 +777,7 @@ export async function addLocalProfile({ home, primaryPort, primaryT3Url, primary
   const listener = await bindProfilePort(primaryPort, avoidPorts);
   const port = (listener.address() as AddressInfo).port;
   try {
-    const profile = await addProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts, id, ...style, port, ...connection });
+    const profile = await addProfile({ home, primaryPort, primaryT3Url, primaryT3SecretsDir, primaryToken, reservedPorts, id, ...style, port, ...connection, isolation: mode, t3Path });
     releaseHeldListener(profile.id);
     heldListeners.set(profile.id, listener);
     return profile;
@@ -688,6 +817,7 @@ export function profileDirectory(
       ...(full.color && full.color !== "slate" ? { color: full.color } : {}),
       ...(full.avatar && full.avatar !== "initials" ? { avatar: full.avatar } : {}),
       ...(full.archived ? { archived: true } : {}),
+      ...(p.id !== primary.id ? { isolation: full.isolation === "shared-t3" ? "shared-t3" : "isolated" } : {}),
       ...(includeConnectionDetails && p.id !== primary.id
         ? { t3Url: full.t3Url, ...(full.t3SecretsDir ? { t3SecretsDir: full.t3SecretsDir } : {}) }
         : {}),
@@ -703,6 +833,7 @@ function profileConfigChanged(a: Profile, b: Profile): boolean {
   return a.port !== b.port
     || a.t3Url !== b.t3Url
     || a.environmentId !== b.environmentId
+    || (a.isolation ?? "isolated") !== (b.isolation ?? "isolated")
     || a.t3SecretsDir !== b.t3SecretsDir;
 }
 
@@ -765,13 +896,18 @@ export function startProfileGateways({ home, profiles, primaryPort, primaryT3Url
       // The default server can be offline while this profile starts.
       const personal = await environmentId(primaryT3Url).catch(() => null);
       if (!wanted(entry)) return;
-      if (profile.t3Url === primaryT3Url || personal === profile.environmentId) throw new Error("The profile and default gateway point to the same T3 environment");
+      // A shared-t3 profile must still point at the primary's environment; an isolated one must not.
+      const normalizedPrimaryT3Url = normalizeT3Url(primaryT3Url);
+      if ((profile.isolation ?? "isolated") === "shared-t3") {
+        if (profile.t3Url !== normalizedPrimaryT3Url || personal !== profile.environmentId) throw new Error("Could not verify this shared profile uses the primary T3 Code environment");
+      } else if (profile.t3Url === normalizedPrimaryT3Url || personal === profile.environmentId) throw new Error("The profile and default gateway point to the same T3 environment");
       const activeProfiles = [...running.values()].map(e => e.profile);
-      assertNoSecretsOverlap(home, effectiveSecretsDir(home, profile), primaryT3SecretsDir, activeProfiles, profile.id);
+      assertNoSecretsOverlap(home, effectiveSecretsDir(home, profile), primaryT3SecretsDir, activeProfiles, profile.id, (profile.isolation ?? "isolated") === "shared-t3");
       const dir = profileHome(home, profile.id);
       const t3 = {
         T3_URL: profile.t3Url, T3_TOKEN_FILE: path.join(dir, "t3-token"),
         THREEBOT_PROFILE_ENVIRONMENT: profile.environmentId, T3_SECRETS_DIR: effectiveSecretsDir(home, profile),
+        THREEBOT_PROFILE_ISOLATION: profile.isolation ?? "isolated",
       };
       entry.token = currentToken(profile.id);
       // A new profile's port is still held here: the gateway asks for the listener and takes it over.

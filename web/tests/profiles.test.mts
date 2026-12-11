@@ -21,6 +21,7 @@ type ProfileDirectory = {
     archived?: boolean;
     t3Url?: string;
     t3SecretsDir?: string;
+    isolation?: string;
   }>;
 };
 
@@ -371,6 +372,7 @@ test("ProfileManager Add profile submits optional t3SecretsDir and surfaces serv
     name: "Research",
     color: "purple",
     avatar: "code",
+    isolation: "isolated",
     t3Url: "http://127.0.0.1:4773",
     token: "tok-123",
     t3SecretsDir: "/home/test/.t3-extra/userdata/secrets/files",
@@ -798,4 +800,85 @@ test("ProfileSwitcher and ProfileManager render localized strings when switched 
   assert.match(addText, /t3 serve --base-dir "\$HOME\/\.t3-extra" --host 127\.0\.0\.1 --port 4773 --no-browser/);
   assert.match(addText, /t3 auth session issue --base-dir "\$HOME\/\.t3-extra" --ttl 365d --token-only/);
   assert.equal(inputByLabel("T3 Code URL")?.getAttribute("placeholder"), "http://127.0.0.1:4773");
+});
+
+test("ProfileManager Add profile switches between Workspace (Shared T3) and Isolated environment", async () => {
+  const createdDirectory = {
+    current: "personal",
+    entries: [
+      ...baseDirectory.entries,
+      { id: "research", name: "Research", url: "http://research.threebot.localhost:3783", isolation: "shared-t3" },
+    ],
+  };
+  handler = async (url, init) => {
+    if (url === "/api/profile-connections") return Response.json({ connections: {} });
+    if (url === "/api/profiles" && init.method === "POST") return Response.json({ ...createdDirectory, created: "research" }, { status: 201 });
+    throw new Error(`Unexpected ${url}`);
+  };
+  function Harness() {
+    const [pane, setPane] = useState("add");
+    const [directory, setDirectory] = useState(baseDirectory);
+    return pane ? h(ProfileManager, { pane, setPane, directory, setDirectory, startup: false, setStartup: () => {} }) : null;
+  }
+  await render(h(Harness));
+
+  const dialogText = () => document.querySelector('[role="dialog"]')?.textContent ?? "";
+  // Isolated is the default: mode cards and the T3 connection fields show.
+  assert.match(dialogText(), /Workspace \(Shared T3\)/);
+  assert.match(dialogText(), /Isolated environment/);
+  assert.ok(inputByLabel("T3 Code URL")?.required);
+  assert.ok(inputByLabel("T3 Code access token")?.required);
+
+  // Shared T3 hides the URL, token and secrets inputs.
+  await click(document.querySelector('input[name="profile-isolation"][aria-label="Workspace (Shared T3)"]'));
+  assert.equal(inputByLabel("T3 Code URL"), undefined);
+  assert.equal(inputByLabel("T3 Code access token"), undefined);
+  assert.equal(inputByLabel("T3 secrets directory (optional)"), undefined);
+  assert.match(dialogText(), /Reuses your current T3 Code and signed-in providers/);
+
+  await setInput(inputByLabel("Profile name"), "Research");
+  await click(findButton("Add profile"));
+  assert.deepEqual(calls.find((c) => c.url === "/api/profiles" && c.method === "POST")?.body, {
+    name: "Research",
+    color: "slate",
+    avatar: "initials",
+    isolation: "shared-t3",
+  });
+});
+
+test("ProfileManager badges Shared T3 / Isolated and warns about providers needing sign-in", async () => {
+  const dir = {
+    current: "personal",
+    entries: [
+      { id: "personal", name: "Personal", url: "http://127.0.0.1:3780" },
+      { id: "desk", name: "Desk", url: "http://desk.threebot.localhost:3781", isolation: "shared-t3" },
+      { id: "work", name: "Work", url: "http://work.threebot.localhost:3782", isolation: "isolated" },
+    ],
+  };
+  handler = async (url) => {
+    if (url === "/api/profile-connections") {
+      return Response.json({
+        connections: {
+          personal: { url: "http://127.0.0.1:3773", status: "connected", gateway: "available" },
+          desk: { url: "http://127.0.0.1:3773", status: "connected", gateway: "available" },
+          work: {
+            url: "http://127.0.0.1:4773", status: "connected", gateway: "available",
+            unreadyProviders: [{ id: "antigravity", name: "Antigravity", status: "needs-sign-in", message: "Sign in with Google to use Antigravity" }],
+          },
+        },
+      });
+    }
+    throw new Error(`Unexpected ${url}`);
+  };
+  function Harness() {
+    const [pane, setPane] = useState("manage");
+    const [directory, setDirectory] = useState(dir);
+    return pane ? h(ProfileManager, { pane, setPane, directory, setDirectory, startup: false, setStartup: () => {} }) : null;
+  }
+  await render(h(Harness));
+
+  const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+  assert.match(dialogText, /Shared T3/);
+  assert.match(dialogText, /Isolated/);
+  assert.match(dialogText, /Providers needing sign-in: Antigravity \(needs-sign-in\) — Sign in with Google to use Antigravity/);
 });

@@ -1163,18 +1163,48 @@ computer running Threebot. Until then nothing changes: there is no profile switc
 gateway runs, and Threebot doesn't read or write `profiles.json`. Turning it off again stops the
 other profiles and keeps their data.
 
-Each profile has its own Bots, rooms, settings, Vault, sign-in and browser storage, its own Threebot
-gateway and its own T3 Code environment. It never gets the default profile's T3 Code token, Vault
-or sessions, and it only opens on this computer: remote access links always open the default
-profile. To add one, open the profile menu, choose **Add profile**, and enter a name and the T3 Code
-environment's URL and access token. You can also give its secrets directory for Bot login secret
-cards.
+Each profile has its own Bots, rooms, settings, Vault, sign-in and browser storage, and its own
+Threebot gateway. It only opens on this computer: remote access links always open the default
+profile. A profile runs in one of two modes (see [Workspace (Shared T3) and Isolated profiles](#workspace-shared-t3-and-isolated-profiles)):
+**Workspace (Shared T3)** reuses the default profile's T3 Code environment and signed-in providers,
+while an **Isolated environment** profile runs against its own T3 Code instance, with its own
+provider logins. To add one, open the profile menu, choose **Add profile**, pick a mode, and enter
+a name — isolated profiles also need their T3 Code environment's URL and access token, and can give
+a secrets directory for Bot login secret cards.
 
 **Manage profiles** lets you edit the appearance, open profiles side by side, archive them, and
 restore their data later. **Show on startup** displays the picker in new tabs. The manager also
 shows whether each T3 Code environment and Threebot gateway is available. If a profile's token
 expires, use **Renew T3 Code token**. Threebot checks the environment's identity before accepting
 the token or forwarding requests.
+
+##### Workspace (Shared T3) and Isolated profiles
+
+**Add profile** offers two modes:
+
+- **Workspace (Shared T3)** reuses your current (default profile's) T3 Code environment. The new
+  profile still gets its own Bots, rooms, memory, settings, Vault, sign-in and gateway process, and
+  its secrets directory stays inside its own folder — but it shares the one T3 Code instance: the
+  same projects space and the same signed-in providers (Claude, Codex, Antigravity, …). Sign in
+  once, in T3 Code, and every shared profile can use that sign-in. Threebot hides other profiles'
+  Bot folders from the adoptable-projects list so a shared profile can't mistake another profile's
+  Bot for a plain project. Threebot mints a dedicated, revocable token for the profile with the
+  local `t3` CLI when one is available (`t3 auth session issue`), and falls back to the primary
+  profile's token when it isn't (tests, headless boxes). From the terminal:
+  `threebot profile add desk --name Desk --shared-t3` (add `--port <n>` or `--t3-token-file <file>`
+  to choose them). Use this mode for a second workspace on the same accounts.
+- **Isolated environment** keeps the original behaviour: the profile runs against its own T3 Code
+  instance (its own `--base-dir` and port), with its own provider logins and secrets directory.
+  Antigravity authentication lives in the T3 instance's data directory, so **each T3 instance needs
+  its own Google sign-in** — an isolated profile cannot reuse the primary instance's Antigravity
+  login, and a shared profile cannot use a login made only inside another instance. Use this mode
+  to keep work and personal provider accounts apart.
+
+Isolation mode can't be changed after a profile is created, and a shared profile can't change its
+T3 URL or secrets directory (the form hides those fields and the server rejects the edit either
+way). **Manage profiles** badges each profile `Shared T3` or `Isolated` and warns, per profile,
+which enabled providers in that profile's T3 environment are not ready — usually a provider that
+still needs sign-in there. `threebot profile status` reports the same.
 
 ##### Profile CLI commands
 
@@ -1185,6 +1215,7 @@ from a terminal:
 threebot profile list                          # list profiles, URLs, and archive state
 threebot profile status                        # show gateway and T3 connection status
 threebot profile add <id> --name <Name> ...    # register a new profile
+threebot profile add desk --name Desk --shared-t3   # reuse the primary T3 Code environment
 threebot profile archive <id>                  # stop a profile and mark it archived
 threebot profile restore <id>                  # unarchive a profile and start it
 threebot profile remove <id>                   # permanently delete an archived profile (Threebot stopped)

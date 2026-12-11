@@ -152,7 +152,7 @@ export function createProfileRoutes({
     try {
       if (!id && req.method === "POST") {
         requireJson(req);
-        const { name, color, avatar, t3Url: newT3Url, token: newToken, t3SecretsDir: newSecretsDir } = await readBody(req, 8192);
+        const { name, color, avatar, t3Url: newT3Url, token: newToken, t3SecretsDir: newSecretsDir, isolation: newIsolation } = await readBody(req, 8192);
         const created = await addLocalProfile({
           home: profileRoot,
           primaryPort: port,
@@ -166,6 +166,7 @@ export function createProfileRoutes({
           t3Url: newT3Url,
           token: newToken,
           t3SecretsDir: newSecretsDir,
+          isolation: newIsolation,
         });
         await syncProfileGateways();
         send(res, 201, { ...directory(), created: created.id }, { "cache-control": "no-store" });
@@ -184,9 +185,9 @@ export function createProfileRoutes({
       }
       if (id && !subAction && req.method === "PATCH") {
         requireJson(req);
-        const { name, color, avatar, archived, t3Token, port: newPort, t3Url: newT3Url, t3SecretsDir: newSecretsDir } = await readBody(req, 8192);
+        const { name, color, avatar, archived, t3Token, port: newPort, t3Url: newT3Url, t3SecretsDir: newSecretsDir, isolation: newIsolation } = await readBody(req, 8192);
         const isStandaloneTokenRenewal = t3Token !== undefined
-          && [name, color, avatar, archived, newPort, newT3Url, newSecretsDir].every((value) => value === undefined);
+          && [name, color, avatar, archived, newPort, newT3Url, newSecretsDir, newIsolation].every((value) => value === undefined);
         if (isStandaloneTokenRenewal) {
           await renewProfileToken(profileRoot, port, id, t3Token, localToken);
           managedProfiles?.reload(id);
@@ -206,6 +207,7 @@ export function createProfileRoutes({
           t3Url: newT3Url,
           t3SecretsDir: newSecretsDir,
           t3Token,
+          isolation: newIsolation,
         }, {
           primaryT3Url: t3Url,
           primaryT3SecretsDir: t3SecretsDir,
