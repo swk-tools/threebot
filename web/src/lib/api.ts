@@ -104,6 +104,10 @@ export type FeedbackResponse = {
 
 export type ProfileColor = "slate" | "blue" | "green" | "purple" | "rose" | "amber";
 export type ProfileAvatar = "initials" | "person" | "work" | "book" | "code" | "star";
+/** "isolated" (the default) runs its own T3 Code environment. "shared-t3" is a workspace on the
+ * primary profile's T3 Code environment: its own Bots, rooms, memory and settings, sharing the
+ * primary's signed-in providers. */
+export type ProfileIsolation = "isolated" | "shared-t3";
 export type UserProfile = {
   id: string;
   name: string;
@@ -114,6 +118,7 @@ export type UserProfile = {
   archived?: boolean;
   t3Url?: string;
   t3SecretsDir?: string;
+  isolation?: ProfileIsolation;
 };
 export type ProfileDirectory = { current: string; entries: UserProfile[] };
 export type ProfileConnection = {
@@ -122,6 +127,8 @@ export type ProfileConnection = {
   gateway?: "available" | "unavailable" | "archived";
   gatewayError?: string | null;
   retryInMs?: number | null;
+  /** Enabled providers whose status is not "ready" on this T3 (a sign-in is usually missing). */
+  unreadyProviders?: Array<{ id: string; name: string; status: string; message?: string | null }>;
 };
 export type BotMapEdge = { from: string; to: string; count: number };
 
@@ -134,6 +141,7 @@ export type EditProfilePatch = {
   port?: number;
   t3Url?: string;
   t3SecretsDir?: string;
+  isolation?: ProfileIsolation;
 };
 
 export type SetupTaskState = {
@@ -162,7 +170,7 @@ export const api = {
   profiles: (signal?: AbortSignal) => req<ProfileDirectory | null>("/api/profiles", { signal, cache: "no-store" }),
   profileConnections: (signal?: AbortSignal) =>
     req<{ connections: Record<string, ProfileConnection> }>("/api/profile-connections", { signal, cache: "no-store" }),
-  addProfile: (input: { name: string; color: ProfileColor; avatar: ProfileAvatar; t3Url: string; token: string; t3SecretsDir?: string }) =>
+  addProfile: (input: { name: string; color: ProfileColor; avatar: ProfileAvatar; isolation?: ProfileIsolation; t3Url?: string; token?: string; t3SecretsDir?: string }) =>
     req<ProfileDirectory & { created: string }>("/api/profiles", { method: "POST", body: JSON.stringify(input) }),
   editProfile: (id: string, patch: EditProfilePatch) =>
     req<ProfileDirectory>(`/api/profiles/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),

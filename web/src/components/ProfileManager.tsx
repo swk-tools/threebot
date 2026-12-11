@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Archive, ArrowUpRight, Check, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { api, type EditProfilePatch, type ProfileAvatar, type ProfileColor, type ProfileConnection, type ProfileDirectory, type UserProfile } from "../lib/api";
+import { api, type EditProfilePatch, type ProfileAvatar, type ProfileColor, type ProfileConnection, type ProfileDirectory, type ProfileIsolation, type UserProfile } from "../lib/api";
 import { useT, type MessageKey } from "../i18n";
 import { Modal, Pill } from "./ui";
 import { avatarIcons, palette, profileDestination, ProfileIcon, type ProfilePane } from "./ProfileIcon";
@@ -37,7 +37,7 @@ const connectionLabelKeys: Record<ProfileConnection["status"], MessageKey> = {
   archived: "profiles.connection.archived",
 };
 
-function T3Connection({ connection, loading, archived }: { connection?: ProfileConnection; loading: boolean; archived?: boolean }) {
+function T3Connection({ connection, loading, archived, isolation }: { connection?: ProfileConnection; loading: boolean; archived?: boolean; isolation?: ProfileIsolation }) {
   const t = useT();
   const state = archived ? "archived" : connection?.status;
   const unavailable = connection?.gateway === "unavailable";
@@ -54,11 +54,17 @@ function T3Connection({ connection, loading, archived }: { connection?: ProfileC
         <span aria-hidden="true" className={`size-2 rounded-full ${color}`} />
         {state ? t(connectionLabelKeys[state]) : loading ? t("common.checking") : t("profiles.connection.statusUnavailable")}
       </span>
+      {isolation && <span className="shrink-0 rounded-full bg-pill-soft px-2 py-0.5 text-[11px] font-medium text-fg">{t(isolation === "shared-t3" ? "profiles.isolation.shared" : "profiles.isolation.isolated")}</span>}
       {unavailable && <span className="font-medium text-attention">{t("profiles.connection.threebotUnavailable")}</span>}
     </div>
     {(diagnostic || retryText) && (
       <div role="status" className="w-full text-[11.5px] text-danger">
         {[diagnostic, retryText].filter(Boolean).join(" · ")}
+      </div>
+    )}
+    {connection?.unreadyProviders && connection.unreadyProviders.length > 0 && (
+      <div role="status" className="w-full rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[12px] text-fg">
+        {t("profiles.connection.unreadyProviders", { providers: connection.unreadyProviders.map(provider => provider.message ? `${provider.name} (${provider.status}) — ${provider.message}` : `${provider.name} (${provider.status})`).join(", ") })}
       </div>
     )}
   </div>;
@@ -132,7 +138,7 @@ export function ProfileManager({ pane, setPane, directory, setDirectory, startup
                   {profile.id === directory.current && <div className="text-xs text-muted">{t("profiles.current")}</div>}
                 </div>
               </div>
-              <T3Connection connection={connection} loading={checking} archived={profile.archived} />
+              <T3Connection connection={connection} loading={checking} archived={profile.archived} isolation={profile.isolation} />
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px]">
                 {profile.archived
                   ? <>
@@ -165,10 +171,12 @@ export function ProfileManager({ pane, setPane, directory, setDirectory, startup
         onRenew={pane !== "add" && pane.edit.id !== "personal" ? () => openPane({ token: pane.edit }) : undefined}
         onSave={form => void update(() => {
           if (pane === "add") {
-            return api.addProfile({
-              name: form.name, color: form.color, avatar: form.avatar, t3Url: form.t3Url, token: form.token,
-              ...(form.t3SecretsDir.trim() ? { t3SecretsDir: form.t3SecretsDir.trim() } : {}),
-            });
+            return form.isolation === "shared-t3"
+              ? api.addProfile({ name: form.name, color: form.color, avatar: form.avatar, isolation: "shared-t3" })
+              : api.addProfile({
+                  name: form.name, color: form.color, avatar: form.avatar, isolation: "isolated", t3Url: form.t3Url, token: form.token,
+                  ...(form.t3SecretsDir.trim() ? { t3SecretsDir: form.t3SecretsDir.trim() } : {}),
+                });
           }
           const patch: EditProfilePatch = { name: form.name, color: form.color, avatar: form.avatar };
           if (pane.edit.id !== "personal") {
@@ -203,7 +211,7 @@ export function ProfileManager({ pane, setPane, directory, setDirectory, startup
 }
 
 type ProfileFormData = {
-  name: string; color: ProfileColor; avatar: ProfileAvatar;
+  name: string; color: ProfileColor; avatar: ProfileAvatar; isolation: ProfileIsolation;
   t3Url: string; token: string; t3SecretsDir: string;
   port: string; t3Token: string;
 };
@@ -215,6 +223,7 @@ function ProfileForm({ profile, busy, onSave, onCancel, onRenew }: {
     name: profile?.name ?? "",
     color: profile?.color ?? "slate",
     avatar: profile?.avatar ?? "initials",
+    isolation: profile?.isolation ?? "isolated",
     t3Url: profile?.t3Url ?? "",
     token: "",
     t3SecretsDir: profile?.t3SecretsDir ?? "",
@@ -229,6 +238,24 @@ function ProfileForm({ profile, busy, onSave, onCancel, onRenew }: {
       </label>
     </div>
     {!profile && <p className="text-[13px] leading-5 text-muted">{t("profiles.form.intro")}</p>}
+    {!profile && <fieldset disabled={busy}>
+      <legend className="mb-2 text-[13px]">{t("profiles.form.modeLabel")}</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {([
+          ["shared-t3", "profiles.form.modeSharedTitle", "profiles.form.modeSharedDesc"],
+          ["isolated", "profiles.form.modeIsolatedTitle", "profiles.form.modeIsolatedDesc"],
+        ] as const).map(([mode, titleKey, descKey]) => (
+          <label key={mode} className="relative" title={t(titleKey)}>
+            <input type="radio" className="peer absolute inset-0 size-full cursor-pointer opacity-0" name="profile-isolation"
+              aria-label={t(titleKey)} checked={form.isolation === mode} onChange={() => set("isolation", mode)} />
+            <span className="block h-full cursor-pointer rounded-lg border border-line bg-card p-3 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent peer-checked:border-accent">
+              <span className="block text-[13px] font-medium">{t(titleKey)}</span>
+              <span className="mt-1 block text-[12px] leading-4 text-muted">{t(descKey)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>}
     <fieldset disabled={busy}>
       <legend className="mb-2 text-[13px]">{t("profiles.form.colorLabel")}</legend>
       <div className="flex flex-wrap gap-2">
@@ -259,7 +286,7 @@ function ProfileForm({ profile, busy, onSave, onCancel, onRenew }: {
         })}
       </div>
     </fieldset>
-    {!profile && <div className="space-y-3 rounded-lg border border-line p-3">
+    {!profile && form.isolation === "isolated" && <div className="space-y-3 rounded-lg border border-line p-3">
       <label className="grid gap-1 text-[13px]">{t("profiles.form.t3UrlLabel")}
         <input className="settings-input w-full" type="url" placeholder="http://127.0.0.1:4773" required value={form.t3Url} disabled={busy} onChange={event => set("t3Url", event.target.value)} />
       </label>
@@ -282,12 +309,16 @@ function ProfileForm({ profile, busy, onSave, onCancel, onRenew }: {
       <label className="grid gap-1 text-[13px]">{t("profiles.form.portLabel")}
         <input className="settings-input w-full" type="number" min={1024} max={65535} placeholder="3781" value={form.port} disabled={busy} onChange={event => set("port", event.target.value)} />
       </label>
-      <label className="grid gap-1 text-[13px]">{t("profiles.form.t3UrlLabel")}
-        <input className="settings-input w-full" type="url" placeholder="http://127.0.0.1:4773" value={form.t3Url} disabled={busy} onChange={event => set("t3Url", event.target.value)} />
-      </label>
-      <label className="grid gap-1 text-[13px]">{t("profiles.form.t3SecretsDirLabel")}
-        <input className="settings-input w-full" type="text" placeholder="/path/to/.t3-extra/userdata/secrets/files" value={form.t3SecretsDir} disabled={busy} onChange={event => set("t3SecretsDir", event.target.value)} />
-      </label>
+      {profile.isolation === "shared-t3"
+        ? <p className="text-[12px] leading-4 text-muted">{t("profiles.form.modeSharedNote")}</p>
+        : <>
+          <label className="grid gap-1 text-[13px]">{t("profiles.form.t3UrlLabel")}
+            <input className="settings-input w-full" type="url" placeholder="http://127.0.0.1:4773" value={form.t3Url} disabled={busy} onChange={event => set("t3Url", event.target.value)} />
+          </label>
+          <label className="grid gap-1 text-[13px]">{t("profiles.form.t3SecretsDirLabel")}
+            <input className="settings-input w-full" type="text" placeholder="/path/to/.t3-extra/userdata/secrets/files" value={form.t3SecretsDir} disabled={busy} onChange={event => set("t3SecretsDir", event.target.value)} />
+          </label>
+        </>}
       <label className="grid gap-1 text-[13px]">{t("profiles.form.newT3TokenEditLabel")}
         <input className="settings-input w-full" type="password" autoComplete="off" value={form.t3Token} disabled={busy} onChange={event => set("t3Token", event.target.value)} />
       </label>

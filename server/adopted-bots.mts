@@ -95,6 +95,11 @@ export function within(parent: string, child: string) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
+/** Whether `child` is inside any of `parents` (e.g. another profile's data folders). */
+export function withinAny(parents: string[], child: string) {
+  return parents.some((parent) => within(parent, child));
+}
+
 // ---------- git ----------
 
 export type Git = (cwd: string, args: string[]) => Promise<string>;

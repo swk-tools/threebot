@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { activate, channelFor, compareVersions, currentVersion, findRelease, homeDir, installRelease, installedRuntime, parseReleaseChannel, prune, rollback, runtimePaths, updateLogger, type ReleaseChannel } from "./release.mts";
 import { installService, restartService, serviceInstalled, serviceSpec, serviceSupported, uninstallService } from "./service.mts";
 import { randomBytes } from "node:crypto";
-import { addProfile, defaultT3SecretsDir, editProfile, profileConnections, profileDirectory, readProfiles, removeProfile, renewProfileToken } from "./profiles.mts";
+import { addProfile, defaultT3SecretsDir, editProfile, findFreeProfilePort, profileConnections, profileDirectory, readProfiles, removeProfile, renewProfileToken } from "./profiles.mts";
 import { createAccessStore, createTailscale, findCloudflared, hashPassword, installCloudflared, MIN_PASSWORD, pickServePort, serveOwner, tailnetUrl } from "./remote-access.mts";
 import { antigravityBridgeStatus, installAntigravityBridge, uninstallAntigravityBridge } from "./harness-bridge.mts";
 import { findT3, isHeadless, isLoopbackT3Url, probeT3, setupT3, startT3Service } from "./t3-setup.mts";
@@ -34,6 +34,9 @@ Usage: threebot <command> [options]
   profile add <id> --name <name> --port <n> --t3-url <url> --t3-token-file <file>
                      Add a profile using a separate T3 Code environment.
                        --t3-secrets-dir <dir>  T3's file delivery directory, if used.
+  profile add <id> --name <Name> --shared-t3 [--port <n>] [--t3-token-file <file>]
+                     Add a workspace profile reusing the primary T3 Code environment (its own
+                     Bots, rooms, memory and settings; the primary's signed-in providers shared).
   profile archive <id>    Archive an additional profile and stop its gateway.
   profile restore <id>    Restore an archived profile and start its gateway.
   profile remove <id>     Permanently delete an archived profile and its data.
@@ -284,14 +287,15 @@ async function profilesCommand(args: string[], flags: Flags) {
   if (action === "list") {
     const { entries } = profileDirectory(readProfiles(home, port), port, "personal", home);
     if (flags.json) return say(JSON.stringify(entries, null, 2));
-    for (const p of entries) say(`${p.name} (${p.id}): ${p.url}${p.archived ? " · archived" : ""}`);
+    for (const p of entries) say(`${p.name} (${p.id}): ${p.url}${p.id !== "personal" ? ` · ${p.isolation === "shared-t3" ? "Shared T3" : "Isolated"}` : ""}${p.archived ? " · archived" : ""}`);
     return;
   }
   if (action === "status") {
     const t3Url = settings().T3_URL || "http://127.0.0.1:3773";
+    const known = readProfiles(home, port);
     const connections = await profileConnections({
       home,
-      profiles: readProfiles(home, port),
+      profiles: known,
       current: "personal",
       t3Url,
       token: primaryToken() ?? "",
@@ -299,9 +303,14 @@ async function profilesCommand(args: string[], flags: Flags) {
     // profileConnections answers for the gateway it runs in; from here, ask whether Personal's is up.
     if (connections.personal) connections.personal.gateway = (await health(port))?.ok ? "available" : "unavailable";
     if (flags.json) return say(JSON.stringify(connections, null, 2));
+    const byId = new Map(known.map(p => [p.id, p]));
     for (const [profileId, conn] of Object.entries(connections)) {
       const gw = conn.gateway ?? "unknown";
-      say(`${profileId}: T3=${conn.status} (${conn.url}), gateway=${gw}${conn.gatewayError ? ` (${conn.gatewayError})` : ""}`);
+      const mode = profileId === "personal" ? "primary" : (byId.get(profileId)?.isolation ?? "isolated") === "shared-t3" ? "shared T3" : "isolated";
+      say(`${profileId}: T3=${conn.status} (${conn.url}), gateway=${gw}, ${mode}${conn.gatewayError ? ` (${conn.gatewayError})` : ""}`);
+      if (conn.unreadyProviders?.length) {
+        say(`  providers needing sign-in: ${conn.unreadyProviders.map(p => `${p.name} (${p.status})`).join(", ")}`);
+      }
     }
     return;
   }
@@ -338,17 +347,32 @@ async function profilesCommand(args: string[], flags: Flags) {
     say(`Renewed T3 token for ${id}.${reloaded ? " Reloaded running gateway." : " Restart Threebot if it's running to apply."}`);
     return;
   }
-  if (action !== "add" || !id || typeof flags.name !== "string" || typeof flags.port !== "string"
-      || typeof flags["t3-url"] !== "string" || typeof flags["t3-token-file"] !== "string") {
+  if (action !== "add" || !id || typeof flags.name !== "string") {
     fail("Usage: threebot profile <list|add|archive|restore|remove|renew-token|status> ...");
   }
-  const token = (await fs.readFile(flags["t3-token-file"], "utf8")).trim();
-  const profile = await addProfile({
-    home, primaryPort: port, primaryT3Url: settings().T3_URL || "http://127.0.0.1:3773",
-    primaryT3SecretsDir: defaultT3SecretsDir(), primaryToken: primaryToken(),
-    id, name: flags.name, port: Number(flags.port), t3Url: flags["t3-url"], token,
-    t3SecretsDir: typeof flags["t3-secrets-dir"] === "string" ? flags["t3-secrets-dir"] : undefined,
-  });
+  let profile;
+  if (flags["shared-t3"] === true) {
+    const explicitToken = typeof flags["t3-token-file"] === "string" ? (await fs.readFile(flags["t3-token-file"], "utf8")).trim() : undefined;
+    const existingPorts = readProfiles(home, port).map(p => p.port);
+    const chosenPort = typeof flags.port === "string" ? Number(flags.port) : await findFreeProfilePort(port, existingPorts);
+    profile = await addProfile({
+      home, primaryPort: port, primaryT3Url: settings().T3_URL || "http://127.0.0.1:3773",
+      primaryT3SecretsDir: defaultT3SecretsDir(), primaryToken: primaryToken(),
+      id, name: flags.name, port: chosenPort, isolation: "shared-t3",
+      ...(explicitToken !== undefined ? { token: explicitToken } : {}),
+    });
+  } else {
+    if (typeof flags.port !== "string" || typeof flags["t3-url"] !== "string" || typeof flags["t3-token-file"] !== "string") {
+      fail("Usage: threebot profile add <id> --name <name> --port <n> --t3-url <url> --t3-token-file <file>");
+    }
+    const token = (await fs.readFile(flags["t3-token-file"], "utf8")).trim();
+    profile = await addProfile({
+      home, primaryPort: port, primaryT3Url: settings().T3_URL || "http://127.0.0.1:3773",
+      primaryT3SecretsDir: defaultT3SecretsDir(), primaryToken: primaryToken(),
+      id, name: flags.name, port: Number(flags.port), t3Url: flags["t3-url"], token,
+      t3SecretsDir: typeof flags["t3-secrets-dir"] === "string" ? flags["t3-secrets-dir"] : undefined,
+    });
+  }
   const reloaded = notifyGatewayProfileReload();
   say(`Added ${profile.name}.${reloaded ? " Reloaded running gateway." : " Turn on Settings → Labs → User profiles, or restart Threebot if it's already on, to open it from the profile switcher."}`);
 }

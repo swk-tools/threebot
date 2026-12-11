@@ -60,6 +60,7 @@ export type ReplyItem = {
   type?: string;
   status?: string;
   text?: unknown;
+  message?: unknown;
   messageId?: string;
   /** A user message's files, already claimed by the thread that received them. */
   attachments?: unknown[];
@@ -69,6 +70,7 @@ export type ReplyItem = {
   subagentId?: string | null;
   childThreadId?: string | null;
   title?: string | null;
+  summary?: string | null;
   /** `notification` rows: what woke the run, e.g. a delegated task finishing. */
   source?: { kind?: string | null; childThreadId?: string | null; taskIds?: string[] } | null;
   outcome?: string;
@@ -92,11 +94,37 @@ export function pickReply(items: ReplyItem[], runId: string | null | undefined):
   return { id: String(last.id ?? ""), text: String(last.text), at: last.completedAt ?? last.updatedAt ?? null };
 }
 
+const errorTextOf = (value: unknown): string | null => {
+  if (typeof value === "string") return value.trim() || null;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    for (const key of ["message", "error", "text", "summary", "detail"]) {
+      const text = errorTextOf(record[key]);
+      if (text) return text;
+    }
+    if (typeof record._tag === "string") return record._tag;
+  }
+  return null;
+};
+
+/** Why a run failed, from the run itself or its failed items. A failed run has no completed reply to read. */
+export function failureTextForRun(run: ChainRun | undefined, items: ReplyItem[]): string | null {
+  if (!run) return null;
+  const direct = errorTextOf(run.error) ?? errorTextOf(run.errorMessage) ?? errorTextOf(run.failure);
+  if (direct) return direct;
+  for (const item of items) {
+    if (item.runId !== run.id || !((item.status === "failed" || item.status === "error") || /error/i.test(item.type ?? ""))) continue;
+    const text = errorTextOf(item.text) ?? errorTextOf(item.message) ?? errorTextOf(item.summary) ?? errorTextOf(item.title);
+    if (text) return text;
+  }
+  return null;
+}
+
 
 export const ROOM_RUN_OVER = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
 const DELEGATION_GRACE_MS = 15_000;
 
-export type ChainRun = { id: string; status?: string | null; completedAt?: string | null; ordinal?: number; userMessageId?: string };
+export type ChainRun = { id: string; status?: string | null; completedAt?: string | null; ordinal?: number; userMessageId?: string; error?: unknown; errorMessage?: string | null; failure?: unknown };
 export type ChainTask = {
   id: string;
   status: string;

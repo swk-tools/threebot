@@ -26,6 +26,7 @@ import {
   updateAdopted,
   withProjectAgents,
   within,
+  withinAny,
   writeExcludeBlock,
   type AdoptedBot,
   type AdoptedFile,
@@ -828,9 +829,13 @@ export function createBotWorkspace(deps: BotWorkspaceDeps) {
   /** This machine's T3 projects that could become Bots: not already a Bot, and not inside the Bots folder. */
   async function adoptableProjects() {
     const [projects, bots] = await Promise.all([t3Projects(), listBots()]);
+    // A shared-t3 profile runs against the primary's T3, whose projects include every other
+    // profile's Bot folders: never offer those as adoptable here.
+    const profileRoot = process.env.THREEBOT_PROFILE_ROOT ?? dataRoot;
+    const ownRoots = [botsRoot, path.join(profileRoot, "bots"), path.join(profileRoot, "profiles")];
     const taken = (project: T3ProjectRow) =>
       bots.some((bot) => bot.projectId === project.id || samePath(bot.workspaceRoot, project.workspaceRoot!))
-      || within(botsRoot, project.workspaceRoot!);
+      || withinAny(ownRoots, project.workspaceRoot!);
     return Promise.all(projects.filter((project) => !taken(project)).map(async (project) => ({
       id: project.id,
       title: project.title ?? path.basename(project.workspaceRoot!),
@@ -907,7 +912,8 @@ export function createBotWorkspace(deps: BotWorkspaceDeps) {
     if (bots.some((bot) => bot.projectId === project.id || samePath(bot.workspaceRoot, dir))) {
       throw Object.assign(new Error("That project is already a Bot."), { status: 409 });
     }
-    if (within(botsRoot, dir)) throw Object.assign(new Error("Projects in the Bots folder are Bots already."), { status: 409 });
+    const adoptProfileRoot = process.env.THREEBOT_PROFILE_ROOT ?? dataRoot;
+    if (withinAny([botsRoot, path.join(adoptProfileRoot, "bots"), path.join(adoptProfileRoot, "profiles")], dir)) throw Object.assign(new Error("Projects in the Bots folder are Bots already."), { status: 409 });
     if (!(await fs.stat(dir).then((stat) => stat.isDirectory(), () => false))) {
       throw Object.assign(new Error("That project's folder isn't on this machine."), { status: 409 });
     }

@@ -12,10 +12,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { startFakeT3 } from "../scripts/fixture-t3.mts";
+import { withinAny } from "./adopted-bots.mts";
 import {
   addProfile,
   editProfile,
   profileConnections,
+  profileDirectory,
   readProfiles,
   removeProfile,
   startProfileGateways,
@@ -639,4 +641,159 @@ test("startProfileGateways records backoff crash diagnostics, supports restart, 
 
   await mgr.stopAndWait("broken");
   assert.equal(mgr.status().broken, undefined);
+});
+
+test("shared-t3 profiles reuse the primary T3 environment; isolated profiles still cannot collide", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-shared-t3-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const t3Primary = await startFakeT3(root, 0, { environmentId: "env-primary", tokens: ["tok-p", "tok-p2"] });
+  const t3Other = await startFakeT3(root, 0, { environmentId: "env-other", tokens: ["tok-o"] });
+  t.after(async () => { await Promise.all([t3Primary.close(), t3Other.close()]); });
+  const primaryPort = 42_000;
+  const primaryUrl = `http://127.0.0.1:${t3Primary.port}`;
+
+  // An explicit token is used as-is, bound to the primary's URL and environment.
+  const desk = await addProfile({
+    home: root, primaryPort, primaryT3Url: primaryUrl, primaryToken: "tok-p",
+    id: "desk", name: "Desk", port: 42_010, isolation: "shared-t3", token: "tok-p",
+  });
+  assert.equal(desk.isolation, "shared-t3");
+  assert.equal(desk.t3Url, primaryUrl);
+  assert.equal(desk.environmentId, "env-primary");
+  assert.equal(desk.t3SecretsDir, undefined, "a shared profile keeps secrets in its own folder");
+  assert.equal((await readFile(path.join(root, "profiles", "desk", "t3-token"), "utf8")).trim(), "tok-p");
+
+  // Without a token and without a t3 CLI to mint one, the primary's token is the fallback.
+  const den = await addProfile({
+    home: root, primaryPort, primaryT3Url: primaryUrl, primaryToken: "tok-p",
+    id: "den", name: "Den", port: 42_020, isolation: "shared-t3", t3Path: null,
+  });
+  assert.equal(den.environmentId, "env-primary");
+  assert.equal((await readFile(path.join(root, "profiles", "den", "t3-token"), "utf8")).trim(), "tok-p");
+
+  // With a t3 CLI, a dedicated per-profile token is minted instead.
+  if (process.platform !== "win32") {
+    const fakeT3 = path.join(root, "fake-t3.sh");
+    await writeFile(fakeT3, "#!/bin/sh\necho minted-token-123\n", { mode: 0o700 });
+    const lab = await addProfile({
+      home: root, primaryPort, primaryT3Url: primaryUrl, primaryToken: "tok-p",
+      id: "lab", name: "Lab", port: 42_030, isolation: "shared-t3", t3Path: fakeT3,
+    });
+    assert.equal(lab.environmentId, "env-primary");
+    assert.equal((await readFile(path.join(root, "profiles", "lab", "t3-token"), "utf8")).trim(), "minted-token-123");
+  }
+
+  // Several shared profiles coexist; IDs and ports stay unique.
+  assert.deepEqual(readProfiles(root, primaryPort).map(p => p.id), ["desk", "den", ...(process.platform === "win32" ? [] : ["lab"])]);
+  await assert.rejects(addProfile({
+    home: root, primaryPort, primaryT3Url: primaryUrl, primaryToken: "tok-p",
+    id: "desk2", name: "Desk2", port: 42_010, isolation: "shared-t3", token: "tok-p2",
+  }), /unused profile port/);
+
+  // Isolated profiles still may not take the primary's (or a shared profile's) environment…
+  await assert.rejects(addProfile({
+    home: root, primaryPort, primaryT3Url: primaryUrl, primaryToken: "tok-p",
+    id: "solo", name: "Solo", port: 42_040, t3Url: primaryUrl, token: "tok-p2",
+  }), /different T3 Code environment/);
+  // …nor another profile's secrets directory, shared-t3 scopes included.
+  await assert.rejects(addProfile({
+    home: root, primaryPort, primaryT3Url: primaryUrl, primaryToken: "tok-p",
+    id: "solo", name: "Solo", port: 42_040, t3Url: `http://127.0.0.1:${t3Other.port}`, token: "tok-o",
+    t3SecretsDir: path.join(root, "profiles", "desk", "t3-secrets"),
+  }), /overlap/);
+
+  // A legacy profiles.json without an isolation field loads as isolated.
+  const legacyHome = path.join(root, "legacy");
+  await mkdir(legacyHome, { recursive: true });
+  await writeFile(path.join(legacyHome, "profiles.json"), JSON.stringify([{ id: "old", name: "Old", port: 42_050, t3Url: primaryUrl, environmentId: "env-old" }]));
+  assert.equal(readProfiles(legacyHome, primaryPort)[0]?.isolation, undefined);
+  assert.equal(profileDirectory(readProfiles(legacyHome, primaryPort), primaryPort, "personal", legacyHome).entries[1]?.isolation, "isolated");
+  // A file mixing isolated and shared-t3 on one environment is refused.
+  await writeFile(path.join(legacyHome, "profiles.json"), JSON.stringify([
+    { id: "one", name: "One", port: 42_050, t3Url: primaryUrl, environmentId: "env-x" },
+    { id: "two", name: "Two", port: 42_060, t3Url: primaryUrl, environmentId: "env-x", isolation: "shared-t3" },
+  ]));
+  assert.throws(() => readProfiles(legacyHome, primaryPort), /own T3 Code environment/);
+});
+
+test("editProfile locks a shared-t3 profile's isolation, T3 URL and secrets directory", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-shared-edit-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const t3Primary = await startFakeT3(root, 0, { environmentId: "env-primary", tokens: ["tok-p"] });
+  const t3Other = await startFakeT3(root, 0, { environmentId: "env-other", tokens: ["tok-o"] });
+  t.after(async () => { await Promise.all([t3Primary.close(), t3Other.close()]); });
+  const primaryPort = 42_100;
+  const primaryUrl = `http://127.0.0.1:${t3Primary.port}`;
+  const otherUrl = `http://127.0.0.1:${t3Other.port}`;
+  await addProfile({ home: root, primaryPort, primaryT3Url: primaryUrl, primaryToken: "tok-p", id: "desk", name: "Desk", port: 42_110, isolation: "shared-t3", token: "tok-p" });
+  await addProfile({ home: root, primaryPort, primaryT3Url: primaryUrl, primaryToken: "tok-p", id: "solo", name: "Solo", port: 42_120, t3Url: otherUrl, token: "tok-o" });
+
+  await assert.rejects(editProfile(root, primaryPort, "desk", { isolation: "isolated" }), /Profile isolation mode cannot be changed after creation/);
+  await assert.rejects(editProfile(root, primaryPort, "solo", { isolation: "bogus" }), /Profile isolation mode cannot be changed after creation/);
+  // Restating the same mode is not a change.
+  await editProfile(root, primaryPort, "desk", { isolation: "shared-t3", name: "Desk Renamed" });
+  await assert.rejects(editProfile(root, primaryPort, "desk", { t3Url: otherUrl, t3Token: "tok-x" }), /cannot change its T3 URL/);
+  await assert.rejects(editProfile(root, primaryPort, "desk", { t3SecretsDir: path.join(root, "elsewhere") }), /cannot change its T3 secrets directory/);
+  // The same URL is no change on a shared profile either.
+  await editProfile(root, primaryPort, "desk", { t3Url: primaryUrl });
+});
+
+test("profileConnections reports enabled providers that are not ready, and fails open", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-unready-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const t3 = await startFakeT3(root, 0, {
+    environmentId: "env-diag", tokens: ["tok-diag"],
+    providers: [
+      { instanceId: "codex", displayName: "Codex", enabled: true, status: "ready", models: [{ slug: "gpt-6.1" }] },
+      { instanceId: "antigravity", displayName: "Antigravity", enabled: true, status: "needs-sign-in", message: "Sign in with Google to use Antigravity" },
+      { instanceId: "claude", displayName: "Claude", enabled: false, status: "disabled" },
+    ],
+  });
+  t.after(() => t3.close());
+  const connections = await profileConnections({ home: root, profiles: [], current: "personal", t3Url: `http://127.0.0.1:${t3.port}`, token: "tok-diag" });
+  assert.deepEqual(connections.personal?.unreadyProviders, [
+    { id: "antigravity", name: "Antigravity", status: "needs-sign-in", message: "Sign in with Google to use Antigravity" },
+  ]);
+  // Unreachable T3: no providers reported, no throw.
+  const spare = await reservePort();
+  const deadPort = spare.port;
+  await spare.close();
+  const offline = await profileConnections({ home: root, profiles: [], current: "personal", t3Url: `http://127.0.0.1:${deadPort}`, token: "tok-diag" });
+  assert.equal(offline.personal?.status, "offline");
+  assert.equal(offline.personal?.unreadyProviders, undefined);
+});
+
+test("startProfileGateways verifies a shared-t3 profile against the primary environment", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-shared-gw-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const portRes = await reservePort();
+  const primaryPort = portRes.port;
+  await portRes.close();
+  const t3Res = await reservePort();
+  const deadT3Port = t3Res.port;
+  await t3Res.close();
+  const profRes = await reservePort();
+  const profPort = profRes.port;
+  await profRes.close();
+  const deadUrl = `http://127.0.0.1:${deadT3Port}`;
+  const mgr = startProfileGateways({
+    home: root,
+    profiles: [{ id: "desk", name: "Desk", port: profPort, t3Url: deadUrl, environmentId: "env-primary", isolation: "shared-t3" }],
+    primaryPort,
+    primaryT3Url: deadUrl,
+    staticDir: root,
+  });
+  t.after(() => mgr.stop());
+  // The primary environment cannot be verified while it is down, so the shared profile waits
+  // (with a diagnostic) rather than starting against the wrong T3.
+  await waitFor(async () => Boolean(mgr.status().desk?.gatewayError), "shared gateway diagnostic");
+  assert.match(mgr.status().desk?.gatewayError ?? "", /primary T3 Code environment/);
+});
+
+test("withinAny keeps another profile's Bot folders out of adoptable projects", () => {
+  const home = path.join(path.sep, "home", "threebot");
+  const roots = [path.join(home, "bots"), path.join(home, "profiles")];
+  assert.equal(withinAny(roots, path.join(home, "profiles", "work", "bots", "alpha")), true);
+  assert.equal(withinAny(roots, path.join(home, "bots", "alpha")), true);
+  assert.equal(withinAny(roots, path.join(home, "projects", "app")), false);
 });
