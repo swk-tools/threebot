@@ -87,6 +87,11 @@ input.settings-input { height: 34px; }
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
+.settings-search input[type="search"]::-webkit-search-cancel-button { appearance: none; }
+.settings-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
 :where(.settings-modal, .vault-sheet) [data-pill] {
   height: 34px;
   max-width: 100%;

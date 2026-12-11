@@ -588,13 +588,34 @@ html[data-ui-style="grokbot"] .settings-modal .settings-nav {
   border-color: var(--sand-border-tertiary, var(--border));
 }
 
-html[data-ui-style="grokbot"] .settings-modal .settings-nav button {
+html[data-ui-style="grokbot"] .settings-modal .settings-nav button:not(.settings-search-clear) {
   height: 34px;
   border-radius: 8px;
   font-size: 13.5px;
   font-weight: var(--sand-font-weight-regular);
   color: var(--fg-muted);
   transition: background-color 100ms ease, color 100ms ease;
+}
+
+html[data-ui-style="grokbot"] .settings-modal .settings-search {
+  border: 0.5px solid var(--sand-border-secondary, var(--border-strong));
+  background: var(--bg-card);
+  border-radius: 9px;
+}
+
+html[data-ui-style="grokbot"] .settings-modal .settings-search:focus-within {
+  border-color: var(--sand-border-focus, var(--accent));
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--sand-border-focus, var(--accent)) 22%, transparent);
+}
+
+html[data-ui-style="grokbot"] .grok-permissions-note {
+  border-top-width: 0.5px;
+  border-top-color: var(--sand-border-tertiary, var(--border));
+}
+
+html[data-ui-style="grokbot"] .grok-rule-card > * + * {
+  border-top-width: 0.5px;
+  border-top-color: var(--sand-border-tertiary, var(--border));
 }
 
 html[data-ui-style="grokbot"] .settings-modal .settings-nav button:hover {

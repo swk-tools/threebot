@@ -20,6 +20,7 @@ const window = domWindow(new Window({ url: "http://grokbot-ui.test", width: 1280
 for (const key of [
   "window",
   "document",
+  "location",
   "navigator",
   "HTMLElement",
   "Element",
@@ -235,4 +236,149 @@ test("Sidebar in Grok Bot mode hides Threebot roster chrome and opens new-bot on
   const newBtn = host.querySelector<HTMLButtonElement>(".new-bot-button")!;
   await act(async () => newBtn.click());
   assert.equal(useApp.getState().dialog, "new-bot");
+});
+
+test("GrokGeneralPane renders inline Timezone, Voice language, and live Updates check", async () => {
+  document.documentElement.dataset.uiStyle = "grokbot";
+  const fetched: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    const s = String(url);
+    fetched.push(s);
+    if (s.startsWith("/api/system")) {
+      return Response.json({ version: "0.1.49", updateAvailable: false, latest: null });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+  try {
+    await act(async () => root.render(h(SettingsDialog)));
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    assert.ok(document.querySelector('select[aria-label="Theme"]'));
+    assert.ok(document.querySelector('select[aria-label="Accent"]'));
+    assert.ok(document.querySelector('select[aria-label="Timezone"]'));
+    assert.ok(document.querySelector('select[aria-label="Voice language"]'));
+    assert.ok(document.body.textContent?.includes("Version 0.1.49"));
+    const checkBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Check for updates")!;
+    assert.ok(checkBtn);
+    await act(async () => checkBtn.click());
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    assert.ok(fetched.some((u) => u.includes("/api/system?check=1")));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("PermissionsPane in Grok Bot mode matches Ask first / Never ask cards and Auto-review notice", async () => {
+  document.documentElement.dataset.uiStyle = "grokbot";
+  useApp.setState({
+    settingsPane: "permissions",
+    settings: {
+      ...sampleSettings,
+      autoReview: false,
+      rules: { alwaysAsk: ["Ask before purchasing"], allowWithoutAsking: ["Read project files"] },
+    },
+  });
+  await act(async () => root.render(h(SettingsDialog)));
+
+  assert.ok(document.body.textContent?.includes("Review mode"));
+  assert.ok(document.body.textContent?.includes("Rules only apply with Auto-review"));
+  assert.ok(document.body.textContent?.includes("Ask first"));
+  assert.ok(document.body.textContent?.includes("Never ask"));
+  assert.ok(document.body.textContent?.includes("Ask before purchasing"));
+  assert.ok(document.body.textContent?.includes("Read project files"));
+  assert.equal(document.querySelectorAll(".grok-rule-card").length, 2);
+});
+
+test("Settings live search filters panes by keyword in Default and Grok Bot modes", async () => {
+  // Default desktop mode: search input is at top of nav.
+  useApp.setState({ settingsPane: "general", dialog: "settings" });
+  await act(async () => root.render(h(SettingsDialog)));
+
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!;
+  assert.ok(search);
+  const setInput = async (el: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(el, value);
+      el.dispatchEvent(new window.Event("input", { bubbles: true }));
+      el.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+  };
+
+  await setInput(search, "tailscale");
+  const navLabels = () => [...document.querySelectorAll(".settings-nav button:not(.settings-search-clear)")].map((b) => b.textContent?.trim());
+  assert.deepEqual(navLabels(), ["Remote access"]);
+
+  // Pressing Enter jumps directly to the first matching pane.
+  await act(async () => {
+    search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  assert.equal(useApp.getState().settingsPane, "access");
+
+  // Pressing Escape clears search without closing the dialog.
+  await act(async () => {
+    search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  assert.equal(search.value, "");
+  assert.equal(useApp.getState().dialog, "settings");
+});
+
+test("Cloud transcription lives inside VoicePane and is removed from BetaPane", async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    if (String(url) === "/api/voice/cloud") {
+      return Response.json({
+        provider: null,
+        model: null,
+        models: { openai: "gpt-live-transcribe", gemini: "gemini-2.5-flash" },
+        options: { openai: ["gpt-live-transcribe"], gemini: ["gemini-2.5-flash"] },
+        hasKey: { openai: false, gemini: false },
+      });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+  try {
+    useApp.setState({ settingsPane: "voice" });
+    await act(async () => root.render(h(SettingsDialog)));
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    assert.ok(document.body.textContent?.includes("Cloud transcription"));
+    assert.ok(document.querySelector('select[aria-label="Cloud transcription"]'));
+
+    await act(async () => { useApp.setState({ settingsPane: "beta" }); });
+    await act(async () => root.render(h(SettingsDialog)));
+    assert.equal(document.body.textContent?.includes("Cloud transcription"), false);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("Grok Bot mobile SettingsHome shows 6 primary panes with collapsible More settings and search", async () => {
+  document.documentElement.dataset.uiStyle = "grokbot";
+  const origMatch = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query.includes("max-width: 760px"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
+  try {
+    useApp.setState({ settingsPane: "overview" });
+    await act(async () => root.render(h(SettingsDialog)));
+    const home = document.querySelector(".settings-home")!;
+    assert.ok(home);
+    assert.ok(home.textContent?.includes("General"));
+    assert.ok(home.textContent?.includes("Permissions"));
+    assert.ok(home.textContent?.includes("More settings"));
+    assert.equal(home.textContent?.includes("Remote access"), false);
+
+    // Search finds panes tucked under More settings immediately.
+    const search = home.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(search, "tailscale");
+      search.dispatchEvent(new window.Event("input", { bubbles: true }));
+      search.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    assert.ok(home.textContent?.includes("Remote access"));
+  } finally {
+    window.matchMedia = origMatch;
+  }
 });
