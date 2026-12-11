@@ -882,7 +882,7 @@ function stopGateway() {
   profileRoutes.stop();
   environmentPool.closeAll();
   events.closeAll();
-  hermes.stop();
+  void hermes.stop();
   auth.remoteAccess.stop();
   try { db.close(); } catch {}
   if (!secondaryProfile) {

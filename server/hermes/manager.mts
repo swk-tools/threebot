@@ -650,11 +650,13 @@ export function createHermesManager(options: HermesManagerOptions) {
     try { savedRuns = JSON.parse(await fs.readFile(runsFile, "utf8")) ?? {}; } catch { savedRuns = {}; }
     await resync();
   }
-  function stop() {
+  /** Stops every connection; resolves once any pending runs.json write has landed. */
+  function stop(): Promise<void> {
     stopped = true;
     for (const c of conns.values()) dispose(c);
     for (const res of streams) res.end();
     streams.clear();
+    return saving;
   }
 
   return {

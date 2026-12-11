@@ -69,7 +69,7 @@ async function harness(t: TestContext, { discoverRoot }: { discoverRoot?: string
 
   t.after(async () => {
     abort.abort();
-    manager.stop();
+    await manager.stop();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(dir, { recursive: true, force: true });
@@ -428,7 +428,7 @@ test("a restarted Threebot picks up a run that was waiting on an approval", asyn
   const id = await connect(h, gateway);
   const sid = (await h.api(`/api/hermes/bots/${id}/sessions/new/messages`, "POST", { text: "please approve the cleanup" })).body.sessionId;
   const card = await h.waitFor(() => h.items(sid).find((i) => i.kind === "approval"), "approval card") as Extract<HermesItem, { kind: "approval" }>;
-  h.manager.stop();
+  await h.manager.stop();
   const again = createHermesManager({ dir: h.dir, pollMs: 60_000, sendPush: () => {}, locale: () => "en", hasT3: () => false, log: () => {} });
   t.after(() => again.stop());
   await again.start();
@@ -449,6 +449,7 @@ test("a restarted Threebot picks up a run that was waiting on an approval", asyn
   assert.ok(second.status === "rejected" && [409].includes((second.reason as { status: number }).status));
   assert.deepEqual(gateway.state.answers.at(-1), { kind: "approval", body: { request_id: card.requestId, execution_generation: 1, choice: "once" } });
   assert.equal(gateway.state.answers.length, 1);
+  await again.stop();
 });
 
 test("a dropped event stream resumes from Last-Event-ID without repeating text", async (t) => {
