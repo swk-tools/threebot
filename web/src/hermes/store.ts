@@ -75,6 +75,8 @@ export function applyHermesEvent(event: HermesStreamEvent) {
   if (event.type === "sessions") return useHermes.setState((s) => ({ sessions: { ...s.sessions, [event.botId]: event.sessions } }));
   if (event.type === "hello") return;
   const key = transcriptKey(event.botId, event.sessionId);
+  if (event.type === "item") loadingTranscripts.get(key)?.add(event.item.id);
+  if (event.type === "delta") loadingTranscripts.get(key)?.add(event.itemId);
   if (event.type === "reset") return useHermes.setState((s) => ({ transcripts: { ...s.transcripts, [key]: { items: [], loaded: true, error: null } } }));
   useHermes.setState((s) => {
     const current = s.transcripts[key] ?? { items: [], loaded: false, error: null };
@@ -142,15 +144,31 @@ export async function loadSessions(botId: string) {
   } catch { return useHermes.getState().sessions[botId] ?? []; }
 }
 
-const loadingTranscripts = new Set<string>();
+/** Transcripts being fetched, with the ids of items the stream touched meanwhile. */
+const loadingTranscripts = new Map<string, Set<string>>();
+
+/** A fetched transcript plus whatever streamed in while it was on its way. */
+function mergeLoaded(fetched: HermesItem[], current: HermesItem[], touched: Set<string>): HermesItem[] {
+  const live = new Map(current.filter((it) => touched.has(it.id)).map((it) => [it.id, it]));
+  const out = fetched.map((it) => {
+    const newer = live.get(it.id);
+    if (!newer) return it;
+    live.delete(it.id);
+    // A streamed row may have started before or after the snapshot: keep the fuller text.
+    if ((newer.kind === "assistant" || newer.kind === "reasoning") && (it.kind === "assistant" || it.kind === "reasoning") && it.text.length > newer.text.length) return it;
+    return newer;
+  });
+  return [...out, ...live.values()];
+}
 
 export async function loadTranscript(botId: string, sessionId: string) {
   const key = transcriptKey(botId, sessionId);
   if (loadingTranscripts.has(key)) return;
-  loadingTranscripts.add(key);
+  const touched = new Set<string>();
+  loadingTranscripts.set(key, touched);
   try {
     const { items } = await hermesApi.transcript(botId, sessionId);
-    useHermes.setState((s) => ({ transcripts: { ...s.transcripts, [key]: { items, loaded: true, error: null } } }));
+    useHermes.setState((s) => ({ transcripts: { ...s.transcripts, [key]: { items: mergeLoaded(items, s.transcripts[key]?.items ?? [], touched), loaded: true, error: null } } }));
   } catch (error) {
     useHermes.setState((s) => ({ transcripts: { ...s.transcripts, [key]: { items: s.transcripts[key]?.items ?? [], loaded: true, error: (error as Error).message } } }));
   } finally { loadingTranscripts.delete(key); }

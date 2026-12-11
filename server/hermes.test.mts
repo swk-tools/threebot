@@ -18,6 +18,7 @@ import { createHermesManager } from "./hermes/manager.mts";
 import { LONG_REPLY, startMockHermes, type MockHermes } from "./hermes/mock-gateway.mts";
 import { createHermesRoutes } from "./hermes/routes.mts";
 import { messagesToItems, RunTranslator } from "./hermes/translate.mts";
+import { createSecretMasker } from "../shared/secret-mask.mts";
 
 // ---------- harness ----------
 
@@ -179,6 +180,20 @@ test("streamed text holds back a split secret, keeps what was sent in the snapsh
   const done = run.apply({ event: "run.completed", seq: 2 });
   const final = done.find((u) => u.type === "item" && u.item.kind === "assistant");
   assert.ok(final?.type === "item" && final.item.kind === "assistant" && final.item.text.includes("••••••") && !final.item.text.includes(key));
+
+  // Pattern secrets longer than any hold window: a private key block and a URL credential.
+  const masker = createSecretMasker();
+  const pem = `-----BEGIN PRIVATE KEY-----\n${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(10)}\n-----END PRIVATE KEY-----`;
+  const url = `https://admin:${"p4ssw0rd".repeat(25)}@db.internal/app`;
+  for (const secret of [pem, url]) {
+    const leak = new RunTranslator("k", masker.maskText, { hold: 1, stream: () => masker.createStreamMasker() });
+    const got: string[] = [];
+    const cut = secret.length - 40;
+    for (const delta of [`Sure, here it is: ${secret.slice(0, cut)}`, secret.slice(cut), " and that's all, with some more words to stream along."]) {
+      for (const u of leak.apply({ event: "message.delta", delta })) if (u.type === "delta") got.push(u.text);
+    }
+    assert.ok(!got.join("").includes(secret.slice(30, 60)), `no part of the secret streams: ${got.join("").slice(0, 80)}`);
+  }
 
   const interim = new RunTranslator("i", undefined, { hold: 0 });
   interim.apply({ event: "message.interim", seq: 0, text: "Let me check." });
@@ -420,8 +435,20 @@ test("a restarted Threebot picks up a run that was waiting on an approval", asyn
   await again.pollNow();
   const reopened = await h.waitFor(async () => (await again.transcript(id, sid)).find((i) => i.kind === "approval" && i.status === "pending"), "pending card after restart");
   assert.ok(reopened);
-  await again.answer(id, sid, card.requestId, { kind: "approval", choice: "once" });
+  // Turned off and on again, it still waits.
+  await again.updateConnection(id, { enabled: false });
+  await again.updateConnection(id, { enabled: true });
+  await again.pollNow();
+  await h.waitFor(async () => (await again.transcript(id, sid)).find((i) => i.kind === "approval" && i.status === "pending"), "pending card after off and on");
+  // Two answers at once: the first claims the prompt, the second is refused rather than shown.
+  const [first, second] = await Promise.allSettled([
+    again.answer(id, sid, card.requestId, { kind: "approval", choice: "once" }),
+    again.answer(id, sid, card.requestId, { kind: "approval", choice: "deny" }),
+  ]);
+  assert.equal(first.status, "fulfilled");
+  assert.ok(second.status === "rejected" && [409].includes((second.reason as { status: number }).status));
   assert.deepEqual(gateway.state.answers.at(-1), { kind: "approval", body: { request_id: card.requestId, execution_generation: 1, choice: "once" } });
+  assert.equal(gateway.state.answers.length, 1);
 });
 
 test("a dropped event stream resumes from Last-Event-ID without repeating text", async (t) => {

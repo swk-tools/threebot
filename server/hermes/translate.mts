@@ -1,5 +1,6 @@
 // Hermes wire data -> Threebot chat rows (shared/hermes.mts). Pure: no I/O, so it is tested directly.
 // Every run event this file doesn't model becomes an "unknown" row; nothing is dropped silently.
+import type { StreamMasker } from "../../shared/secret-mask.mts";
 import type { HermesApprovalChoice, HermesItem } from "../../shared/hermes.mts";
 import { HERMES_APPROVAL_CHOICES } from "../../shared/hermes.mts";
 import type { HermesMessageRow, HermesRunEvent } from "./client.mts";
@@ -115,16 +116,29 @@ export class RunTranslator {
    * secret split across deltas is whole (and masked) before any of it reaches a browser.
    */
   private readonly hold: number;
-  constructor(runId: string, mask: (s: string) => string = (s) => s, { hold = 128 }: { hold?: number } = {}) {
-    this.runId = runId; this.mask = mask; this.hold = hold;
+  /**
+   * The gateway's streaming masker, one per segment: it also holds back a secret whose pattern is
+   * still open (a PEM block, a URL credential, a token prefix), however long it runs.
+   */
+  private readonly stream: (() => StreamMasker) | null;
+  private streams = new Map<number, { masker: StreamMasker; safe: string }>();
+  constructor(runId: string, mask: (s: string) => string = (s) => s, { hold = 128, stream = null }: { hold?: number; stream?: (() => StreamMasker) | null } = {}) {
+    this.runId = runId; this.mask = mask; this.hold = hold; this.stream = stream;
   }
 
   /** Sends the safe new part of a streaming segment; the snapshot holds exactly what was sent. */
-  private streamSegment(segment: number, at: string): Update[] {
+  private streamSegment(segment: number, at: string, delta: string): Update[] {
     const id = `${this.runId}:a${segment}`;
     const out: Update[] = [];
     if (!this.items.has(id)) out.push(this.put({ id, kind: "assistant", text: "", streaming: true, at }));
-    const masked = this.mask(this.text.get(segment) ?? "");
+    let source = this.text.get(segment) ?? "";
+    if (this.stream) {
+      let state = this.streams.get(segment);
+      if (!state) { state = { masker: this.stream(), safe: "" }; this.streams.set(segment, state); }
+      state.safe += state.masker.push(delta);
+      source = state.safe;
+    }
+    const masked = this.mask(source);
     const sent = this.emitted.get(segment) ?? "";
     const upto = masked.length - this.hold;
     // A prefix that masking rewrote waits for the segment's end, which sends the whole text.
@@ -172,7 +186,7 @@ export class RunTranslator {
         const delta = typeof event.delta === "string" ? event.delta : text(event.text);
         if (!delta) return out;
         this.text.set(this.segment, (this.text.get(this.segment) ?? "") + delta);
-        return this.streamSegment(this.segment, at);
+        return this.streamSegment(this.segment, at, delta);
       }
       case "message.interim": {
         // Commentary before tool calls ends a segment, whether or not its text came as deltas.

@@ -4,6 +4,7 @@
 // started followed over SSE with Last-Event-ID resume, and the approval/clarify prompts those runs
 // raise. Browsers get one SSE stream (/api/hermes/stream) of normalized events (shared/hermes.mts).
 // API keys stay on this server: they're masked out of every string a browser or log could see.
+import type { StreamMasker } from "../../shared/secret-mask.mts";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -30,6 +31,8 @@ const KEPT_KINDS = new Set<HermesItem["kind"]>(["approval", "clarify", "secret",
 export type HermesManagerOptions = {
   dir: string;
   maskText?: (text: string) => string;
+  /** The gateway's streaming masker, so a secret still being streamed is held back until it can be masked. */
+  createStreamMasker?: () => StreamMasker;
   addSecret?: (secret: string) => void;
   sendPush?: (payload: PushPayload) => unknown;
   locale?: () => string | Promise<string>;
@@ -94,7 +97,8 @@ export function createHermesManager(options: HermesManagerOptions) {
   let savedRuns: Record<string, SavedRun[]> = {};
   let saving: Promise<void> = Promise.resolve();
   function saveRuns() {
-    const data: Record<string, SavedRun[]> = {};
+    // Runs parked while a connection is off stay saved until it comes back on.
+    const data: Record<string, SavedRun[]> = Object.fromEntries(Object.entries(savedRuns).filter(([id, runs]) => conns.has(id) && runs.length));
     for (const [id, c] of conns) {
       const live = [...c.runs.values()].filter((run) => !run.done).map(({ runId, sessionId, input }) => ({ runId, sessionId, input }));
       if (live.length) data[id] = live;
@@ -218,8 +222,12 @@ export function createHermesManager(options: HermesManagerOptions) {
         existing.conn = item;
         continue;
       }
-      const carried: SavedRun[] = existing ? liveRuns(existing).map(({ runId, sessionId, input }) => ({ runId, sessionId, input })) : savedRuns[item.id] ?? [];
+      // Live runs move to the new connection, along with any parked while it was off or saved before a restart.
+      const carried: SavedRun[] = [...(existing ? liveRuns(existing).map(({ runId, sessionId, input }) => ({ runId, sessionId, input })) : []), ...(savedRuns[item.id] ?? [])]
+        .filter((run, i, all) => all.findIndex((other) => other.runId === run.runId) === i);
       delete savedRuns[item.id];
+      // Turned off: park its runs, so turning it back on picks up a prompt that is still waiting.
+      if (!item.enabled && carried.length) savedRuns[item.id] = carried;
       if (existing) dispose(existing);
       const c: Conn = {
         conn: item, token, client: createHermesClient({ url: item.url, token, profile: item.profile ?? null }, { fetchImpl }),
@@ -232,7 +240,8 @@ export function createHermesManager(options: HermesManagerOptions) {
         void loop(c);
       }
     }
-    for (const [id, c] of conns) if (!seen.has(id)) { dispose(c); conns.delete(id); }
+    for (const [id, c] of conns) if (!seen.has(id)) { dispose(c); conns.delete(id); delete savedRuns[id]; }
+    saveRuns();
     emitBots(true);
   }
   function resync() {
@@ -335,8 +344,10 @@ export function createHermesManager(options: HermesManagerOptions) {
   }
   function track(c: Conn, runId: string, sessionId: string, input: string, recovered = false) {
     // Hold back enough streamed text that the longest key is whole before any of it is sent.
-    const hold = Math.max(128, ...[...tokens].map((token) => token.length + 1));
-    const run: LiveRun = { runId, sessionId, input, translator: new RunTranslator(runId, mask, { hold }), abort: new AbortController(), done: false, recovered };
+    // Saved keys are held back whole; with the gateway's stream masker, so is any secret pattern still open.
+    const stream = options.createStreamMasker ?? null;
+    const hold = Math.max(stream ? 1 : 128, ...[...tokens].map((token) => token.length + 1));
+    const run: LiveRun = { runId, sessionId, input, translator: new RunTranslator(runId, mask, { hold, stream }), abort: new AbortController(), done: false, recovered };
     c.runs.set(runId, run);
     saveRuns();
     remapSessions(c);
@@ -497,6 +508,8 @@ export function createHermesManager(options: HermesManagerOptions) {
       }
       wrap(error);
     };
+    // The first answer claims the prompt until Hermes replies; a second one can't overwrite it.
+    if (run.translator.answered.has(requestId)) throw httpError(409, "This request is already being answered.", "answering");
     if (item.kind === "approval") {
       if (body?.kind !== "approval" || !item.choices.includes(body.choice)) throw httpError(400, "Pick one of the offered choices.", "bad_choice");
       run.translator.noteAnswer(requestId, body.choice);

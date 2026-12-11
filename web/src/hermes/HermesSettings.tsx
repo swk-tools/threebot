@@ -94,7 +94,8 @@ export function HermesSettingsPane() {
 function ConnectionForm({ initial, onDone }: { initial?: HermesConnectionView; onDone: () => Promise<void> | void }) {
   const t = useT();
   const [name, setName] = useState(initial?.name ?? "");
-  const [url, setUrl] = useState(initial?.url ?? "");
+  // A profile lives in the address (`/p/<name>`), so editing keeps it unless the address changes.
+  const [url, setUrl] = useState(initial ? (initial.profile ? `${initial.url}/p/${initial.profile}` : initial.url) : "");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [probe, setProbe] = useState<HermesProbe | null>(null);

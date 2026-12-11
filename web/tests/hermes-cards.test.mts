@@ -195,3 +195,28 @@ test("streamed deltas build the reply in place", async () => {
   assert.equal(items.find((i: { id: string }) => i.id === "r:a0").text, "Hello there");
   assert.match(host.textContent ?? "", /Hello there/);
 });
+
+test("a new chat stops spinning, and a late transcript load keeps what streamed in meanwhile", async () => {
+  let release!: (response: Response) => void;
+  const base = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith("/sessions/s_new")
+    ? new Promise<Response>((resolve) => { release = resolve; })
+    : base(input, init))) as typeof fetch;
+  const key = mod.transcriptKey(BOT.id, "s_new");
+  // What sendHermes leaves behind for a brand-new chat: the user's row, not yet loaded.
+  await mod.act(async () => {
+    mod.applyHermesEvent({ type: "item", botId: BOT.id, sessionId: "s_new", item: { id: "local-1", kind: "user", text: "hi", at } });
+    root.render(mod.h(mod.HermesChat, { botId: BOT.id, sessionId: "s_new" }));
+  });
+  await flush();
+  await mod.act(async () => {
+    mod.applyHermesEvent({ type: "item", botId: BOT.id, sessionId: "s_new", item: { id: "n:a0", kind: "assistant", text: "", streaming: true, at } });
+    mod.applyHermesEvent({ type: "delta", botId: BOT.id, sessionId: "s_new", itemId: "n:a0", kind: "assistant", text: "Streaming now" });
+  });
+  await mod.act(async () => { release(Response.json({ items: [{ id: "u9", kind: "user", text: "hi", at }] })); });
+  await flush();
+  const transcript = mod.useHermes.getState().transcripts[key];
+  assert.equal(transcript.loaded, true);
+  assert.deepEqual(transcript.items.map((i: { id: string }) => i.id), ["u9", "n:a0"]);
+  assert.match(host.textContent ?? "", /Streaming now/);
+});

@@ -320,7 +320,7 @@ const routinePrefs = createRoutinePrefs({ file: path.join(appDir, "routine-alert
 const pushStore = createPushStore({ file: path.join(appDir, "push.json"), maskText: secretMasker.maskText, locale: () => settingsStore.resolveLocale() });
 // Hermes gateways (1..N, no T3 Code needed): their own store, routes and stream under /api/hermes.
 const hermes = createHermesManager({
-  dir: path.join(appDir, "hermes"), maskText: secretMasker.maskText, addSecret: (secret) => { secretMasker.addSecret(secret); },
+  dir: path.join(appDir, "hermes"), maskText: secretMasker.maskText, createStreamMasker: () => secretMasker.createStreamMasker(), addSecret: (secret) => { secretMasker.addSecret(secret); },
   sendPush: (payload) => pushStore.send(payload), locale: () => settingsStore.resolveLocale(),
   hasT3: () => remoteOnly || Boolean(localToken),
 });
