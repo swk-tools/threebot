@@ -125,6 +125,8 @@ export type ProfileConnection = {
   gatewayError?: string | null;
   retryInMs?: number | null;
   managedT3?: { running: boolean; lastError: string | null };
+  /** Enabled providers whose status is not "ready" on this T3 (a sign-in is usually missing). */
+  unreadyProviders?: Array<{ id: string; name: string; status: string; message?: string | null }>;
 };
 export type BotMapEdge = { from: string; to: string; count: number };
 

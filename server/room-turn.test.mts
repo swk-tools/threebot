@@ -18,7 +18,7 @@ const bots = new Map(roster.map((bot) => [bot.slug, { ...bot, projectId: `projec
 function fakeRuntime() {
   const dispatched: any[] = [];
   const launches: any[] = [];
-  const runs = new Map<string, { messageId: string; runId: string; status: string; text: string }>();
+  const runs = new Map<string, { messageId: string; runId: string; status: string; text: string; error?: { message: string } | null }>();
   /** Runs that arrive after the dispatched one: the wake-ups a delegated child's completion starts. */
   const extraRuns = new Map<string, { id: string; status: string; userMessageId: string; ordinal: number; completedAt: string }[]>();
   /** Every completed reply per thread, oldest first: the room reads them as history. */
@@ -54,7 +54,7 @@ function fakeRuntime() {
       const run = runs.get(payload.threadId);
       const extra = extraRuns.get(payload.threadId) ?? [];
       return {
-        runs: [...(run ? [{ id: run.runId, status: run.status, userMessageId: run.messageId }] : []), ...extra],
+        runs: [...(run ? [{ id: run.runId, status: run.status, userMessageId: run.messageId, error: run.error ?? null }] : []), ...extra],
         turnItems: [...(items.get(payload.threadId) ?? [])],
       };
     },
@@ -101,9 +101,15 @@ function fakeRuntime() {
         ]));
       extraRuns.set(threadId, [...(extraRuns.get(threadId) ?? []), { id: wakeRunId, status, userMessageId: `wake-message-${wakes}`, ordinal: wakes + 1, completedAt }]);
     },
-    fail(threadId: string) {
+    fail(threadId: string, error?: string) {
       const run = runs.get(threadId);
       if (run) Object.assign(run, { status: "failed" });
+      // The real T3 provider-failure row: an error turn item carrying its own failure object.
+      // (Deliberately no run.error: real T3 runs carry no such field, and the item is what must surface.)
+      if (run && error) items.set(threadId, [...(items.get(threadId) ?? []), {
+        id: `error-${run.runId}`, runId: run.runId, type: "error", status: "failed", title: null,
+        failure: { class: "provider_error", message: error, code: null, retryable: false },
+      }]);
     },
     wait(threadId: string) {
       const run = runs.get(threadId);
@@ -541,6 +547,70 @@ test("a failed run still closes the turn and moves the member's clock", async ()
   assert.deepEqual(stored.turns[0].runs.map(({ slug, runId }) => ({ slug, runId })), [{ slug: "alpha", runId: "run-1" }]);
   assert.equal(stored.turns[0].runs[0].status, "failed");
   assert.ok(stored.members.find((member) => member.slug === "alpha")!.lastTurnAt);
+  await done();
+});
+
+test("a failed run surfaces its error on the part and in the log", async () => {
+  const { room, file, done } = await roomWith();
+  const runtime = fakeRuntime();
+  const rooms = createRooms({ file });
+  const lines: string[] = [];
+  const engine = createRoomEngine({ rooms, rpc: runtime, bots: async () => bots, defaults: async () => ({}), pollMs: 1, log: (line: string) => { lines.push(line); } });
+  await engine.send(room.id, { text: "esto va a fallar" });
+  await waitFor(() => runtime.dispatched.length === 1, "the dispatch");
+  runtime.fail("thread-alpha", "Sign in with Google to use Antigravity");
+  await waitFor(async () => (await rooms.get(room.id))!.turns[0].status !== "running", "the turn to close");
+  const stored = (await rooms.get(room.id))!;
+  assert.equal(stored.turns[0].status, "failed");
+  assert.match(stored.turns[0].runs[0].error ?? "", /Sign in with Google to use Antigravity/);
+  assert.equal(stored.turns[0].runs[0].status, "failed");
+  assert.ok(lines.some((line) => line.includes("Sign in with Google to use Antigravity")), "the log says why the member failed");
+  await done();
+});
+
+test("a recovered error row clears a stale error before a deadline timeout", async () => {
+  const { room, file, done } = await roomWith({ memberTimeoutMin: 1 });
+  const runtime = fakeRuntime();
+  const rooms = createRooms({ file });
+  const lines: string[] = [];
+  let clock = Date.parse("2026-01-01T00:00:00.000Z");
+  let polls = 0;
+  const rpc = {
+    ...runtime,
+    async call(tag: string, payload: any) {
+      const projection = await runtime.call(tag, payload);
+      if (tag !== "orchestration.getThreadProjection" || payload.threadId !== "thread-alpha" || !projection.turnItems) return projection;
+      const run = runtime.runs.get("thread-alpha");
+      if (!run) return projection;
+      polls += 1;
+      const errorRow = {
+        id: `error-${run.runId}`,
+        runId: run.runId,
+        type: "error",
+        status: polls === 1 ? "failed" : "completed",
+        title: polls === 1 ? "Provider error" : "Provider recovered",
+        failure: { class: "provider_error", message: "Transient provider outage", code: null, retryable: true },
+      };
+      if (polls >= 2) clock += 61_000;
+      return { ...projection, turnItems: [...projection.turnItems, errorRow] };
+    },
+  };
+  const engine = createRoomEngine({
+    rooms,
+    rpc,
+    bots: async () => bots,
+    defaults: async () => ({}),
+    pollMs: 1,
+    nowMs: () => clock,
+    log: (line: string) => { lines.push(line); },
+  });
+  await engine.send(room.id, { text: "recover then timeout" });
+  await waitFor(async () => (await rooms.get(room.id))!.turns[0].status !== "running", "the turn to close");
+  const stored = (await rooms.get(room.id))!;
+  assert.equal(polls, 2);
+  assert.equal(stored.turns[0].runs[0].status, "timeout");
+  assert.equal(stored.turns[0].runs[0].error, undefined, "a recovered projection clears the earlier failure");
+  assert.ok(lines.every((line) => !line.includes("Transient provider outage")), "the log does not report the stale error");
   await done();
 });
 

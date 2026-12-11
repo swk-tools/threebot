@@ -1017,3 +1017,27 @@ if (args[0] === "serve") {
     catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
   }, "In-flight provisioning child survived mgr.stop()");
 });
+
+test("profileConnections reports enabled providers that are not ready, and fails open", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "threebot-provider-diag-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const t3 = await startFakeT3(root, 0, { environmentId: "env-diag", tokens: ["tok-diag"], providers: [
+    { instanceId: "codex", displayName: "Codex", enabled: true, status: "ready" },
+    { instanceId: "antigravity", displayName: "Antigravity", enabled: true, status: "needs-sign-in", message: "Sign in with Google to use Antigravity" },
+    { instanceId: "claude", displayName: "Claude", enabled: false, status: "disabled" },
+  ] });
+  t.after(() => t3.close());
+
+  const connections = await profileConnections({ home: root, profiles: [], current: "personal", t3Url: `http://127.0.0.1:${t3.port}`, token: "tok-diag" });
+  assert.equal(connections.personal?.status, "connected");
+  assert.deepEqual(connections.personal?.unreadyProviders, [
+    { id: "antigravity", name: "Antigravity", status: "needs-sign-in", message: "Sign in with Google to use Antigravity" },
+  ]);
+
+  // A T3 nothing answers on reads as offline, with no provider diagnostics at all.
+  const dead = await reservePort();
+  await dead.close();
+  const offline = await profileConnections({ home: root, profiles: [], current: "personal", t3Url: `http://127.0.0.1:${dead.port}`, token: "tok-diag" });
+  assert.equal(offline.personal?.status, "offline");
+  assert.equal(offline.personal?.unreadyProviders, undefined);
+});

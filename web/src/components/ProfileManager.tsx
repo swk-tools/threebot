@@ -66,6 +66,11 @@ function T3Connection({ connection, loading, archived }: { connection?: ProfileC
         {[diagnostic, retryText].filter(Boolean).join(" · ")}
       </div>
     )}
+    {connection?.unreadyProviders && connection.unreadyProviders.length > 0 && (
+      <div role="status" className="w-full rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[12px] text-fg">
+        {t("profiles.connection.unreadyProviders", { providers: connection.unreadyProviders.map(provider => provider.message ? `${provider.name} (${provider.status}) — ${provider.message}` : `${provider.name} (${provider.status})`).join(", ") })}
+      </div>
+    )}
   </div>;
 }
 

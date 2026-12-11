@@ -60,6 +60,9 @@ export type ReplyItem = {
   type?: string;
   status?: string;
   text?: unknown;
+  message?: unknown;
+  /** `error` rows: the T3 failure object `{ class, message, ... }` behind the row. */
+  failure?: unknown;
   messageId?: string;
   /** A user message's files, already claimed by the thread that received them. */
   attachments?: unknown[];
@@ -69,6 +72,7 @@ export type ReplyItem = {
   subagentId?: string | null;
   childThreadId?: string | null;
   title?: string | null;
+  summary?: string | null;
   /** `notification` rows: what woke the run, e.g. a delegated task finishing. */
   source?: { kind?: string | null; childThreadId?: string | null; taskIds?: string[] } | null;
   outcome?: string;
@@ -92,11 +96,45 @@ export function pickReply(items: ReplyItem[], runId: string | null | undefined):
   return { id: String(last.id ?? ""), text: String(last.text), at: last.completedAt ?? last.updatedAt ?? null };
 }
 
+const errorTextOf = (value: unknown): string | null => {
+  if (typeof value === "string") return value.trim() || null;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    for (const key of ["message", "error", "text", "summary", "detail"]) {
+      const text = errorTextOf(record[key]);
+      if (text) return text;
+    }
+    if (typeof record._tag === "string") return record._tag;
+  }
+  return null;
+};
+
+/** Why a run failed, from the run itself or its failed items. A failed run has no completed reply to read. */
+export function failureTextForRun(run: ChainRun | undefined, items: ReplyItem[]): string | null {
+  if (!run) return null;
+  const direct = errorTextOf(run.error) ?? errorTextOf(run.errorMessage) ?? errorTextOf(run.failure);
+  if (direct) return direct;
+  let fallback: string | null = null;
+  for (const item of items) {
+    if (item.runId !== run.id) continue;
+    // A completed error/retry row is a recovery ("Provider recovered"), not a failure;
+    // its stale failure payload must not surface as this run's error.
+    if (item.status === "completed") continue;
+    const isErrorRow = (item.status === "failed" || item.status === "error" || /error/i.test(item.type ?? "")) && (/error/i.test(item.type ?? "") || item.failure != null);
+    if (!isErrorRow) continue;
+    // A T3 provider failure's own message beats the row's generic "Provider error" title.
+    const fromFailure = errorTextOf(item.failure);
+    if (fromFailure) return fromFailure;
+    const text = errorTextOf(item.text) ?? errorTextOf(item.message) ?? errorTextOf(item.summary) ?? errorTextOf(item.title);
+    if (!fallback && text) fallback = text;
+  }
+  return fallback;
+}
 
 export const ROOM_RUN_OVER = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
 const DELEGATION_GRACE_MS = 15_000;
 
-export type ChainRun = { id: string; status?: string | null; completedAt?: string | null; ordinal?: number; userMessageId?: string };
+export type ChainRun = { id: string; status?: string | null; completedAt?: string | null; ordinal?: number; userMessageId?: string; error?: unknown; errorMessage?: string | null; failure?: unknown };
 export type ChainTask = {
   id: string;
   status: string;

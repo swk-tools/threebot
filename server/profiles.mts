@@ -188,7 +188,35 @@ export type ProfileConnection = {
   gatewayError?: string | null;
   retryInMs?: number | null;
   managedT3?: ManagedT3Status;
+  /** Enabled providers whose status is not "ready" on this T3 (a sign-in is usually missing). */
+  unreadyProviders?: Array<{ id: string; name: string; status: string; message?: string | null }>;
 };
+
+/** Enabled providers that are not ready on the target T3 (a sign-in is usually missing). Best-effort: any failure reads as none. */
+async function unreadyProvidersFor(url: string, token: string): Promise<Array<{ id: string; name: string; status: string; message?: string | null }>> {
+  const client = new T3Client({ baseUrl: url, token, clientLabel: "threebot profile diagnostics", timeoutMs: 2000 });
+  try {
+    await client.connect();
+    const config = await client.call("server.getConfig", {}, 1500);
+    const providers = Array.isArray(config?.providers) ? config.providers : [];
+    const unready: Array<{ id: string; name: string; status: string; message?: string | null }> = [];
+    for (const provider of providers as Array<Record<string, unknown>>) {
+      if (!provider || typeof provider !== "object" || provider.enabled === false) continue;
+      const id = typeof provider.instanceId === "string" && provider.instanceId ? provider.instanceId : typeof provider.id === "string" ? provider.id : "";
+      if (!id) continue;
+      const status = typeof provider.status === "string" && provider.status ? provider.status : "unknown";
+      if (status === "ready") continue;
+      const name = typeof provider.displayName === "string" && provider.displayName ? provider.displayName : typeof provider.name === "string" && provider.name ? provider.name : id;
+      const message = [provider.message, provider.error, provider.detail, provider.statusMessage].find((value: unknown): value is string => typeof value === "string" && value.length > 0) ?? null;
+      unready.push({ id, name, status, message: message ? message.slice(0, 200) : null });
+    }
+    return unready;
+  } catch {
+    return [];
+  } finally {
+    client.close();
+  }
+}
 
 async function inspectProfileConnection(url: string, token: string, expected?: string): Promise<ProfileConnection> {
   const signal = AbortSignal.timeout(2000);
@@ -207,11 +235,12 @@ async function inspectProfileConnection(url: string, token: string, expected?: s
     if (response.ok) {
       const session = await response.json();
       if (typeof session?.authenticated === "boolean") {
-        return { ...info, status: session.authenticated ? "connected" : "token-required" };
+        if (!session.authenticated) return { ...info, status: "token-required" };
+        return { ...info, status: "connected", unreadyProviders: await unreadyProvidersFor(url, token) };
       }
     }
   } catch { /* Older or unreachable auth endpoints leave the descriptor independently verified. */ }
-  return { ...info, status: "unchecked" };
+  return { ...info, status: "unchecked", unreadyProviders: await unreadyProvidersFor(url, token) };
 }
 
 const profileTokenFile = (home: string, id: string) => path.join(profileHome(home, id), "t3-token");
