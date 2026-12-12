@@ -258,6 +258,11 @@ export function createMcpServers({ rpc, envRpc, mcpTool, directMachines, resolve
       const result = await callRpc(environmentId, `${method}.${step}`, payload);
       return step === "start" ? readSignInStart(result) : readSignInComplete(result);
     } catch (error) {
+      // The environment router can reject a missing or disconnected pairing before the RPC runs.
+      const status = (error as { status?: number })?.status;
+      if (environmentId && environmentId !== "local" && (status === 403 || status === 503)) {
+        throw failure("Check the connection to this machine in Settings → Machines.", 503);
+      }
       throw signInFailure(error, step);
     }
   }

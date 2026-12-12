@@ -294,7 +294,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
   // A stale paint is history: it cannot say a run is going on right now.
   const working = Boolean(activeRun) && !shell?.pendingRuntimeRequest && data?.stale !== true;
   // A string, so the working line re-renders only when what it can say changes.
-  const phrases = !working ? "" : activeRun?.status === "preparing" ? t("chat.streaming.preparing") : workingPhrases(items, activeRun?.id ?? null).join("\n");
+  const phrases = !working ? "" : activeRun?.status === "preparing" ? t("chat.streaming.preparing") : workingPhrases(items, activeRun?.id ?? null, t).join("\n");
   const status = isChild && threadId ? conversationStatus(threadId) : botStatus(bot);
   // A page that is not live says so where the Bot's status goes. "Offline" is only claimed when the
   // browser says so or a live socket went away; otherwise the rows are simply a saved copy.

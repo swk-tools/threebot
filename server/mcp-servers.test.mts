@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createMcpServers, sanitizeView, toT3Entry, viewGatewayServer, viewServer, viewServerIcons } from './mcp-servers.mts';
 import { createMcpRoutes } from './routes/mcp.mts';
+import { createEnvironmentRouter } from './environment-routes.mts';
 
 const SECRET = 'sk-never-shown-123';
 
@@ -150,6 +151,18 @@ test("the selected machine gets the original T3 IDs through all three sign-in ro
     ["other", "provider.mcpSignIn.complete", { ...target, callbackUrl }],
   ]);
   assert.deepEqual(answers, [[200, { authorizationUrl: "https://id.test/authorize", signedInAt: null }], [200, { signedIn: true, signedInAt: at }], [200, { signedInAt: at }]]);
+});
+
+test("a missing pairing needs a machine connection, never a local sign-in", async () => {
+  const resolve = createEnvironmentRouter({});
+  for (const envRpc of [undefined, (id?: string | null) => resolve(id)]) {
+    let local = false;
+    const mcp = createMcpServers({ rpc: async () => { local = true; }, envRpc, mcpTool: async () => ({}) });
+    const target = { threadId: "t", providerThreadId: "p", server: "docs", environmentId: "desk-2" };
+    await assert.rejects(mcp.signIn("start", target), { status: 503, message: /Settings → Machines/ });
+    await assert.rejects(mcp.gatewaySignIn("start", { name: target.server, environmentId: target.environmentId }), { status: 503 });
+    assert.equal(local, false);
+  }
 });
 
 test("an invalid reply never signs in, and private RPC errors stay off the wire", async () => {

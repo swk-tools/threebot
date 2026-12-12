@@ -43,6 +43,11 @@ const render = async (node: unknown) => act(async () => { root.render(node); awa
 const icon = () => host.querySelector<HTMLElement>("[data-mcp-icon]")!;
 const button = (text: string) => [...document.querySelectorAll("button")].find((el) => el.textContent?.trim() === text);
 const click = (element: HTMLElement) => act(async () => { element.click(); await flush(); });
+const enterAddress = (address: string) => act(async () => {
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, address);
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+});
 
 beforeEach(() => { host = document.createElement("main"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); await flush(); document.body.replaceChildren(); mock.restoreAll(); });
@@ -106,13 +111,13 @@ test("the sign-in card falls back to the glyph when the gateway can't answer", a
 
 test("the Spanish phone flow retries a bare 502 once and completes on the same machine", async () => {
   const target = { threadId: "t%3A1", providerThreadId: "Codex:%3A2", server: "planner" };
-  const notice = { ...target, environmentId: "desk:2", at: "2026-03-01T00:00:00Z", itemId: "phone" };
+  const notice = { ...target, environmentId: "desk-2", at: "2026-03-01T00:00:00Z", itemId: "phone" };
   const page = "https://id.test/authorize";
   const callbackUrl = "http://localhost:4321/callback?code=example";
   const requests: unknown[] = [];
   let starts = 0;
   mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
-    if (path === "/api/mcp/icons?environmentId=desk%3A2") return Response.json({ icons: { planner: PNG } });
+    if (path === "/api/mcp/icons?environmentId=desk-2") return Response.json({ icons: { planner: PNG } });
     requests.push([path, JSON.parse(String(init.body))]);
     if (path.includes("/start?")) return ++starts === 1 ? new Response("<html>Proxy error</html>", { status: 502 }) : Response.json({ authorizationUrl: page, signedInAt: null });
     if (path.includes("/check?")) return Response.json({ signedIn: false });
@@ -132,19 +137,57 @@ test("the Spanish phone flow retries a bare 502 once and completes on the same m
   assert.equal(link.getAttribute("href"), page);
   await act(async () => { link.addEventListener("click", (e) => e.preventDefault()); link.click(); });
   await act(async () => { window.dispatchEvent(new window.Event("focus")); await flush(); });
-  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, callbackUrl);
-    input.dispatchEvent(new window.Event("input", { bubbles: true }));
-  });
+  await enterAddress(callbackUrl);
   await click(button("Finalizar inicio de sesión")!);
   assert.deepEqual(requests, [
-    ["/api/mcp/sign-in/start?environmentId=desk%3A2", target], ["/api/mcp/sign-in/start?environmentId=desk%3A2", target],
-    ["/api/mcp/sign-in/check?environmentId=desk%3A2", target], ["/api/mcp/sign-in/complete?environmentId=desk%3A2", { ...target, callbackUrl }],
+    ["/api/mcp/sign-in/start?environmentId=desk-2", target], ["/api/mcp/sign-in/start?environmentId=desk-2", target],
+    ["/api/mcp/sign-in/check?environmentId=desk-2", target], ["/api/mcp/sign-in/complete?environmentId=desk-2", { ...target, callbackUrl }],
   ]);
   assert.equal(document.querySelector('[role="dialog"]'), null);
   assert.match(host.textContent!, /Sesión iniciada en planner/);
   assert.doesNotMatch(localStorage.getItem("threebot.mcpSignedIn")!, /code=example/);
+});
+
+test("a missing pairing points to Machines and a malformed retry cannot mark the app signed in", async () => {
+  const notice = { threadId: "t4", environmentId: "desk-2", providerThreadId: "p4", server: "calendar", at: "2026-03-01T00:00:00Z", itemId: "offline" };
+  let starts = 0;
+  mock.method(globalThis, "fetch", async (path: string) => {
+    if (path.includes("/icons")) return Response.json({});
+    assert.equal(path, "/api/mcp/sign-in/start?environmentId=desk-2");
+    return ++starts === 1 ? Response.json({ error: "Machine unavailable" }, { status: 503 }) : Response.json({});
+  });
+  await render(h(I18nProvider, { initialLocale: "es", persist: false }, h(McpSignInCard, { notice })));
+  await click(button("Iniciar sesión")!);
+  assert.match(document.querySelector('[role="alert"]')!.textContent!, /Configuración → Equipos/);
+  await click(button("Reintentar")!);
+  assert.match(document.querySelector('[role="alert"]')!.textContent!, /HTTP 502/);
+  assert.equal(starts, 2);
+  assert.ok(button("Iniciar sesión"));
+});
+
+test("expired approval discards the old address and starts over only on Retry", async () => {
+  const notice = { threadId: "t3", environmentId: "desk", providerThreadId: "p3", server: "mail", at: "2026-03-01T00:00:00Z", itemId: "expired" };
+  let starts = 0, completions = 0;
+  mock.method(globalThis, "fetch", async (path: string) => {
+    if (path.includes("/icons")) return Response.json({});
+    if (path.includes("/start")) return Response.json({ authorizationUrl: "https://id.test/approve/" + ++starts });
+    assert.ok(path.includes("/complete"));
+    completions++;
+    return Response.json({ error: "Start the sign-in to mail again." }, { status: 410 });
+  });
+  await render(h(McpSignInCard, { notice }));
+  await click(button("Sign in")!);
+  await enterAddress("http://localhost/callback?code=expired");
+  await click(button("Finish sign-in")!);
+  assert.match(document.querySelector('[role="alert"]')!.textContent!, /expired/);
+  assert.equal(document.querySelector('[role="dialog"] input'), null);
+  assert.equal(starts, 1);
+  await click(button("Retry")!);
+  assert.equal(document.querySelector('[role="dialog"] a')?.getAttribute("href"), "https://id.test/approve/2");
+  assert.equal(document.querySelector<HTMLInputElement>('[role="dialog"] input')?.value, "");
+  assert.ok(button("Finish sign-in")!.hasAttribute("disabled"));
+  assert.equal(completions, 1);
+  assert.ok(button("Sign in"));
 });
 
 test("a stale T3 session explains how to recover and a late success after cancel cannot mark a card", async () => {

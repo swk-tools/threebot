@@ -516,7 +516,7 @@ type SignInFlow = {
   signedIn: () => void;
 };
 
-function signInProblem(error: unknown, t: TranslateFn) {
+function signInProblem(error: unknown, t: TranslateFn, remote?: boolean) {
   const status = (error as { status?: number })?.status;
   const message = error instanceof Error ? error.message : "";
   // Older gateways sent all provider refusals as 502, including an expired session.
@@ -524,6 +524,7 @@ function signInProblem(error: unknown, t: TranslateFn) {
   if (status === 410 || /^Start the sign-in .* again\./.test(message)) return { message: t("mcp.restart"), restart: true };
   if (message.startsWith("This agent can't sign MCP servers in")) return { message: t("mcp.unsupported"), stop: true };
   if (status === 401) return { message: t("setup.auth.sessionEnded"), stop: true };
+  if (status === 503 && remote) return { message: t("mcp.machine", { settings: `${t("nav.settings")} → ${t("settings.pane.machines")}` }) };
   if (status === 422 && /^(That address|That isn't an address)/.test(message)) return { message: t("mcp.wrongAddress") };
   // Pass through a specific instruction from T3, never a proxy's response body.
   if (status === 422 && message && !/^HTTP \d+/.test(message)) return { message };
@@ -568,7 +569,7 @@ function SignInDialog({ server, icon, flow, elsewhere, onClose }: { server: stri
         if (!live || closed.current) return;
         if (result.authorizationUrl === null) done();
         else { setUrl(result.authorizationUrl); setBusy(false); }
-      }, (e: unknown) => { if (live && !closed.current) { setError(signInProblem(e, t)); setBusy(false); } });
+      }, (e: unknown) => { if (live && !closed.current) { setError(signInProblem(e, t, elsewhere)); setBusy(false); } });
     });
     return () => { live = false; closed.current = true; };
     // Only an explicit retry can replace a sign-in that's already started.
@@ -594,7 +595,7 @@ function SignInDialog({ server, icon, flow, elsewhere, onClose }: { server: stri
     try { await flow.complete(callback.trim()); setCallback(""); done(); }
     catch (e) {
       if (closed.current) return;
-      const problem = signInProblem(e, t);
+      const problem = signInProblem(e, t, elsewhere);
       if (problem.restart || problem.stop) { setUrl(null); setCallback(""); }
       setError(problem); setBusy(false);
     }
