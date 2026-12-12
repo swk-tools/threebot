@@ -112,16 +112,63 @@ test('a linked machine is read through T3 and nothing but stored passes for a se
   assert.deepEqual(sanitizeView({ x: { command: 'y', env: { A: { stored: false, value: 'z' } } } }), { x: { enabled: true, command: 'y', args: [], env: { A: { stored: false } } } });
 });
 
-test('sign-in passes T3 its own safe message and nothing else', async () => {
+test('a session that has ended is a recoverable conflict and keeps T3’s instructions', async () => {
   const t3 = fakeT3();
   const mcp = createMcpServers({ rpc: t3.rpc, mcpTool: async () => ({}) });
   assert.deepEqual(await mcp.signIn('start', { threadId: 't1', providerThreadId: 'p1', server: 'docs' }), { authorizationUrl: 'https://auth.test/approve', signedInAt: null });
-  await assert.rejects(mcp.signIn('complete', { threadId: 't1', providerThreadId: 'p1', server: 'docs', callbackUrl: 'http://localhost/cb?code=SECRET-CODE' }), (error: Error) => {
+  await assert.rejects(mcp.signIn('complete', { threadId: 't1', providerThreadId: 'p1', server: 'docs', callbackUrl: 'http://localhost/cb?code=SECRET-CODE' }), (error: Error & { status?: number }) => {
+    assert.equal(error.status, 409);
     assert.match(error.message, /session has ended/);
     assert.equal(error.message.includes('SECRET-CODE'), false);
     return true;
   });
   await assert.rejects(mcp.signIn('complete', { threadId: 't1', providerThreadId: 'p1', server: 'docs' }), /Paste the address/);
+});
+
+test("the selected machine gets the original T3 IDs through all three sign-in routes", async () => {
+  const target = { threadId: "thread:%3A01", providerThreadId: "Codex:%3Athread%3A01", server: "docs" };
+  const callbackUrl = "http://localhost:1234/callback?code=sample";
+  const at = "2026-01-01T00:00:00Z";
+  const calls: unknown[] = [];
+  const answers: unknown[] = [];
+  const mcp = createMcpServers({
+    rpc: async () => assert.fail("must not fall back to this machine"),
+    mcpTool: async () => ({}),
+    envRpc: async (environmentId, tag, input) => {
+      calls.push([environmentId, tag, input]);
+      return tag.endsWith(".start") ? { authorizationUrl: "https://id.test/authorize" } : { signedInAt: at };
+    },
+  });
+  const routes = createMcpRoutes({ mcp, events: { emit: () => {} } as any, send: (_res, status, body) => { answers.push([status, body]); },
+    readBody: async () => ({ ...target, environmentId: "ignored", callbackUrl }), requireJson: () => {} });
+  for (const step of ["start", "check", "complete"]) {
+    await routes.handle({ method: "POST", headers: {} } as any, {} as any, new URL(`http://x/api/mcp/sign-in/${step}?environmentId=other`));
+  }
+  assert.deepEqual(calls, [
+    ["other", "provider.mcpSignIn.start", target],
+    ["other", "provider.mcpSignIn.complete", { ...target, callbackUrl: "http://[" }],
+    ["other", "provider.mcpSignIn.complete", { ...target, callbackUrl }],
+  ]);
+  assert.deepEqual(answers, [[200, { authorizationUrl: "https://id.test/authorize", signedInAt: null }], [200, { signedIn: true, signedInAt: at }], [200, { signedInAt: at }]]);
+});
+
+test("an invalid reply never signs in, and private RPC errors stay off the wire", async () => {
+  const target = { threadId: "t", providerThreadId: "p", server: "docs", callbackUrl: "http://localhost/cb?code=private" };
+  let answer: unknown;
+  const mcp = createMcpServers({ rpc: async () => { if (answer instanceof Error) throw answer; return answer; }, mcpTool: async () => ({}) });
+  for (answer of [null, {}, { authorizationUrl: "" }, { authorizationUrl: null, signedInAt: null }, { authorizationUrl: "data:text/html,hi" },
+    new Error(target.callbackUrl), new Error(JSON.stringify({ _tag: "ProviderMcpSignInError", detail: target.callbackUrl }))]) {
+    await assert.rejects(mcp.signIn("start", target), { status: 502, message: "Couldn't start the sign-in." });
+    await assert.rejects(mcp.gatewaySignIn("start", { name: "docs" }), { status: 502, message: "Couldn't start the sign-in." });
+    await assert.rejects(mcp.signIn("complete", target), { status: 502, message: "Couldn't finish the sign-in." });
+    assert.deepEqual(await mcp.signIn("check", target), { signedIn: false, signedInAt: null });
+  }
+  answer = { authorizationUrl: null, signedInAt: "2026-01-01T00:00:00Z" };
+  assert.deepEqual(await mcp.signIn("start", target), answer);
+  answer = new Error(JSON.stringify({ _tag: "ProviderMcpSignInError", detail: "Start the sign-in to docs again." }));
+  await assert.rejects(mcp.signIn("complete", target), { status: 410 });
+  answer = new Error("T3 timed out");
+  await assert.rejects(mcp.signIn("start", target), { status: 504 });
 });
 
 test("a percent-encoded provider thread ID signs in as T3 emitted it, and a malformed one is still refused", async () => {
@@ -322,6 +369,7 @@ test("a machine's MCP list carries T3's icons, and gateway sign-ins name the ser
   const rpc = async (tag: string, payload: any) => {
     sent.push({ tag, payload });
     if (tag === 'mcpGateway.servers') return { enabled: false, servers: [{ name: 'docs', summary: 'https://docs.test/mcp', signIn: 'signed-out', unavailable: 'labs-off', icon: PNG_ICON }, { name: 'evil', signIn: 'signed-out', icon: 'javascript:alert(1)' }] };
+    if (tag === 'mcpGateway.signIn.complete') return { signedInAt: '2026-01-01T00:00:00Z' };
     if (tag.startsWith('mcpGateway.sign')) return { authorizationUrl: 'https://auth.test/approve' };
     return t3.rpc(tag, payload);
   };

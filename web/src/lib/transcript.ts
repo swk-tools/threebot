@@ -5,7 +5,7 @@ import { botDelivery, shortToolName } from "./botMessages";
 import { findRequest, questionAnswerMessageId, requestStatus } from "./runtimeRequests";
 import { parseReply, type ReplyQuote } from "./reply";
 import { startsDay } from "./messageTime";
-import type { McpSignInNotice } from "./mcp";
+import { signInNotice, type McpSignInNotice } from "./mcp";
 import { KNOWN_ITEM_TYPES, askedHere, cardState, compactionLine, isUnknownRequest, notificationLine } from "./t3Cards";
 import { stableEntries } from "./sameEntry";
 import { toToolCallSummary, type ToolCallSummary } from "./toolCalls";
@@ -69,6 +69,7 @@ type Ctx = {
   threadTitle?: (threadId: string) => string | undefined;
   /** The T3 thread shown (no machine prefix): a card from another thread (a fork's inherited one) is answered there. */
   threadId?: string;
+  environmentId?: string;
   /** Whether to include grouped tool/command call rows in the built timeline (defaults to true for direct callers). */
   includeToolCalls?: boolean;
 };
@@ -275,15 +276,17 @@ export function buildEntries(items: TurnItem[], ctx: Ctx): Entry[] {
       case "secret_request":
         out.push({ kind: "secret", id: i.id, item: i });
         break;
-      case "system_notice":
-        // T3 Code's notice that an agent session needs an MCP server signed in.
-        if (typeof i.mcpSignIn?.server === "string" && typeof i.providerThreadId === "string") {
-          out.push({ kind: "mcp-sign-in", id: i.id, notice: { threadId: i.threadId, providerThreadId: i.providerThreadId, server: i.mcpSignIn.server, at: i.startedAt ?? i.updatedAt, itemId: i.id } });
+      case "system_notice": {
+        // A fork can carry a notice from its parent. Only the original conversation owns the action.
+        const notice = signInNotice(i, ctx.environmentId);
+        if (notice && (!ctx.threadId || askedHere(i, ctx.threadId))) {
+          out.push({ kind: "mcp-sign-in", id: i.id, notice });
         } else if (typeof i.message === "string" && i.message.trim()) {
           // T3 shows every notice in its work log; one without a level predates levels and is a warning.
           out.push({ kind: "timeline", id: i.id, at: i.startedAt ?? i.updatedAt, icon: "notice", text: i.message.trim(), ...(i.level === "error" ? { tone: "danger" as const } : {}) });
         }
         break;
+      }
       case "link_request":
       case "handoff_request":
       case "feedback_request":
