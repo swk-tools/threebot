@@ -67,6 +67,7 @@
   .chat-header .chat-header-actions { position: static; margin-left: auto; flex-shrink: 0; }
   .chat-title-text { font-size: 17px; }
   .chat-header .chat-actions { width: 44px; height: 44px; border: 1px solid var(--border-strong); background: var(--bg-elevated); }
+  .chat-header .computer-return { width: 44px; height: 44px; }
   .chat-messages { padding: 82px 16px 24px; }
   .chat-view .bubble { font-size: 17px; line-height: 25px; padding: 10px 14px; border-radius: 21px; max-width: 90%; }
   .chat-view .stack-left { gap: 7px; }

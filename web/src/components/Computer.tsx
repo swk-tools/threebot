@@ -3,9 +3,10 @@ import clsx from "clsx";
 import { ArrowLeft, ArrowRight, Monitor, RotateCw } from "lucide-react";
 import { Spinner } from "./ui";
 import { useT } from "../i18n";
-import { botMainThreadKey, openDialog, useApp } from "../store";
+import { botMainThreadKey, useApp } from "../store";
 import { browserStreamUrl, watchBrowser, type BrowserState } from "../lib/previewApi";
-import { frameCapFor, type ComputerZoom } from "../lib/computerDock";
+import { frameCapFor, useComputerDock, type ComputerZoom } from "../lib/computerDock";
+import { MOBILE_LAYOUT_QUERY } from "../lib/layout";
 import type { Bot } from "../lib/types";
 
 // The Bot's computer: T3's headless browser on the server, streamed as JPEG frames over
@@ -31,12 +32,6 @@ export function useBrowser(threadId: string | null | undefined) {
   }, [threadId]);
   const state: BrowserState = result && result.target === threadId ? result.state : { kind: "loading" };
   return { state, refresh: () => refresh.current?.() };
-}
-
-/** Compatibility entry point for the Details thumbnail. No timers or control claims. */
-export function useBotTabs(threadId: string | null | undefined) {
-  const { state } = useBrowser(threadId);
-  return state.kind === "loading" ? null : state.index?.tabs.filter(tab => tab.runtime === "server") ?? [];
 }
 
 const MODIFIERS = (e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) =>
@@ -389,26 +384,41 @@ export function ComputerScreen({ threadId, tabId, interactive, url = "", classNa
 /** Settings → Computer → Remote desktop, when one replaces T3's browser. */
 export const useDesktop = () => useApp((s) => s.settings?.desktop ?? null);
 
-/** Stands in for a live thumbnail of the remote desktop, so a Details page doesn't hold a VNC session open. */
-export function DesktopCard({ bot }: { bot: Bot }) {
-  const t = useT();
-  return <button type="button" onClick={() => openDialog({ kind: "computer", slug: bot.slug })} className="grid aspect-[16/10] w-full place-items-center overflow-hidden rounded-2xl border border-line bg-card p-4 text-center text-[13px] text-muted" aria-label={t("computer.openDesktop", { name: bot.name })}>
-    <div><Monitor size={22} className="mx-auto mb-2 opacity-60" />{t("computer.remoteDesktop")}</div>
-  </button>;
-}
-
-/** Shared thumbnail for Details; mounting it is always read-only. */
+/** Details owns a read-only feed until the viewer takes over. A closed viewer stays quiet
+ * until the user asks to see the computer again or returns to the Computer tab. */
 export function ComputerThumbnail({ bot }: { bot: Bot }) {
-  const desktop = useDesktop();
-  return desktop ? <DesktopCard bot={bot} /> : <BrowserThumbnail bot={bot} />;
-}
-
-function BrowserThumbnail({ bot }: { bot: Bot }) {
   const t = useT();
-  const threadId = botMainThreadKey(bot);
+  const desktop = useDesktop();
+  const dialog = useApp(s => typeof s.dialog === "object" && s.dialog?.kind === "computer");
+  const docked = useComputerDock(s => s.slug === bot.slug);
+  const collapsed = useComputerDock(s => s.slug === bot.slug && s.collapsed);
+  const [paused, setPaused] = useState(false);
+  const covered = dialog || docked;
+  if (covered && !paused) setPaused(true);
+  const preview = !desktop && !covered && !paused;
+  const threadId = preview ? botMainThreadKey(bot) : null;
   const { state } = useBrowser(threadId);
-  const tab = state.kind === "loading" ? null : state.index?.tabs.findLast(tab => tab.runtime === "server");
-  return <button type="button" onClick={() => openDialog({ kind: "computer", slug: bot.slug })} className="block w-full overflow-hidden rounded-2xl border border-line bg-card text-left" aria-label={t("computer.openBrowserOf", { name: bot.name })}>
-    {tab && threadId ? <ComputerScreen threadId={threadId} tabId={tab.tabId} interactive={false} className="pointer-events-none aspect-[16/10] w-full" /> : <div className="grid aspect-[16/10] place-items-center p-4 text-center text-[13px] text-muted"><div><Monitor size={22} className="mx-auto mb-2 opacity-60" />{state.kind === "loading" ? t("computer.checking") : state.kind === "error" ? t("computer.unavailable") : t("computer.noTabs")}</div></div>}
-  </button>;
+  const tab = state.kind === "loading" ? null : state.index?.tabs.findLast(entry => entry.runtime === "server");
+  const name = { name: bot.name };
+  const open = () => {
+    // Both overlays share one phone history entry. Replace Details so Back returns to chat.
+    const narrow = typeof matchMedia === "function" && matchMedia(MOBILE_LAYOUT_QUERY).matches;
+    useApp.setState({ dialog: { kind: "computer", slug: bot.slug }, ...(narrow && { detailsOpen: false }) });
+  };
+  const label = desktop ? t("computer.openDesktop", name) : collapsed ? t("computer.show", name) : t("computer.openBrowserOf", name);
+  const placeholder = desktop ? t("computer.remoteDesktop") : collapsed ? label : !preview ? t("computer.browser")
+    : state.kind === "loading" ? t("computer.checking") : state.kind === "error" ? t("computer.unavailable") : t("computer.noTabs");
+  return <div>
+    <button type="button" onClick={open} aria-label={label} className="block w-full overflow-hidden rounded-2xl border border-line bg-card text-left">
+      {tab && threadId ? <ComputerScreen threadId={threadId} tabId={tab.tabId} interactive={false} className="pointer-events-none aspect-[16/10] w-full" /> : (
+        <div className="grid aspect-[16/10] place-items-center p-4 text-center text-[13px] text-muted">
+          <div><Monitor size={22} className="mx-auto mb-2 opacity-60" />{placeholder}</div>
+        </div>
+      )}
+    </button>
+    {!desktop && <div className="mt-2 flex items-center px-1 text-[12px] text-muted">
+      <span className="min-w-0 flex-1 truncate">{tab ? tab.title || tab.url : t("computer.panelLabel", name)}</span>
+      <button type="button" onClick={open} className="ml-2 shrink-0 text-fg hover:underline">{t(collapsed ? "common.show" : "common.open")}</button>
+    </div>}
+  </div>;
 }
