@@ -12,6 +12,7 @@ import { McpSignInCard } from "./McpSignInCard";
 import { RequestCard, TimelineLine, UnknownItemLine } from "./T3Cards";
 import { ToolCallGroup } from "./ToolCallGroup";
 import { DevServerPill, runningServers, useDevServers } from "./DevServers";
+import { ComputerReturnButton } from "./ComputerDock";
 import { WorkspaceFileContext, WorkspaceMessageImage, WorkspaceResourceViewer } from "./WorkspaceResource";
 import { MessageReviews, ReviewCards } from "./MessageReviews";
 import { workspaceFilePath, workspaceLinkPath } from "../lib/workspaceLinks";
@@ -501,6 +502,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
               onStartFresh={canStartFresh(threadId) ? () => chatDraft(bot, threadId).setFresh(true) : undefined}
             />
           )}
+          <ComputerReturnButton bot={bot} />
           <DevServerPill bot={bot} />
           <ChatActions key={threadId ?? bot.slug} bot={bot} threadId={threadId} archived={archived} offline={offline} />
         </div>
