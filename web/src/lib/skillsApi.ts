@@ -56,6 +56,10 @@ export type InheritedSkillControl = {
   name: string; state: InheritedSkillState; environmentOff: boolean;
   /** Off for the next Claude and Codex sessions T3 starts for this Bot. */
   off: boolean; editable: boolean; readOnly?: InheritedSkillReadOnly; copies: number;
+  /** Offered, but `untouched` harnesses (Pi, Antigravity) load the name too and take no switch from T3. */
+  partial?: { reaches: EffectiveSkill["harnesses"]; untouched: EffectiveSkill["harnesses"] };
+  /** Read only, yet the Bot's project still holds a switch for the name: only Inherit, which clears it. */
+  clearable?: true;
 };
 export type EffectiveSkill = {
   slug: string; title: string; description: string; origin: EffectiveSkillOrigin; source: string;
@@ -196,15 +200,22 @@ const describeControl = (value: unknown): InheritedSkillControl | undefined => {
   if (!isRecord(value) || typeof value.name !== "string" || !value.name) return undefined;
   if (!INHERITED_SKILL_STATES.includes(value.state as InheritedSkillState)) return undefined;
   const readOnly = READ_ONLY.includes(value.readOnly as InheritedSkillReadOnly) ? value.readOnly as InheritedSkillReadOnly : undefined;
+  // A row is only a switch when the gateway says so and names nothing that makes it read only.
+  const editable = value.editable === true && !readOnly;
+  const state = value.state as InheritedSkillState;
+  const harnesses = (list: unknown) => Array.isArray(list) ? EFFECTIVE_HARNESSES.filter((harness) => list.includes(harness)) : [];
+  const partial = editable && isRecord(value.partial) ? { reaches: harnesses(value.partial.reaches), untouched: harnesses(value.partial.untouched) } : null;
   return {
     name: value.name,
-    state: value.state as InheritedSkillState,
+    state,
     environmentOff: value.environmentOff === true,
     off: value.off === true,
-    // A row is only a switch when the gateway says so and names nothing that makes it read only.
-    editable: value.editable === true && !readOnly,
+    editable,
     ...(readOnly ? { readOnly } : {}),
     copies: typeof value.copies === "number" && value.copies > 0 ? value.copies : 1,
+    ...(partial && partial.reaches.length > 0 && partial.untouched.length > 0 ? { partial } : {}),
+    // Clearing is offered only for a switch the project still holds on a row that is otherwise read only.
+    ...(value.clearable === true && !editable && state !== "inherit" ? { clearable: true as const } : {}),
   };
 };
 

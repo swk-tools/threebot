@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { ArrowLeft, Bot as BotIcon, Globe, Library, RefreshCw, Search } from "lucide-react";
 import { copyText } from "../lib/t3";
 import { watchProviderData } from "../lib/providerData";
-import { useT, type TranslateFn } from "../i18n";
+import { useFormat, useT, type TranslateFn } from "../i18n";
 import {
   deleteSharedSkill, folderCompatibility, folderHarnessDrivers, hasWorkspaceSnapshot, parseSkills,
   promoteToShared, readBotSkills, readSharedLibrary, refreshWorkspaceSkills, replaceSkillSymlink,
@@ -47,6 +47,7 @@ const skillKey = (skill: BotSkill) => `${skill.folder}/${skill.name}`;
 
 /** The harnesses as the folders name them, so a row reads "Claude, Codex" rather than an internal id. */
 const EFFECTIVE_HARNESS_NAMES = { claude: "Claude", codex: "Codex", pi: "Pi", antigravity: "Antigravity" } as const;
+type SkillHarnessName = keyof typeof EFFECTIVE_HARNESS_NAMES;
 
 /** Where a skill came from, in the words the section uses for its rows. */
 const ORIGIN_LABEL_KEYS: Record<EffectiveSkillOrigin, Parameters<TranslateFn>[0]> = {
@@ -180,6 +181,9 @@ function addSkillOrigins(rows: Part1Row[], skills: EffectiveSkill[], t: Translat
  */
 export function SkillsView(props: SkillsViewProps) {
   const t = useT();
+  const { locale } = useFormat();
+  /** "Claude and Codex", "Pi and Antigravity", in the page's language. */
+  const harnessList = (harnesses: readonly SkillHarnessName[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(harnesses.map((harness) => EFFECTIVE_HARNESS_NAMES[harness]));
   const bot = props.mode === "bot" ? props.bot : null;
   const providers = useApp((s) => s.providers) as ProviderLike[];
   const mainThreadKey = bot ? botMainThreadKey(bot) : null;
@@ -566,7 +570,7 @@ export function SkillsView(props: SkillsViewProps) {
    * project and covers every copy with that name; the gateway checks again that it is this Bot's alone.
    */
   const setInherited = async (entry: EffectiveSkill, state: InheritedSkillState) => {
-    if (!bot || !entry.t3?.editable || inheriting || anyBusy || entry.t3.state === state) return;
+    if (!bot || !(entry.t3?.editable || (entry.t3?.clearable && state === "inherit")) || inheriting || anyBusy || entry.t3.state === state) return;
     const startedAt = botRevision.current;
     const op = ++inheritOp.current;
     const current = () => startedAt === botRevision.current && op === inheritOp.current;
@@ -741,24 +745,27 @@ export function SkillsView(props: SkillsViewProps) {
   /** What the Bot's T3 project setting does to an inherited row, and why it can't be changed when it can't. */
   const inheritedNote = (skill: EffectiveSkill) => {
     const control = skill.t3;
-    if (!control || skill.enforcement === "enforced") return null;
+    // A managed row has its own switch; it only says something here when a stale project setting still covers it.
+    if (!control || (skill.enforcement === "enforced" && !control.clearable)) return null;
     const readOnly = control.readOnly ? READ_ONLY_KEYS[control.readOnly] : undefined;
     return <small className="skills-source skill-meta">
       {control.state !== "inherit" || control.environmentOff ? <span>{t(control.off ? "bots.skills.inheritedOff" : "bots.skills.inheritedOn")}</span> : null}
       {control.state === "inherit" && control.environmentOff && <span>{t("bots.skills.inheritedEnvironmentOff")}</span>}
+      {control.partial && <span>{t("bots.skills.inheritedScope", { reaches: harnessList(control.partial.reaches), untouched: harnessList(control.partial.untouched) })}</span>}
       {control.editable && control.copies > 1 && <span>{t("bots.skills.inheritedCopies", { count: control.copies, name: control.name })}</span>}
       {readOnly && <span>{t(readOnly, { name: control.name })}</span>}
+      {control.clearable && <span>{t("bots.skills.inheritedStale", { name: control.name })}</span>}
     </small>;
   };
-  /** Inherit / Enable / Disable, only where the gateway verified T3 enforces it for this Bot alone. */
+  /** Inherit / Enable / Disable where the gateway verified T3 enforces it for this Bot alone; only Inherit where it clears a stale setting. */
   const inheritedSwitch = (skill: EffectiveSkill) => {
     const control = skill.t3;
-    if (!control?.editable || skill.enforcement === "enforced") return null;
+    if (!control?.editable && !control?.clearable) return null;
     const busy = inheriting?.key === `inherited:${control.name.toLowerCase()}`;
     return <div role="radiogroup" aria-label={t("bots.skills.inheritedFor", { title: skill.title })} aria-busy={busy || undefined}
       className="flex shrink-0 gap-1 rounded-full bg-card p-1 text-[13px]">
       {INHERITED_SKILL_STATES.map((state) => <button key={state} type="button" role="radio" aria-checked={control.state === state}
-        disabled={anyBusy} onClick={() => void setInherited(skill, state)}
+        disabled={anyBusy || (!control.editable && state !== "inherit")} onClick={() => void setInherited(skill, state)}
         className={`h-8 max-sm:min-h-11 rounded-full px-3 ${control.state === state ? "bg-elevated shadow-sm" : "text-muted"}`}>
         {busy && control.state === state ? <Spinner /> : null}{t(INHERITED_STATE_KEYS[state])}
       </button>)}
@@ -806,9 +813,11 @@ export function SkillsView(props: SkillsViewProps) {
             {!origin?.disabled && <span className="skills-targets">{notesBlock(skill.slug, skill.title, manifestError ? t("bots.skills.manifestPaused") : null, settled, behind)}</span>}
             {sharedEntry?.overriddenByBot && <span className="skills-destination">{t("bots.skills.botOverridesShared")}</span>}
           </small>
+          {origin && inheritedNote(origin)}
           {rowFailureFor(`sync:${skill.slug}`)}
           {rowFailureFor(`policy:${skill.slug}`)}
           {rowFailureFor(`promote:${skill.slug}`)}
+          {origin && inheritedFailure(origin)}
           {replaceFailuresFor(skill.slug, skill.targets)}
           {renderConfirm(confirm?.kind === "replace" && confirm.slug === skill.slug && skill.targets.some((target) => target.destination === confirm.destination), t("bots.skills.replaceSymlinkConfirm", { path: confirm?.kind === "replace" ? confirm.destination : "" }), replaceBusy)}
         </div>
@@ -818,6 +827,7 @@ export function SkillsView(props: SkillsViewProps) {
             : local?.available && <Pill variant="soft" className="max-sm:min-h-11" aria-label={t("bots.skills.addToSharedFor", { title: skill.title })} disabled={promotingBusy || anyBusy} onClick={() => void promote(skill)}>{promotingBusy ? <Spinner /> : null}{t("bots.skills.addToShared")}</Pill>}
           {pending && !origin?.disabled && !manifestError && <Pill variant="soft" className="max-sm:min-h-11" aria-label={t("bots.skills.retrySyncFor", { title: skill.title })} disabled={busy || anyBusy} onClick={() => void retrySync(skill.slug, skill.title, `sync:${skill.slug}`)}>{busy ? <Spinner /> : null}{t("bots.skills.retrySync")}</Pill>}
           {origin && policySwitch(origin)}
+          {origin && inheritedSwitch(origin)}
         </div>
       </li>;
     }
@@ -838,9 +848,11 @@ export function SkillsView(props: SkillsViewProps) {
             {origin ? originNote(origin) : <span>{t("bots.skills.sharedLibraryLabel")}</span>}
             {!origin?.disabled && <span className="skills-targets">{note ?? notesBlock(skill.slug, skill.title, manifestError ? t("bots.skills.manifestPaused") : null, settled, behind)}</span>}
           </small>
+          {origin && inheritedNote(origin)}
           {rowFailureFor(`sync-shared:${skill.slug}`)}
           {rowFailureFor(`policy:${skill.slug}`)}
           {rowFailureFor(`toggle:${bot?.slug}:${skill.slug}`)}
+          {origin && inheritedFailure(origin)}
           {replaceFailuresFor(skill.slug, skill.targets)}
           {renderConfirm(confirm?.kind === "replace" && confirm.slug === skill.slug && skill.targets.some((target) => target.destination === confirm.destination), t("bots.skills.replaceSymlinkConfirm", { path: confirm?.kind === "replace" ? confirm.destination : "" }), replaceBusy)}
         </div>
@@ -848,6 +860,7 @@ export function SkillsView(props: SkillsViewProps) {
           {origin ? <>
             <Pill variant="ghost" aria-label={t("bots.skills.removeFromBot", { title: skill.title })} disabled={anyBusy} onClick={() => void toggleShared(bot?.slug ?? "", skill.slug, skill.title, false, row.key)}>{t("common.remove")}</Pill>
             {policySwitch(origin)}
+            {inheritedSwitch(origin)}
           </> : <span className="skill-switch"><Switch checked={skill.enabled} label={bot ? t("bots.skills.useSkillInBot", { title: skill.title, bot: bot.name }) : skill.title} busy={togglingBusy} disabled={togglingBusy || anyBusy} onChange={(next) => void toggleShared(bot?.slug ?? "", skill.slug, skill.title, next, row.key)} /></span>}
           {pending && !origin?.disabled && skill.availability === "available" && !manifestError && <Pill variant="soft" className="max-sm:min-h-11" aria-label={t("bots.skills.retrySyncFor", { title: skill.title })} disabled={busy || anyBusy} onClick={() => void retrySync(skill.slug, skill.title, `sync-shared:${skill.slug}`)}>{busy ? <Spinner /> : null}{t("bots.skills.retrySync")}</Pill>}
         </div>
@@ -871,7 +884,7 @@ export function SkillsView(props: SkillsViewProps) {
           {origin && inheritedFailure(origin)}
           {renderConfirm(isConfirming, t("bots.skills.copySkillConfirm", { folder: skill.folder, slug: skill.name }), busy)}
         </div>
-        {(canShare || origin?.t3?.editable) && <div className="skill-actions max-sm:ml-0 max-sm:w-full">
+        {(canShare || origin?.t3?.editable || origin?.t3?.clearable) && <div className="skill-actions max-sm:ml-0 max-sm:w-full">
           {canShare && <Pill variant="soft" className="max-sm:min-h-11 max-sm:w-full" aria-label={t("bots.skills.makeAvailableFor", { title: skill.title, folder: skill.folder })} disabled={busy || anyBusy || isConfirming} onClick={(event) => openConfirm({ kind: "copy", skill }, event)}>
             {busy ? t("bots.skills.sharingLabel", { title: skill.title }) : t("bots.skills.makeAvailable")}
           </Pill>}

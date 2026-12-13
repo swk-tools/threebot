@@ -337,7 +337,8 @@ export function createBotSkillsRoutes({ getBot, runsHere, adoptedEntry, send, re
       const canonical = await inspectBotSkillsSync({ workspaceRoot: bot.workspaceRoot, adopted, appDir, sharedSlugs: sharedSlugsOf(bot), disabledSlugs: disabledSlugsOf(bot) });
       const effective = await diskEffectiveFor(bot, canonical);
       const controls = inheritedSkillControls(effective, inherited.settings, projectEntry(inherited.settings, inherited.info.projectId));
-      const target = [...controls.values()].find((control) => control.name.toLowerCase() === name.toLowerCase() && control.editable);
+      // A read-only row only ever clears a switch this project still holds for it: Inherit, nothing else.
+      const target = [...controls.values()].find((control) => control.name.toLowerCase() === name.toLowerCase() && (control.editable || (state === "inherit" && control.clearable)));
       if (!target) return send(res, 409, { error: `Threebot can't switch ${name} for this Bot alone. Its row says why.` });
       await setInheritedSkillState({ call: t3Settings, environmentId: "local", projectId: inherited.info.projectId, name: target.name, state });
       return send(res, 200, { ...(await stateAfter(bot, canonical)), inheritedChanged: { name: target.name, state } }, { "cache-control": "no-store" });

@@ -63,10 +63,16 @@ turned off for every project; Disable turns it off. T3 matches the name ignoring
 covers every copy with that name, and it applies to the next session T3 starts for the Bot. T3 hands
 the result to Codex (`skills.config`) and Claude (`skillOverrides`).
 
-These rows stay read only, with the reason shown: Claude plugin skills, a name Pi or Antigravity also
-load, a name Threebot also manages (use its **Managed** switch), a skill whose declared name differs
-from its folder, a Bot whose project is shared with another Bot, adopted from an existing project or
-placed on another machine, and older T3 Code. Threebot writes the project entry one change at a time,
+A skill in `.agents/skills` (yours or the Bot's) can be set too, but Codex shares that folder with Pi
+and Antigravity, and T3 hands them no skill setting. The choice reaches only Codex, and Claude when it
+loads a copy with the same name. The row says so, and Pi and Antigravity keep loading the skill.
+
+These rows stay read only, with the reason shown: Claude plugin skills, a copy only Pi or Antigravity
+load (`.pi/…`, `.gemini/…`, Antigravity's own), a name Threebot also manages (use its **Managed**
+switch), a skill whose declared name differs from its folder, a Bot whose project is shared with
+another Bot, adopted from an existing project or placed on another machine, and older T3 Code. If a
+setting was saved before a name's copies changed and its row became read only, the row offers only
+**Inherit**, which clears the setting. Threebot writes the project entry one change at a time,
 together with the Bot's own MCP servers and your per-Bot MCP switches, so one change never undoes
 another. This builds on the per-Bot effective list and **Managed** switches from #342 by @warhammered.
 

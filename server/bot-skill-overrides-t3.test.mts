@@ -190,6 +190,7 @@ test("only verified Claude and Codex copies with a plain, matching name can be s
     row("renamed", { title: "Something Else" }),
     row("Mixed-Case", { title: "mixed-case" }),
     row("built-in", { origin: "harness", harnesses: ["antigravity"] }),
+    row("pi-only", { source: "~/.pi/agent/skills/pi-only", harnesses: ["pi"] }),
   ];
   const settings = { disabledSkills: ["review"] };
   const controls = inheritedSkillControls(list(skills), settings, { disabledSkills: { "codex-only": true, "PLUGGED": true } });
@@ -197,8 +198,8 @@ test("only verified Claude and Codex copies with a plain, matching name can be s
 
   assert.deepEqual(of(0), { name: "review", state: "inherit", environmentOff: true, off: true, editable: true, copies: 1 });
   assert.deepEqual(of(1), { name: "codex-only", state: "disable", environmentOff: false, off: true, editable: true, copies: 1 });
-  assert.equal(of(2).editable, false);
-  assert.equal(of(2).readOnly, "other-harness", "Pi and Antigravity would still load it");
+  // The folder Codex shares with Pi and Antigravity: switched for Codex, and the row says who keeps loading it.
+  assert.deepEqual(of(2), { name: "shared-folder", state: "inherit", environmentOff: false, off: false, editable: true, copies: 1, partial: { reaches: ["codex"], untouched: ["pi", "antigravity"] } });
   assert.equal(of(3).readOnly, "plugin");
   assert.equal(of(3).state, "inherit", "Claude names plugin skills plugin:skill, so a bare name rule doesn't reach them");
   assert.equal(of(4).readOnly, "managed");
@@ -207,6 +208,41 @@ test("only verified Claude and Codex copies with a plain, matching name can be s
   assert.equal(of(6).readOnly, "name-mismatch");
   assert.equal(of(7).editable, true, "case alone is not a mismatch: T3 matches names ignoring case");
   assert.equal(of(8).readOnly, "other-harness");
+  assert.equal(of(9).readOnly, "other-harness", "a copy only Pi loads gets nothing from T3");
+  for (const index of [0, 1, 7]) assert.equal(of(index).partial, undefined, "a name only Claude and Codex load is not partial");
+});
+
+test("a shared-folder name is switched for Claude and Codex only; a copy only Pi or Antigravity load keeps it read only", () => {
+  const claude = row("deploy");
+  const agents = row("deploy", { source: "~/.agents/skills/deploy", harnesses: ["codex", "pi", "antigravity"] });
+  const both = inheritedSkillControls(list([claude, agents]), { disabledSkills: [] }, { disabledSkills: { deploy: true } });
+  for (const copy of [claude, agents]) {
+    assert.deepEqual(both.get(copy), { name: "deploy", state: "disable", environmentOff: false, off: true, editable: true, copies: 2, partial: { reaches: ["claude", "codex"], untouched: ["pi", "antigravity"] } });
+  }
+  // A workspace .codex copy wins Codex, so the user's .agents copy is only Pi's and Antigravity's now: read only.
+  const codex = row("deploy", { origin: "bot", source: ".codex/skills", harnesses: ["codex"] });
+  const leftover = row("deploy", { source: "~/.agents/skills/deploy", harnesses: ["pi", "antigravity"] });
+  const blocked = inheritedSkillControls(list([codex, leftover]), { disabledSkills: [] }, {});
+  for (const copy of [codex, leftover]) assert.equal(blocked.get(copy)!.readOnly, "other-harness");
+  const gemini = row("deploy", { source: "~/.gemini/skills/deploy", harnesses: ["antigravity"] });
+  assert.equal(inheritedSkillControls(list([agents, gemini]), { disabledSkills: [] }, {}).get(agents)!.readOnly, "other-harness");
+});
+
+test("a switch saved before a name's copies changed is never stuck: its read-only rows offer Inherit to clear it", () => {
+  const agents = row("deploy", { source: "~/.agents/skills/deploy", harnesses: ["codex", "pi", "antigravity"] });
+  const managed = row("deploy", { origin: "bot", enforcement: "enforced", source: ".bot/skills/deploy", harnesses: ["claude", "codex", "pi", "antigravity"] });
+  const saved = { disabledSkills: { Deploy: true } };
+  const controls = inheritedSkillControls(list([managed, agents]), { disabledSkills: [] }, saved);
+  assert.deepEqual(controls.get(managed), { name: "deploy", state: "disable", environmentOff: false, off: true, editable: false, readOnly: "managed", copies: 2, clearable: true });
+  assert.deepEqual(controls.get(agents), { name: "deploy", state: "disable", environmentOff: false, off: true, editable: false, readOnly: "managed-copy", copies: 2, clearable: true });
+  // A Pi-only copy joining, or a folder renamed away from its declared name: still shown, still clearable.
+  const pi = row("deploy", { origin: "bot", source: ".pi/skills", harnesses: ["pi"] });
+  assert.equal(inheritedSkillControls(list([agents, pi]), { disabledSkills: [] }, saved).get(agents)!.clearable, true);
+  const renamed = row("deploy-v2", { title: "deploy", source: "~/.agents/skills/deploy-v2", harnesses: ["codex", "pi", "antigravity"] });
+  const mismatch = inheritedSkillControls(list([renamed]), { disabledSkills: [] }, saved).get(renamed)!;
+  assert.deepEqual([mismatch.readOnly, mismatch.state, mismatch.clearable], ["name-mismatch", "disable", true]);
+  // Nothing saved: nothing to clear.
+  assert.equal(inheritedSkillControls(list([managed, agents]), { disabledSkills: [] }, {}).get(agents)!.clearable, undefined);
 });
 
 test("one switch covers every same-named copy, shadowed ones included", () => {
@@ -256,6 +292,7 @@ async function lab() {
   for (const dir of [home, alpha, beta]) await mkdir(dir, { recursive: true });
   await write(home, ".claude/skills", "review");
   await write(home, ".agents/skills", "everywhere");
+  await write(home, ".pi/agent/skills", "pi-only");
   await write(home, ".claude/plugins/cache/tool/skills", "plugged");
   const makeBot = (slug: string, workspaceRoot: string, overrides: Partial<Bot> = {}): Bot => ({
     slug, workspaceRoot, name: slug, label: "", shape: "sphere", color: "teal", section: null, pinned: false, hidden: false, primary: false, creator: false, notifications: false,
@@ -300,7 +337,8 @@ test("Details › Skills: switching one Bot's inherited skill leaves the second 
   assert.equal(before.status, 200);
   assert.deepEqual(before.body.effective.inherited, { available: true });
   assert.deepEqual(effectiveRow(before, "review").t3, { name: "review", state: "inherit", environmentOff: false, off: false, editable: true, copies: 1 });
-  assert.equal(effectiveRow(before, "everywhere").t3.readOnly, "other-harness");
+  assert.deepEqual(effectiveRow(before, "everywhere").t3.partial, { reaches: ["codex"], untouched: ["pi", "antigravity"] });
+  assert.equal(effectiveRow(before, "pi-only").t3.readOnly, "other-harness");
   assert.equal(effectiveRow(before, "plugged", "plugin").t3.readOnly, "plugin");
 
   const changed = await post("alpha", { name: "review", state: "disable" });
@@ -313,13 +351,36 @@ test("Details › Skills: switching one Bot's inherited skill leaves the second 
   assert.equal(effectiveRow(await get("beta"), "review").t3.state, "inherit");
 
   // Read-only rows are refused by the server too, whatever the page sends.
-  for (const name of ["everywhere", "plugged", "missing", "../escape"]) {
+  for (const name of ["pi-only", "plugged", "missing", "../escape"]) {
     const refused = await post("alpha", { name, state: "disable" });
     assert.equal(refused.status, 409, name);
   }
   assert.equal((await post("alpha", { name: "review", state: "off" })).status, 400);
   assert.equal(t3.updates().length, 1);
   assert.ok(t3.calls.every((entry) => entry.environmentId === "local"), "only this machine's T3 is asked");
+});
+
+test("Details › Skills: a shared-folder skill is switched for this Bot's Codex; once Threebot manages the name, only Inherit clears it", async () => {
+  const { home, alpha, write, makeBot } = await lab();
+  const t3 = fakeT3({ disabledSkills: [], projectSettingsOverrides: {} });
+  const { get, post } = routesFor({ bots: [makeBot("alpha", alpha)], home, call: t3.call });
+
+  const changed = await post("alpha", { name: "everywhere", state: "disable" });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(t3.settings().projectSettingsOverrides["project-alpha"], { disabledSkills: { everywhere: true } });
+  assert.deepEqual(t3.settings().disabledSkills, []);
+
+  // The Bot gets its own managed copy of the name: the old Disable would hide it from Claude and Codex.
+  await write(alpha, ".bot/skills", "everywhere");
+  const managed = (await get("alpha")).body.effective.skills.find((entry: any) => entry.slug === "everywhere" && entry.enforcement === "enforced");
+  assert.deepEqual([managed.t3.state, managed.t3.readOnly, managed.t3.clearable], ["disable", "managed", true]);
+  assert.equal((await post("alpha", { name: "everywhere", state: "enable" })).status, 409, "a read-only row only clears");
+  assert.equal((await post("alpha", { name: "everywhere", state: "disable" })).status, 409);
+  const cleared = await post("alpha", { name: "everywhere", state: "inherit" });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(t3.settings().projectSettingsOverrides["project-alpha"], {}, "the switch is gone, nothing else written");
+  assert.equal((await post("alpha", { name: "everywhere", state: "inherit" })).status, 409, "nothing left to clear");
+  assert.equal(t3.updates().length, 2);
 });
 
 test("Details › Skills: a shared, adopted or remote Bot, and older T3 Code, stay read only with nothing written", async () => {

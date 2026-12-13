@@ -11,12 +11,18 @@
 //
 // What this does not reach, so it stays read only:
 // - Claude plugin skills: Claude names them `plugin:skill`, and `skillOverrides` does not hide them.
-// - Pi and Antigravity: T3 hands them no skill switch, so a name they also load would still load there.
+// - A copy only Pi or Antigravity load (`.pi/…`, `.gemini/…`, Antigravity's built-ins): T3 hands them no skill
+//   switch. A folder Codex shares with them (`.agents/skills`) is offered, switched for Codex (and Claude, when
+//   it loads a same-named copy) only: the row says Pi and Antigravity still load it (`partial`).
 // - A name Threebot also manages (`.bot/skills`, shared library): its own switch already covers its copies,
 //   and a name rule would hide those too.
 // - A Bot that shares its T3 project, was adopted from an existing project, moves between machines, or lives
 //   on another machine: the setting would reach a project, or a machine, that isn't only this Bot's.
 // Older T3 Code has no `disabledSkills` setting: every inherited row stays read only.
+//
+// A switch saved while a name was offered stays in the project when its copies change (a managed copy, an
+// only-Pi copy or a renamed folder joins it): such a row is read only, but offers Inherit to clear it
+// (`clearable`), so a Disable never sticks to a name Threebot no longer lets the user change.
 import type { EffectiveSkill, EffectiveSkills, Harness } from "./bot-skills-effective.mts";
 import { updateProjectSettingsEntry, type ProjectSettingsCall } from "./t3-project-settings.mts";
 
@@ -40,6 +46,10 @@ export type InheritedSkillControl = {
   readOnly?: InheritedSkillReadOnly;
   /** How many copies on disk share this name; the switch covers all of them. */
   copies: number;
+  /** Offered, but harnesses T3 hands no switch to (Pi, Antigravity) load this name too: they keep loading it. */
+  partial?: { reaches: Harness[]; untouched: Harness[] };
+  /** Read only, yet this project still holds a switch for the name: Inherit, and only Inherit, clears it. */
+  clearable?: true;
 };
 
 export type InheritedSkillsInfo =
@@ -98,14 +108,21 @@ function skillName(skill: EffectiveSkill): { name: string } | { readOnly: "name-
   return { name: skill.title };
 }
 
+const reachedByT3 = (harness: Harness) => T3_SKILL_HARNESSES.includes(harness);
+
 /** Why a group of same-named copies can't take one project switch, or null when it can. */
 function groupReadOnly(copies: readonly EffectiveSkill[]): InheritedSkillReadOnly | null {
   if (copies.some((copy) => copy.enforcement === "enforced")) return "managed-copy";
-  for (const copy of copies) {
-    if (copy.origin === "project") return "other-harness";
-    if (copy.harnesses.length === 0 || copy.harnesses.some((harness) => !T3_SKILL_HARNESSES.includes(harness))) return "other-harness";
-  }
+  // Every copy must be loaded by Claude or Codex: a copy only Pi or Antigravity load gets nothing from T3.
+  if (copies.some((copy) => copy.origin === "project" || !copy.harnesses.some(reachedByT3))) return "other-harness";
   return null;
+}
+
+/** Who the switch reaches and who keeps loading the name, when some harness that loads it takes no switch. */
+function groupPartial(copies: readonly EffectiveSkill[]): InheritedSkillControl["partial"] {
+  const loading = new Set(copies.flatMap((copy) => copy.harnesses));
+  const untouched = [...loading].filter((harness) => !reachedByT3(harness));
+  return untouched.length === 0 ? undefined : { reaches: T3_SKILL_HARNESSES.filter((harness) => loading.has(harness)), untouched };
 }
 
 /**
@@ -128,12 +145,14 @@ export function inheritedSkillControls(effective: EffectiveSkills, settings: unk
     const named = skillName(copy);
     const name = "name" in named ? named.name : copy.title;
     const group = copy.origin === "plugin" ? [copy] : groups.get(lower("name" in named ? named.name : copy.slug)) ?? [copy];
-    const state = "name" in named && copy.origin !== "plugin" ? projectSkillState(switches, name) : "inherit";
+    // A row whose name T3 could hold shows the switch saved for it, read only or not, so a stale one is visible.
+    const state = copy.origin !== "plugin" && SKILL_NAME.test(name) ? projectSkillState(switches, name) : "inherit";
     const environmentOff = copy.origin !== "plugin" && environmentSkillOff(settings, name);
     const readOnly: InheritedSkillReadOnly | null = copy.origin === "plugin" ? "plugin"
       : copy.enforcement === "enforced" ? "managed"
       : "readOnly" in named ? named.readOnly
       : groupReadOnly(group);
+    const partial = readOnly === null ? groupPartial(group) : undefined;
     controls.set(copy, {
       name,
       state,
@@ -142,6 +161,8 @@ export function inheritedSkillControls(effective: EffectiveSkills, settings: unk
       editable: readOnly === null,
       ...(readOnly ? { readOnly } : {}),
       copies: group.length,
+      ...(partial ? { partial } : {}),
+      ...(readOnly && state !== "inherit" ? { clearable: true as const } : {}),
     });
   }
   return controls;
