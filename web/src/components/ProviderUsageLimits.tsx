@@ -1,24 +1,50 @@
 // Settings → Models reads the same cached dashboard as Usage, which supplies its providers directly.
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
+import { useFormat, useT, type TranslateFn } from "../i18n";
 import { currentT3Features, noteFeature } from "../lib/t3Extensions";
 import {
   consumeProviderResetCredit,
+  countdownParts,
   formatCountdown,
   groupProviderLimits,
   inferDriverForLab,
-  isUsageWarning,
   loadNormalizedProviderLimits,
-  resetsIn,
+  resetsInPart,
   subscribeUsageDashboardInvalidation,
+  usageDisplayPercent,
+  usageLevel,
+  type CountdownPart,
   type ParsedProviderLimit,
+  type ProviderLimitGroup,
   type ResetCreditResult,
   type UsageLabFilter,
+  type UsageLevel,
 } from "../lib/usageApi";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Pill } from "./ui";
 
 export { formatCountdown };
+
+type FormatNumber = ReturnType<typeof useFormat>["formatNumber"];
+
+/** Time left in the reader's language: "2d 4h" in English, "2 T 4h" in German, "2天4小时" in Chinese. */
+function localCountdown(parts: readonly CountdownPart[], formatNumber: FormatNumber, unitDisplay: "narrow" | "long"): string {
+  return parts.map((part) => formatNumber(part.value, { style: "unit", unit: part.unit, unitDisplay })).join(" ");
+}
+
+function levelLabel(level: UsageLevel, t: TranslateFn): string | null {
+  if (level === "exhausted") return t("settings.usage.limitReached");
+  if (level === "warning") return t("settings.usage.almostUsed");
+  return null;
+}
+
+function cardTitle(card: ProviderLimitGroup, t: TranslateFn): string {
+  if (card.kind === "session") return t("settings.usage.sessionLimits");
+  if (card.kind === "weekly") return t("settings.usage.weeklyLimits");
+  if (card.kind === "provider" && card.providerName) return t("settings.usage.providerLimits", { provider: card.providerName });
+  return card.title;
+}
 
 export type ProviderUsageLimitsProps = {
   /** Pre-normalized providers from `UsageDashboardResponse`. When supplied, performs zero network fetches. */
@@ -46,6 +72,8 @@ export function ProviderUsageLimits({
   now = () => Date.now(),
   loadProviders = loadNormalizedProviderLimits,
 }: ProviderUsageLimitsProps = {}) {
+  const t = useT();
+  const { formatNumber, formatDate } = useFormat();
   const [loadedProviders, setLoadedProviders] = useState<ParsedProviderLimit[] | null>(null);
   const [, setTick] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -132,17 +160,17 @@ export function ProviderUsageLimits({
         if ("message" in result && typeof result.message === "string") {
           setMessage(result.message);
         } else {
-          setMessage("Limit reset.");
+          setMessage(t("settings.usage.limitResetDone"));
         }
       } else {
-        setMessage("Limit reset.");
+        setMessage(t("settings.usage.limitResetDone"));
       }
       if (suppliedProviders === undefined && !(result && typeof result === "object" && "unsupported" in result && result.unsupported)) {
         const refreshed = await loadProviders({ refresh: true });
         if (refreshed.supported) setLoadedProviders(refreshed.providers);
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Couldn't use the credit.");
+      setMessage(error instanceof Error ? error.message : t("settings.usage.resetFailed"));
     } finally {
       resettingOwnRef.current = false;
       setBusy(null);
@@ -156,40 +184,64 @@ export function ProviderUsageLimits({
 
   const currentNow = now();
 
+  const creditControl = (provider: ParsedProviderLimit) =>
+    resetCreditUnsupported ? (
+      <span>{t("settings.usage.resetCredits", { count: provider.resetCredits ?? 0 })}</span>
+    ) : (
+      <Pill
+        variant="soft"
+        data-reset-credit={provider.id}
+        disabled={busy !== null}
+        onClick={() => void handleReset(provider.id)}
+      >
+        {busy === provider.id
+          ? t("settings.usage.resetting")
+          : t("settings.usage.useResetCredit", { count: provider.resetCredits ?? 0 })}
+      </Pill>
+    );
+
   // ---------- Compact mode (Settings → Models) ----------
   if (compact) {
     if (!activeProviders.length) return null;
     return (
-      <section aria-label="Usage limits" data-provider-limits="compact" className="space-y-3">
+      <section aria-label={t("settings.usage.limitsAria")} data-provider-limits="compact" className="space-y-3">
         {activeProviders.map((provider) => {
           const driver = provider.driver || inferDriverForLab(provider.lab);
           const hasCredit = provider.resetCredits !== null && provider.resetCredits > 0;
           return (
             <div key={provider.id} data-limit={provider.id} className="space-y-2">
               {provider.windows.map((win) => {
-                const pct = Math.round(win.usedPercent);
-                const warn = isUsageWarning(win.usedPercent);
+                const pct = usageDisplayPercent(win.usedPercent);
+                const level = usageLevel(win.usedPercent);
+                const warn = level !== "ok";
+                const status = levelLabel(level, t);
                 const resetMs = win.resetsAt ? Date.parse(win.resetsAt) - currentNow : null;
+                const resetParts = resetMs === null ? [] : countdownParts(resetMs);
                 return (
                   <div key={`${provider.id}-${win.id}`} data-limit-window={`${provider.id}:${win.id}`}>
-                    <div className="flex items-baseline justify-between gap-2 text-[13px]">
-                      <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                        <ProviderInstanceIcon driver={driver} displayName={provider.name} iconClassName="size-3.5" />
-                        <span className="truncate">{provider.name}</span>
-                        <span className="shrink-0 font-normal text-muted">· {win.label}</span>
+                    {/* The account and window wrap rather than truncate; the details take their own line when they don't fit. */}
+                    <div className="usage-line-head">
+                      <span className="usage-line-who" data-usage-account={provider.name} title={`${provider.name} · ${win.label}`}>
+                        <ProviderInstanceIcon driver={driver} displayName={provider.name} className="usage-line-icon" iconClassName="size-3.5" />
+                        <span className="usage-line-label">
+                          <span className="usage-line-name">{provider.name}</span>{" "}
+                          <span className="usage-line-window">· {win.label}</span>
+                        </span>
                       </span>
-                      <span className="shrink-0 text-muted tabular-nums">
-                        {pct}% used
-                        {warn && (
-                          <span
-                            data-usage-warning="true"
-                            className="ml-1.5 font-medium"
-                            style={{ color: "var(--usage-warn)" }}
-                          >
-                            · Almost used
+                      <span className="usage-line-stats" data-usage-summary="true" data-usage-level={level}>
+                        <span>{t("settings.usage.percentUsed", { percent: pct })}</span>
+                        {status && (
+                          <span data-usage-warning="true" className="font-medium" style={{ color: "var(--usage-warn)" }}>
+                            {status}
                           </span>
                         )}
-                        {resetMs !== null && ` · resets in ${formatCountdown(resetMs)}`}
+                        {resetMs !== null && (
+                          <span data-usage-reset="true">
+                            {resetParts.length
+                              ? t("settings.usage.resetsIn", { time: localCountdown(resetParts, formatNumber, "narrow") })
+                              : t("settings.usage.resetsSoon")}
+                          </span>
+                        )}
                       </span>
                     </div>
                     <div
@@ -200,6 +252,7 @@ export function ProviderUsageLimits({
                       aria-valuemax={100}
                       aria-valuenow={pct}
                       data-usage-warning={warn ? "true" : "false"}
+                      data-usage-level={level}
                     >
                       <div
                         className="h-full rounded-full transition-all duration-200"
@@ -215,24 +268,7 @@ export function ProviderUsageLimits({
 
               {(hasCredit || provider.externalUrl) && (
                 <div className="flex flex-wrap items-center gap-2.5 pt-0.5 text-[12.5px] text-muted">
-                  {hasCredit && (
-                    resetCreditUnsupported ? (
-                      <span>
-                        {provider.resetCredits} reset credit{provider.resetCredits === 1 ? "" : "s"} available
-                      </span>
-                    ) : (
-                      <Pill
-                        variant="soft"
-                        data-reset-credit={provider.id}
-                        disabled={busy !== null}
-                        onClick={() => void handleReset(provider.id)}
-                      >
-                        {busy === provider.id
-                          ? "Resetting…"
-                          : `Use a reset credit (${provider.resetCredits} left)`}
-                      </Pill>
-                    )
-                  )}
+                  {hasCredit && creditControl(provider)}
                   {provider.externalUrl && (
                     <a
                       href={provider.externalUrl}
@@ -240,7 +276,7 @@ export function ProviderUsageLimits({
                       rel="noreferrer"
                       className="text-fg underline underline-offset-2"
                     >
-                      Manage usage ↗
+                      {t("settings.usage.manageUsage")} ↗
                     </a>
                   )}
                 </div>
@@ -269,10 +305,13 @@ export function ProviderUsageLimits({
         <div className="usage-cards">
           {cards.map((card) => (
             <section className="usage-card" key={card.title} data-limit-card={card.title}>
-              <h3>{card.title}</h3>
+              <h3>{cardTitle(card, t)}</h3>
               {card.rows.map((row, index) => {
-                const pct = Math.round(row.usedPercent);
-                const warn = row.warning;
+                const pct = usageDisplayPercent(row.usedPercent);
+                const level = usageLevel(row.usedPercent);
+                const warn = level !== "ok";
+                const status = levelLabel(level, t);
+                const reset = row.resetsAt ? resetsInPart(row.resetsAt, currentNow) : null;
                 return (
                   <div
                     className="usage-prov"
@@ -284,31 +323,35 @@ export function ProviderUsageLimits({
                     </div>
                     <div className="usage-who">
                       <div className="usage-name flex items-center gap-1.5" title={row.provider}>
-                        <span className="truncate">{row.provider}</span>
-                        {warn && (
+                        <span className="usage-name-text">{row.provider}</span>
+                        {status && (
                           <span
                             data-usage-warning="true"
+                            data-usage-level={level}
                             className="shrink-0 text-[11.5px] font-medium"
                             style={{ color: "var(--usage-warn)" }}
                           >
-                            Almost used
+                            {status}
                           </span>
                         )}
                       </div>
                       {row.resetsAt && (
-                        <div className="usage-reset" title={new Date(row.resetsAt).toLocaleString()}>
-                          {resetsIn(row.resetsAt, currentNow)}
+                        <div className="usage-reset" title={formatDate(row.resetsAt, { dateStyle: "medium", timeStyle: "short" })}>
+                          {reset
+                            ? t("settings.usage.resetsIn", { time: localCountdown([reset], formatNumber, "long") })
+                            : t("settings.usage.resetsSoon")}
                         </div>
                       )}
                     </div>
                     <div
                       className={clsx("usage-bar", warn && "usage-bar-warn")}
                       role="meter"
-                      aria-label={`${row.provider} ${card.title}`}
+                      aria-label={`${row.provider} ${cardTitle(card, t)}`}
                       aria-valuenow={pct}
                       aria-valuemin={0}
                       aria-valuemax={100}
                       data-usage-warning={warn ? "true" : "false"}
+                      data-usage-level={level}
                     >
                       <i style={{ width: `${Math.min(100, Math.max(pct > 0 ? 1 : 0, pct))}%` }} />
                     </div>
@@ -320,7 +363,7 @@ export function ProviderUsageLimits({
           ))}
         </div>
       ) : (
-        visibleProviders.length === 0 && <p className="usage-empty">No provider limits reported.</p>
+        visibleProviders.length === 0 && <p className="usage-empty">{t("settings.usage.noProviderLimits")}</p>
       )}
 
       {(notes.length > 0 || checkedAt || message) && (
@@ -336,36 +379,19 @@ export function ProviderUsageLimits({
                 <span className="font-medium text-fg">{provider.name}</span>
                 {(!provider.windows.length || provider.unavailable) && (
                   <span>
-                    {provider.unavailable ? "doesn't report usage limits" : "no usage windows reported"}
+                    {provider.unavailable ? t("settings.usage.noLimitsReported") : t("settings.usage.noWindows")}
                   </span>
                 )}
-                {hasCredit && (
-                  resetCreditUnsupported ? (
-                    <span>
-                      {provider.resetCredits} reset credit{provider.resetCredits === 1 ? "" : "s"} available
-                    </span>
-                  ) : (
-                    <Pill
-                      variant="soft"
-                      data-reset-credit={provider.id}
-                      disabled={busy !== null}
-                      onClick={() => void handleReset(provider.id)}
-                    >
-                      {busy === provider.id
-                        ? "Resetting…"
-                        : `Use a reset credit (${provider.resetCredits} left)`}
-                    </Pill>
-                  )
-                )}
+                {hasCredit && creditControl(provider)}
                 {provider.externalUrl && (
                   <a href={provider.externalUrl} target="_blank" rel="noreferrer">
-                    Manage usage ↗
+                    {t("settings.usage.manageUsage")} ↗
                   </a>
                 )}
               </div>
             );
           })}
-          {checkedAt && <p>Updated {new Date(checkedAt).toLocaleString()}</p>}
+          {checkedAt && <p>{t("settings.usage.updatedAt", { time: formatDate(checkedAt, { dateStyle: "medium", timeStyle: "short" }) })}</p>}
           {message && <p role="status" className="text-fg">{message}</p>}
         </div>
       )}

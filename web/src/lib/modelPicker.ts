@@ -4,6 +4,7 @@
 // account-aware availability & quota presentation helpers.
 import {
   isUsageWarning,
+  usageDisplayPercent,
   type ParsedProviderLimit,
   type ProviderLimitWindow,
   type ProviderWindowKind,
@@ -412,8 +413,8 @@ const WINDOW_KIND_URGENCY: Record<ProviderWindowKind, number> = {
 
 function summarizeWindow(win: ProviderLimitWindow, now: number): AccountQuotaWindowSummary | null {
   if (!Number.isFinite(win.usedPercent) || win.usedPercent < 0 || win.usedPercent > 100) return null;
-  const usedPercent = Math.min(100, Math.max(0, win.usedPercent));
-  const remainingPercent = Math.max(0, Math.min(100, Math.round(100 - usedPercent)));
+  const { usedPercent } = win;
+  const remainingPercent = 100 - usageDisplayPercent(usedPercent);
   const resetTimestamp = win.resetsAt ? Date.parse(win.resetsAt) : Number.NaN;
   const resetsAt = Number.isFinite(resetTimestamp) ? win.resetsAt : null;
   const resetMs = resetsAt ? resetTimestamp - now : null;
@@ -445,13 +446,13 @@ export function summarizeAccountQuota(
   if (windows.length === 0) return null;
 
   const ordered = windows.toSorted(
-    (a, b) => WINDOW_KIND_URGENCY[a.kind] - WINDOW_KIND_URGENCY[b.kind] || a.remainingPercent - b.remainingPercent,
+    (a, b) => WINDOW_KIND_URGENCY[a.kind] - WINDOW_KIND_URGENCY[b.kind] || b.usedPercent - a.usedPercent,
   );
   const general = ordered.filter((win) => !win.label.includes("·"));
   const primaryPool = general.length > 0 ? general : ordered;
   // The bottleneck: least left, then the shortest window, then the soonest reset.
   const primary = primaryPool.toSorted((a, b) =>
-    a.remainingPercent - b.remainingPercent
+    b.usedPercent - a.usedPercent
     || WINDOW_KIND_URGENCY[a.kind] - WINDOW_KIND_URGENCY[b.kind]
     || (a.resetMs ?? Infinity) - (b.resetMs ?? Infinity))[0];
 

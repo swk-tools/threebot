@@ -284,6 +284,18 @@ test("summarizeAccountQuota reports truthful remaining % and reset, picks bottle
   assert.equal(personal.primary.resetMs, 2.5 * 3_600_000);
   assert.equal(personal.windows.length, 2);
 
+  // The account picker and Settings must agree even if only a fraction of a percent remains.
+  const limit = limits.find((l) => l.id === "claude-personal")!;
+  const near = { ...limit.windows[0], usedPercent: 99.99 };
+  const summary = summarizeAccountQuota({ ...limit, windows: [near] }, now)!;
+  assert.equal(summary.primary.remainingPercent, 1);
+  assert.equal(summary.primary.exhausted, false);
+  const full = { ...near, id: "full", usedPercent: 100 };
+  const exhausted = summarizeAccountQuota({ ...limit, windows: [near, full] }, now)!;
+  assert.equal(exhausted.primary.id, "full");
+  assert.equal(exhausted.primary.remainingPercent, 0);
+  assert.equal(exhausted.primary.exhausted, true);
+
   // Unavailable or absent account has no fabricated quota and does NOT inherit sibling driver quota.
   assert.equal(map.get("claude-unreported"), undefined);
   assert.equal(map.get("claude-work"), undefined);
