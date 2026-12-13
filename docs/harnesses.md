@@ -55,6 +55,21 @@ original in `.bot/skills/` or the shared library. Files you added separately sta
 same-named skill may still be available. **Read only** identifies copies Threebot leaves alone,
 including skills from your own folders, plugins and the harness itself.
 
+With T3 Code 0.1.14 or newer, an inherited Claude or Codex skill (from your own folders or the Bot's
+harness folders) can be set to **Inherit**, **Enable** or **Disable** for one Bot. Threebot saves the
+choice in that Bot's T3 project (`projectSettingsOverrides[projectId].disabledSkills`), so no file,
+other Bot or T3-wide setting changes. Inherit follows T3 Code; Enable turns back on a skill T3 Code
+turned off for every project; Disable turns it off. T3 matches the name ignoring case, so the choice
+covers every copy with that name, and it applies to the next session T3 starts for the Bot. T3 hands
+the result to Codex (`skills.config`) and Claude (`skillOverrides`).
+
+These rows stay read only, with the reason shown: Claude plugin skills, a name Pi or Antigravity also
+load, a name Threebot also manages (use its **Managed** switch), a skill whose declared name differs
+from its folder, a Bot whose project is shared with another Bot, adopted from an existing project or
+placed on another machine, and older T3 Code. Threebot writes the project entry one change at a time,
+together with the Bot's own MCP servers and your per-Bot MCP switches, so one change never undoes
+another. This builds on the per-Bot effective list and **Managed** switches from #342 by @warhammered.
+
 The shared library is validated exactly like a Bot's own canonical folder (no links, size and depth
 limits, valid slugs). A Bot's own `.bot/skills/<slug>/` always wins over a shared copy of the same
 slug. If the exact skill folder in a harness folder is a symbolic link, Threebot can replace just
