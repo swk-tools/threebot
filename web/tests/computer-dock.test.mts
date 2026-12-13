@@ -166,6 +166,43 @@ test('a full-screen viewer keeps a single feed and the same control button when 
   assert.equal(composer().value, 'Half-written draft');
 });
 
+test('opening the same dock again keeps its tab, control and live connections', async () => {
+  mockT3();
+  await openShell();
+  await settle(() => button('Take control').click());
+  const socket = sockets.at(-1);
+  await settle(() => socket.receive({ type: 'control', controller: 'you', canOperate: true }));
+  const address = host.querySelector('[aria-label="Browser address"]');
+  assert.ok(address);
+  const opened = sockets.length;
+  await settle(() => useApp.setState({ dialog: { kind: 'computer', slug: bot.slug } }));
+  assert.equal(useApp.getState().dialog, null);
+  assert.equal(sockets.length, opened);
+  assert.equal(socket.readyState, 1);
+  assert.deepEqual(calls.map(call => call.tag), ['preview.list']);
+  assert.ok(host.querySelector('[data-controlling]'));
+  assert.equal(host.querySelector('[aria-label="Browser address"]') === address, true);
+});
+
+test('losing control returns focus from a removed field without reclaiming control or stealing chat focus', async () => {
+  mockT3();
+  await openShell();
+  await settle(() => button('Take control').click());
+  const socket = sockets.at(-1);
+  const transfer = (controller: string) => settle(() => socket.receive({ type: 'control', controller, canOperate: true }));
+  await transfer('you');
+  const buttonBefore = button('Hand back');
+  host.querySelector('[aria-label="Browser address"]').focus();
+  await transfer('another-viewer');
+  assert.equal(host.querySelector('[aria-label="Browser address"]'), null);
+  assert.equal(document.activeElement === buttonBefore, true);
+  assert.ok(!socket.messages.some(message => message.type === 'takeControl'));
+  await transfer('you');
+  composer().focus();
+  await transfer('another-viewer');
+  assert.equal(document.activeElement === composer(), true);
+});
+
 test('clicking the divider without dragging keeps a saved width larger than the current space', async () => {
   mockT3();
   api.setComputerWidth(740);

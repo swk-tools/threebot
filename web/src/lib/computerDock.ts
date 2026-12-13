@@ -24,6 +24,8 @@ export type TabMemory = { tabId: string; pinned: boolean };
 type DockState = {
   /** The Bot whose computer is docked, or null. */
   slug: string | null;
+  /** Only a mounted full-screen viewer needs the dock to yield its stream. */
+  fullScreen: string | null;
   collapsed: boolean;
   expanded: boolean;
   width: number;
@@ -36,7 +38,7 @@ type DockState = {
 function storedWidth() {
   try { return dockWidth(localStorage.getItem(WIDTH_KEY)); } catch { return DOCK_LIMITS.initial; }
 }
-export const useComputerDock = create<DockState>(() => ({ slug: null, collapsed: false, expanded: false, width: storedWidth(), zoom: "fit", tabs: {}, opened: {} }));
+export const useComputerDock = create<DockState>(() => ({ slug: null, fullScreen: null, collapsed: false, expanded: false, width: storedWidth(), zoom: "fit", tabs: {}, opened: {} }));
 
 export function dockComputer(slug: string) {
   useComputerDock.setState(s => ({ slug, collapsed: false, expanded: s.slug === slug && s.expanded, opened: s.opened[slug] ? s.opened : { ...s.opened, [slug]: true } }));

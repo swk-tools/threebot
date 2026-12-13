@@ -23,7 +23,13 @@ export function ComputerOverlay({ slug }: { slug: string }) {
   const desktop = useDesktop();
   // Decided once, before paint: beside the chat when it has room, full screen otherwise.
   const [docked] = useState(() => !desktop && computerFitsBesideChat(slug));
-  useLayoutEffect(() => { if (docked) { dockComputer(slug); openDialog(null); } }, [docked, slug]);
+  useLayoutEffect(() => {
+    // A repeat open on desktop resolves to the same dock. Leave its stream and control intact.
+    if (docked) { dockComputer(slug); openDialog(null); return; }
+    // A full-screen viewer keeps sole ownership even if the window widens.
+    useComputerDock.setState({ fullScreen: slug });
+    return () => useComputerDock.setState({ fullScreen: null });
+  }, [docked, slug]);
   if (docked) return null;
   if (bot && desktop) return <DesktopView bot={bot} url={desktop.url} />;
   if (!bot || !threadId) return null;
@@ -61,7 +67,7 @@ export function ComputerView({ bot, threadId, variant, actions }: { bot: Bot; th
   const pinned = !!tab && tab.tabId === pinnedId;
   const streamKey = tab ? JSON.stringify([threadId, index?.serverEpoch, tab.tabId, tab.profileId]) : null;
   const control = streamKey !== null && controlTarget === streamKey && state.kind === "ready";
-  const controlling = control && ownership?.canOperate && ownership.controller === "you";
+  const controlling = control && ownership?.canOperate === true && ownership.controller === "you";
   const close = () => openDialog(null);
   const returnControl = () => { setControlTarget(null); setOwnership(null); setHeldId(null); };
   useEffect(() => { markComputerOpened(bot.slug); }, [bot.slug]);
@@ -74,13 +80,13 @@ export function ComputerView({ bot, threadId, variant, actions }: { bot: Bot; th
   }, [index]);
   useEffect(() => { if (tab) rememberComputerTab(threadId, { tabId: tab.tabId, pinned }); }, [threadId, tab?.tabId, pinned]);
   useEffect(() => { setControlTarget(null); setOwnership(null); setHeldId(null); }, [streamKey, state.kind]);
-  // Control ending (handed back, tab closed, connection lost) remounts the screen. If that
-  // dropped focus from inside this view, it lands on the control button, never in chat or the page.
+  // The server can transfer control without closing our socket. A disappearing field
+  // should return focus to the control button, but never take it from chat.
   useEffect(() => {
-    if (control || !focusInside.current) return;
+    if (controlling || !focusInside.current) return;
     const active = document.activeElement;
     if (!active || active === document.body) controlButton.current?.focus({ preventScroll: true });
-  }, [control]);
+  }, [control, controlling]);
   useEffect(() => {
     if (!full) return;
     const previous = document.activeElement;

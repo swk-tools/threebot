@@ -169,9 +169,10 @@ export function ComputerScreen({ threadId, tabId, interactive, url = "", classNa
             const next: ComputerControl = { canOperate: message.canOperate, controller: message.controller };
             ownership.current = next; setControl(next); controlCallback.current?.(next);
             if (next.controller !== "you" || !next.canOperate) { press.current = null; keys.current.clear(); lastClick.current = null; }
-            if (interactive && next.canOperate && next.controller !== "you" && !requested) {
+            // T3 may grant control in its first frame. That satisfies the request too.
+            if (interactive && next.canOperate && !requested) {
               requested = true;
-              socket.send(JSON.stringify({ type: "takeControl" }));
+              if (next.controller !== "you") socket.send(JSON.stringify({ type: "takeControl" }));
             }
           }
         } catch { /* Ignore unknown stream metadata. */ }

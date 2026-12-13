@@ -37,12 +37,11 @@ const useNarrow = () => useSyncExternalStore(subscribeMedia, () => typeof matchM
  */
 export function ComputerDock({ bot, threadId }: { bot: Bot; threadId: string | null }) {
   const t = useT();
-  const open = useComputerDock(s => s.slug === bot.slug);
+  const open = useComputerDock(s => s.slug === bot.slug && s.fullScreen !== bot.slug);
   const collapsed = useComputerDock(s => s.collapsed);
   const expanded = useComputerDock(s => s.expanded);
   const width = useComputerDock(s => s.width);
   const desktop = useApp(s => !!s.settings?.desktop);
-  const inDialog = useApp(s => typeof s.dialog === "object" && s.dialog?.kind === "computer" && s.dialog.slug === bot.slug);
   const detailsOpen = useApp(s => s.detailsOpen);
   const detailsWidth = useApp(s => s.detailsWidth);
   const [main, setMain] = useState<HTMLElement | null>(null);
@@ -57,8 +56,7 @@ export function ComputerDock({ bot, threadId }: { bot: Bot; threadId: string | n
     observer.observe(main);
     return () => observer.disconnect();
   }, [main]);
-  // A full-screen viewer stays open across resizes. It owns the feed until dismissed.
-  if (!open || desktop || !threadId || inDialog) return null;
+  if (!open || desktop || !threadId) return null;
   // Measure before subscribing, including when returning to a Bot in a narrower window.
   const room = mainWidth - (detailsOpen ? detailsWidth : 0);
   const fits = canDock(room);
