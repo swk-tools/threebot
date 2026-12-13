@@ -5,11 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import {
-  environmentSkillOff,
   inheritedSkillControls,
   inheritedSkillsTarget,
   nextProjectSkillSwitches,
-  projectSkillState,
   setInheritedSkillState,
   supportsProjectSkillOverrides,
   type InheritedSkillsBot,
@@ -71,10 +69,14 @@ test("the T3 contract: 0.1.14+ has a T3-wide list; older T3 Code has none", () =
   assert.equal(supportsProjectSkillOverrides({ projectSettingsOverrides: {} }), false);
   assert.equal(supportsProjectSkillOverrides(null), false);
   // True disables, false re-enables over a T3-wide disable, a missing name inherits; names match ignoring case.
-  assert.equal(projectSkillState({ Review: true }, "review"), "disable");
-  assert.equal(projectSkillState({ review: false }, "REVIEW"), "enable");
-  assert.equal(projectSkillState({ other: true }, "review"), "inherit");
-  assert.equal(environmentSkillOff({ disabledSkills: ["Release-Notes"] }, "release-notes"), true);
+  const review = row("review");
+  const status = (disabledSkills: Record<string, boolean>) => inheritedSkillControls(list([review]), { disabledSkills: ["Review"] }, { disabledSkills }).get(review)!;
+  assert.equal(status({ Review: true }).state, "disable");
+  assert.equal(status({ REVIEW: false }).state, "enable");
+  assert.equal(status({ other: true }).state, "inherit");
+  assert.equal(status({}).off, false, "T3 preserves the original case");
+  assert.equal(status({ Review: false, review: true }).off, true, "removing and re-adding the name changes its spelling");
+  assert.equal(status({ REVIEW: true, review: true }).off, false, "disabling twice preserves the first disabled spelling");
   // Setting one name replaces every differently-cased key for it and leaves the rest alone.
   assert.deepEqual(nextProjectSkillSwitches({ Review: true, other: false }, "review", "enable"), { other: false, review: false });
   assert.deepEqual(nextProjectSkillSwitches({ Review: true, other: false }, "review", "inherit"), { other: false });
@@ -206,10 +208,10 @@ test("only verified Claude and Codex copies with a plain, matching name can be s
   assert.equal(of(5).readOnly, "managed-copy", "a name rule would also hide Threebot's managed copy");
   assert.equal(of(5).copies, 2);
   assert.equal(of(6).readOnly, "name-mismatch");
-  assert.equal(of(7).editable, true, "case alone is not a mismatch: T3 matches names ignoring case");
+  assert.equal(of(7).readOnly, "name-mismatch", "case alone is a mismatch: Codex and Claude match the spelling T3 sends exactly");
   assert.equal(of(8).readOnly, "other-harness");
   assert.equal(of(9).readOnly, "other-harness", "a copy only Pi loads gets nothing from T3");
-  for (const index of [0, 1, 7]) assert.equal(of(index).partial, undefined, "a name only Claude and Codex load is not partial");
+  for (const index of [0, 1]) assert.equal(of(index).partial, undefined, "a name only Claude and Codex load is not partial");
 });
 
 test("a shared-folder name is switched for Claude and Codex only; a copy only Pi or Antigravity load keeps it read only", () => {
@@ -233,8 +235,9 @@ test("a switch saved before a name's copies changed is never stuck: its read-onl
   const managed = row("deploy", { origin: "bot", enforcement: "enforced", source: ".bot/skills/deploy", harnesses: ["claude", "codex", "pi", "antigravity"] });
   const saved = { disabledSkills: { Deploy: true } };
   const controls = inheritedSkillControls(list([managed, agents]), { disabledSkills: [] }, saved);
-  assert.deepEqual(controls.get(managed), { name: "deploy", state: "disable", environmentOff: false, off: true, editable: false, readOnly: "managed", copies: 2, clearable: true });
-  assert.deepEqual(controls.get(agents), { name: "deploy", state: "disable", environmentOff: false, off: true, editable: false, readOnly: "managed-copy", copies: 2, clearable: true });
+  // Saved as "Deploy": T3 would send that spelling, which no copy here matches, so nothing reads as off.
+  assert.deepEqual(controls.get(managed), { name: "deploy", state: "disable", environmentOff: false, off: false, editable: false, readOnly: "managed", copies: 2, clearable: true });
+  assert.deepEqual(controls.get(agents), { name: "deploy", state: "disable", environmentOff: false, off: false, editable: false, readOnly: "managed-copy", copies: 2, clearable: true });
   // A Pi-only copy joining, or a folder renamed away from its declared name: still shown, still clearable.
   const pi = row("deploy", { origin: "bot", source: ".pi/skills", harnesses: ["pi"] });
   assert.equal(inheritedSkillControls(list([agents, pi]), { disabledSkills: [] }, saved).get(agents)!.clearable, true);
@@ -256,6 +259,55 @@ test("one switch covers every same-named copy, shadowed ones included", () => {
   const pi = row("notes", { source: ".pi/skills", origin: "bot", harnesses: ["pi"] });
   const mixed = inheritedSkillControls(list([winner, codex, pi]), { disabledSkills: [] }, {});
   assert.equal(mixed.get(winner)!.readOnly, "other-harness");
+});
+
+test("a name spelled two ways is never switched as one: folder vs declared name, Review vs review, T3-wide and project case", () => {
+  // Same folder, two declared names: Codex would never match a "deploy" switch against "prod-deploy".
+  const claude = row("deploy");
+  const codex = row("deploy", { title: "prod-deploy", source: "~/.codex/skills/deploy", harnesses: ["codex"] });
+  const split = inheritedSkillControls(list([claude, codex]), { disabledSkills: [] }, {});
+  for (const copy of [claude, codex]) assert.deepEqual([split.get(copy)!.readOnly, split.get(copy)!.editable, split.get(copy)!.copies], ["name-mismatch", false, 2]);
+
+  // Two copies that differ only in case: T3 sends one spelling, so only the copy spelled that way is off.
+  const upper = row("Review", { source: "~/.claude/skills/Review" });
+  const lowerCopy = row("review", { source: "~/.codex/skills/review", harnesses: ["codex"] });
+  const mixed = inheritedSkillControls(list([upper, lowerCopy]), { disabledSkills: [] }, { disabledSkills: { review: true } });
+  assert.deepEqual(mixed.get(upper), { name: "Review", state: "disable", environmentOff: false, off: false, editable: false, readOnly: "name-mismatch", copies: 2, clearable: true });
+  assert.deepEqual(mixed.get(lowerCopy), { name: "review", state: "disable", environmentOff: false, off: true, editable: false, readOnly: "name-mismatch", copies: 2, clearable: true });
+
+  // The T3-wide list in another case: T3 keeps its spelling, which this copy doesn't match, so it isn't off.
+  const review = row("review");
+  const environment = inheritedSkillControls(list([review]), { disabledSkills: ["Review"] }, {}).get(review)!;
+  assert.deepEqual(environment, { name: "review", state: "inherit", environmentOff: false, off: false, editable: false, readOnly: "name-mismatch", copies: 1 });
+  // A project key in another case: shown, not reported as off, and clearable.
+  const project = inheritedSkillControls(list([review]), { disabledSkills: [] }, { disabledSkills: { Review: true } }).get(review)!;
+  assert.deepEqual(project, { name: "review", state: "disable", environmentOff: false, off: false, editable: false, readOnly: "name-mismatch", copies: 1, clearable: true });
+  // The T3-wide spelling wins the merge: a project Disable in another case still reaches a copy spelled like the list.
+  const merged = inheritedSkillControls(list([review]), { disabledSkills: ["review"] }, { disabledSkills: { REVIEW: true } }).get(review)!;
+  assert.deepEqual([merged.off, merged.environmentOff, merged.readOnly, merged.clearable], [true, true, "name-mismatch", true]);
+});
+
+test("a switch saved under a folder whose declared name later changed is shown on that folder and clears", () => {
+  const renamed = row("deploy", { title: "prod-deploy" });
+  const control = inheritedSkillControls(list([renamed]), { disabledSkills: [] }, { disabledSkills: { deploy: true } }).get(renamed)!;
+  assert.deepEqual(control, { name: "deploy", state: "disable", environmentOff: false, off: false, editable: false, readOnly: "name-mismatch", copies: 1, clearable: true });
+});
+
+test("a project key in another case is rewritten, not taken as already saved, and readback is exact", async () => {
+  const t3 = fakeT3({ disabledSkills: [], projectSettingsOverrides: { "project-a": { disabledSkills: { Review: true, other: true } } } });
+  assert.equal(await setInheritedSkillState({ call: t3.call, environmentId: "local", projectId: "project-a", name: "review", state: "disable" }), "disable");
+  assert.deepEqual(t3.settings().projectSettingsOverrides["project-a"].disabledSkills, { other: true, review: true });
+  assert.equal(t3.updates().length, 1);
+
+  // A T3 that keeps a different spelling than the one asked for is not reported as done.
+  const recasing = fakeT3({ disabledSkills: [], projectSettingsOverrides: {} });
+  const call = async (environmentId: string, tag: string, payload: any = {}) => {
+    if (tag !== "server.updateSettings") return recasing.call(environmentId, tag, payload);
+    const entry = payload.patch.projectSettingsOverrides["project-a"];
+    const disabledSkills = Object.fromEntries(Object.entries(entry.disabledSkills ?? {}).map(([key, value]) => [key.toUpperCase(), value]));
+    return recasing.call(environmentId, tag, { patch: { projectSettingsOverrides: { "project-a": { ...entry, disabledSkills } } } });
+  };
+  await assert.rejects(setInheritedSkillState({ call, environmentId: "local", projectId: "project-a", name: "review", state: "disable" }), { status: 502 });
 });
 
 const bot = (slug: string, overrides: Partial<InheritedSkillsBot> = {}): InheritedSkillsBot => ({ slug, projectId: `project-${slug}`, adopted: false, environmentId: "local", ...overrides });
@@ -322,7 +374,12 @@ function routesFor({ bots, home, call }: { bots: Bot[]; home: string; call?: (en
     await routes.handle({ method: "POST" } as any, {} as any, new URL(`http://x/api/bots/${slug}/skills/inherited`)).catch((error) => answers.push({ status: error.status ?? 500, body: { error: error.message } }));
     return answers.at(-1)!;
   };
-  return { get, post };
+  const postTo = async (slug: string, action: string, value: unknown) => {
+    body = value;
+    await routes.handle({ method: "POST" } as any, {} as any, new URL(`http://x/api/bots/${slug}/skills/${action}`)).catch((error) => answers.push({ status: error.status ?? 500, body: { error: error.message } }));
+    return answers.at(-1)!;
+  };
+  return { get, post, postTo };
 }
 
 const effectiveRow = (answer: { body: any }, slug: string, origin = "user") => answer.body.effective.skills.find((entry: any) => entry.slug === slug && entry.origin === origin);
@@ -410,6 +467,94 @@ test("Details › Skills: a shared, adopted or remote Bot, and older T3 Code, st
 
   const down = routesFor({ bots: [makeBot("alpha", alpha)], home, call: async () => { throw new Error("down"); } });
   assert.deepEqual((await down.get("alpha")).body.effective.inherited, { available: false, reason: "t3-unreachable" });
+});
+
+test("Details › Skills: one folder with two declared names shows both rows, and neither takes a whole-name switch", async () => {
+  const { home, alpha, write, makeBot } = await lab();
+  await write(home, ".claude/skills", "deploy");
+  await write(home, ".codex/skills", "deploy", "prod-deploy");
+  const t3 = fakeT3({ disabledSkills: [], projectSettingsOverrides: {} });
+  const { get, post } = routesFor({ bots: [makeBot("alpha", alpha)], home, call: t3.call });
+
+  const rows = (await get("alpha")).body.effective.skills.filter((entry: any) => entry.slug === "deploy");
+  assert.deepEqual(rows.map((entry: any) => [entry.title, entry.source, entry.harnesses, entry.t3.readOnly]), [
+    ["deploy", "~/.claude/skills/deploy", ["claude"], "name-mismatch"],
+    ["prod-deploy", "~/.codex/skills/deploy", ["codex"], "name-mismatch"],
+  ]);
+  for (const name of ["deploy", "prod-deploy"]) assert.equal((await post("alpha", { name, state: "disable" })).status, 409, name);
+  assert.equal(t3.updates().length, 0);
+});
+
+test("Details › Skills: Review and review copies stay visible and read only; a stale switch of either case clears", async () => {
+  const { home, alpha, write, makeBot } = await lab();
+  await write(home, ".codex/skills", "Review");
+  const t3 = fakeT3({ disabledSkills: [], projectSettingsOverrides: { "project-alpha": { disabledSkills: { REVIEW: true } } } });
+  const { get, post } = routesFor({ bots: [makeBot("alpha", alpha)], home, call: t3.call });
+
+  const read = await get("alpha");
+  const both = read.body.effective.skills.filter((entry: any) => entry.slug.toLowerCase() === "review");
+  assert.deepEqual(both.map((entry: any) => [entry.slug, entry.t3.readOnly, entry.t3.state, entry.t3.off, entry.t3.clearable]).sort(), [
+    ["Review", "name-mismatch", "disable", false, true],
+    ["review", "name-mismatch", "disable", false, true],
+  ]);
+  assert.equal((await post("alpha", { name: "review", state: "disable" })).status, 409);
+  assert.equal((await post("alpha", { name: "Review", state: "enable" })).status, 409);
+  const cleared = await post("alpha", { name: "review", state: "inherit" });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(t3.settings().projectSettingsOverrides["project-alpha"], {});
+  assert.equal(t3.updates().length, 1);
+});
+
+test("Details › Skills: a project switch saved in another case is clearable, then the exact spelling is written", async () => {
+  const { home, alpha, makeBot } = await lab();
+  const t3 = fakeT3({ disabledSkills: [], projectSettingsOverrides: { "project-alpha": { disabledSkills: { Review: true } } } });
+  const { get, post } = routesFor({ bots: [makeBot("alpha", alpha)], home, call: t3.call });
+
+  const stale = effectiveRow(await get("alpha"), "review").t3;
+  assert.deepEqual([stale.state, stale.off, stale.readOnly, stale.clearable], ["disable", false, "name-mismatch", true]);
+  assert.equal((await post("alpha", { name: "review", state: "inherit" })).status, 200);
+  assert.deepEqual(t3.settings().projectSettingsOverrides["project-alpha"], {});
+  const changed = await post("alpha", { name: "REVIEW", state: "disable" });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(t3.settings().projectSettingsOverrides["project-alpha"], { disabledSkills: { review: true } });
+  assert.deepEqual([effectiveRow(changed, "review").t3.off, effectiveRow(changed, "review").t3.editable], [true, true]);
+
+  // A T3-wide entry in another case can't be matched exactly: shown, never reported as off, never offered.
+  const environment = fakeT3({ disabledSkills: ["REVIEW"], projectSettingsOverrides: {} });
+  const other = routesFor({ bots: [makeBot("alpha", alpha)], home, call: environment.call });
+  const control = effectiveRow(await other.get("alpha"), "review").t3;
+  assert.deepEqual([control.environmentOff, control.off, control.readOnly, control.clearable], [false, false, "name-mismatch", undefined]);
+  assert.equal((await other.post("alpha", { name: "review", state: "disable" })).status, 409);
+  assert.equal(environment.updates().length, 0);
+});
+
+test("Details › Skills: after a skill's declared name changes, its old switch still goes back to Inherit", async () => {
+  const { home, alpha, write, makeBot } = await lab();
+  const t3 = fakeT3({ disabledSkills: [], projectSettingsOverrides: {} });
+  const { get, post } = routesFor({ bots: [makeBot("alpha", alpha)], home, call: t3.call });
+  assert.equal((await post("alpha", { name: "review", state: "disable" })).status, 200);
+
+  await write(home, ".claude/skills", "review", "code-review");
+  const row = effectiveRow(await get("alpha"), "review").t3;
+  assert.deepEqual(row, { name: "review", state: "disable", environmentOff: false, off: false, editable: false, readOnly: "name-mismatch", copies: 1, clearable: true });
+  assert.equal((await post("alpha", { name: "review", state: "disable" })).status, 409);
+  assert.equal((await post("alpha", { name: "review", state: "inherit" })).status, 200);
+  assert.deepEqual(t3.settings().projectSettingsOverrides["project-alpha"], {});
+});
+
+test("Details › Skills: adopting a skill into the Bot keeps its saved switch, now clearable only", async () => {
+  const { home, alpha, write, makeBot } = await lab();
+  await write(alpha, ".claude/skills", "house-style");
+  const t3 = fakeT3({ disabledSkills: [], projectSettingsOverrides: {} });
+  const { postTo, post } = routesFor({ bots: [makeBot("alpha", alpha)], home, call: t3.call });
+  assert.equal((await post("alpha", { name: "house-style", state: "disable" })).status, 200);
+
+  const adopted = await postTo("alpha", "adopt", { sourceFolder: ".claude/skills", slug: "house-style" });
+  assert.equal(adopted.status, 200, JSON.stringify(adopted.body));
+  assert.deepEqual(t3.settings().projectSettingsOverrides["project-alpha"], { disabledSkills: { "house-style": true } }, "nothing is cleared behind the user's back");
+  const managed = adopted.body.effective.skills.find((entry: any) => entry.slug === "house-style" && entry.enforcement === "enforced");
+  assert.deepEqual([managed.t3.readOnly, managed.t3.state, managed.t3.clearable], ["managed", "disable", true]);
+  assert.equal(t3.updates().length, 1);
 });
 
 test("the effective list itself still comes from disk only", async () => {

@@ -3,17 +3,21 @@
 //
 // T3 Code 0.1.14 and newer read `projectSettingsOverrides[projectId].disabledSkills`, a map from skill name to
 // a switch: `true` turns the skill off for that project, `false` turns back on a skill T3 turned off for every
-// project (`settings.disabledSkills`), and a missing name inherits. Names match ignoring case. When T3 starts a
-// session for the project it hands the result to the harness: Codex as `skills.config` entries
+// project (`settings.disabledSkills`), and a missing name inherits. T3 merges the two ignoring case, but hands the
+// harness one exact spelling (the T3-wide list's, else the project's): Codex as `skills.config` entries
 // (`{ name, enabled: false }`) in the thread's config layer, Claude as `skillOverrides: { name: "off" }` in its
-// flag settings, which outrank the user's and the project's settings files. A running session keeps what it
-// started with; the next one T3 starts gets the change.
+// flag settings, which outrank the user's and the project's settings files. Codex matches that spelling against
+// the declared name, Claude against the folder, both exactly, so a switch is only offered where the folder, the
+// declared name and every T3 spelling for it are the same string. A running session keeps what it started
+// with; the next one T3 starts gets the change.
 //
 // What this does not reach, so it stays read only:
 // - Claude plugin skills: Claude names them `plugin:skill`, and `skillOverrides` does not hide them.
 // - A copy only Pi or Antigravity load (`.pi/…`, `.gemini/…`, Antigravity's built-ins): T3 hands them no skill
 //   switch. A folder Codex shares with them (`.agents/skills`) is offered, switched for Codex (and Claude, when
 //   it loads a same-named copy) only: the row says Pi and Antigravity still load it (`partial`).
+// - A name spelled two ways: a folder and a declared name that differ, two copies that differ only in case, or
+//   a T3 setting saved in another case. One spelling would reach some copies and not others (`name-mismatch`).
 // - A name Threebot also manages (`.bot/skills`, shared library): its own switch already covers its copies,
 //   and a name rule would hide those too.
 // - A Bot that shares its T3 project, was adopted from an existing project, moves between machines, or lives
@@ -21,7 +25,7 @@
 // Older T3 Code has no `disabledSkills` setting: every inherited row stays read only.
 //
 // A switch saved while a name was offered stays in the project when its copies change (a managed copy, an
-// only-Pi copy or a renamed folder joins it): such a row is read only, but offers Inherit to clear it
+// only-Pi copy, a renamed folder or title joins it): such a row is read only, but offers Inherit to clear it
 // (`clearable`), so a Disable never sticks to a name Threebot no longer lets the user change.
 import type { EffectiveSkill, EffectiveSkills, Harness } from "./bot-skills-effective.mts";
 import { updateProjectSettingsEntry, type ProjectSettingsCall } from "./t3-project-settings.mts";
@@ -35,12 +39,12 @@ export type InheritedSkillReadOnly = "managed" | "managed-copy" | "plugin" | "ot
 
 /** One row's project switch, as T3 holds it for this Bot's project. */
 export type InheritedSkillControl = {
-  /** The name T3 matches, ignoring case: the skill's declared name. */
+  /** The name the switch is saved under: the skill's declared name, or its folder when a stale switch is saved there. */
   name: string;
   state: InheritedSkillState;
-  /** Turned off for every project on this machine's T3 (T3 Code's own settings). */
+  /** Turned off for every project on this machine's T3 (T3 Code's own settings), spelled exactly as this copy. */
   environmentOff: boolean;
-  /** Off for the next Claude and Codex sessions T3 starts for this Bot. */
+  /** Off for the next Claude and Codex sessions T3 starts for this Bot: T3 sends a spelling this copy matches. */
   off: boolean;
   editable: boolean;
   readOnly?: InheritedSkillReadOnly;
@@ -77,18 +81,39 @@ export function projectSkillSwitches(entry: unknown): Record<string, boolean> {
   return Object.fromEntries(Object.entries(map).filter(([name, value]) => typeof value === "boolean" && name.trim() !== ""));
 }
 
-/** This project's switch for a name, matching it the way T3 does (ignoring case). */
-export function projectSkillState(switches: Record<string, boolean>, name: string): InheritedSkillState {
-  const wanted = lower(name);
-  let state: InheritedSkillState = "inherit";
-  // T3 applies the map in key order, so the last key that matches wins.
-  for (const [key, off] of Object.entries(switches)) if (lower(key) === wanted) state = off ? "disable" : "enable";
-  return state;
+/** Match T3's mergeProjectDisabledSkills in key order. Enable removes a name, so a later
+ * Disable can change the spelling that reaches a case-sensitive runtime. */
+function mergedRules(settings: unknown, switches: Record<string, boolean>) {
+  type Rule = { spellings: Set<string>; state: InheritedSkillState; global?: string; sent?: string };
+  const rules = new Map<string, Rule>();
+  const ensure = (name: string) => {
+    const key = lower(name);
+    const rule: Rule = rules.get(key) ?? { spellings: new Set<string>(), state: "inherit" };
+    rule.spellings.add(name);
+    rules.set(key, rule);
+    return rule;
+  };
+  if (isRecord(settings) && Array.isArray(settings.disabledSkills)) {
+    for (const name of settings.disabledSkills) {
+      if (typeof name !== "string") continue;
+      const rule = ensure(name);
+      rule.global = rule.sent = name;
+    }
+  }
+  for (const [name, disabled] of Object.entries(switches)) {
+    const rule = ensure(name);
+    rule.state = disabled ? "disable" : "enable";
+    if (disabled) rule.sent ??= name;
+    else delete rule.sent;
+  }
+  return rules;
 }
 
-export function environmentSkillOff(settings: unknown, name: string): boolean {
-  const list = isRecord(settings) && Array.isArray(settings.disabledSkills) ? settings.disabledSkills : [];
-  return list.some((entry: unknown) => typeof entry === "string" && lower(entry) === lower(name));
+/** Whether the switches hold exactly this state for this spelling: one key, spelled as asked, or none for Inherit. */
+function holdsExactly(switches: Record<string, boolean>, name: string, state: InheritedSkillState): boolean {
+  const keys = Object.keys(switches).filter((key) => lower(key) === lower(name));
+  if (state === "inherit") return keys.length === 0;
+  return keys.length === 1 && keys[0] === name && switches[name] === (state === "disable");
 }
 
 /** The switches with this name set to `state`, every other name (and its case) untouched. */
@@ -99,13 +124,35 @@ export function nextProjectSkillSwitches(switches: Record<string, boolean>, name
   return next;
 }
 
-/** The name T3 would match for one copy, or why it can't be trusted to match. */
-function skillName(skill: EffectiveSkill): { name: string } | { readOnly: "name-mismatch" | "name-unsupported" } {
-  // The harnesses load a skill by its declared name, which falls back to the folder; when the two differ the
-  // folder seen here may not be the skill T3 would switch, so it isn't offered.
-  if (lower(skill.title) !== lower(skill.slug)) return { readOnly: "name-mismatch" };
-  if (!SKILL_NAME.test(skill.title)) return { readOnly: "name-unsupported" };
-  return { name: skill.title };
+/** Why one copy's name can't be trusted to match the spelling T3 sends, or null when it can. */
+function copyReadOnly(skill: EffectiveSkill): "name-mismatch" | "name-unsupported" | null {
+  // Codex matches the declared name and Claude the folder, exactly: when the two differ, even in case, one
+  // spelling can't reach both.
+  if (skill.title !== skill.slug) return "name-mismatch";
+  return SKILL_NAME.test(skill.title) ? null : "name-unsupported";
+}
+
+/** Copies T3 could take for one another (the same declared name or folder, ignoring case), one group each. */
+function nameGroups(copies: readonly EffectiveSkill[]): Map<EffectiveSkill, EffectiveSkill[]> {
+  const parent = new Map<string, string>();
+  const root = (key: string) => {
+    let node = key;
+    while (parent.has(node)) node = parent.get(node)!;
+    if (key !== node) parent.set(key, node);
+    return node;
+  };
+  for (const copy of copies) {
+    const title = root(lower(copy.title)), slug = root(lower(copy.slug));
+    if (title !== slug) parent.set(title, slug);
+  }
+  const groups = new Map<string, EffectiveSkill[]>();
+  for (const copy of copies) {
+    const key = root(lower(copy.slug));
+    const group = groups.get(key) ?? [];
+    group.push(copy);
+    groups.set(key, group);
+  }
+  return new Map(copies.map((copy) => [copy, groups.get(root(lower(copy.slug)))!]));
 }
 
 const reachedByT3 = (harness: Harness) => T3_SKILL_HARNESSES.includes(harness);
@@ -133,31 +180,32 @@ function groupPartial(copies: readonly EffectiveSkill[]): InheritedSkillControl[
 export function inheritedSkillControls(effective: EffectiveSkills, settings: unknown, entry: unknown): Map<EffectiveSkill, InheritedSkillControl> {
   const switches = projectSkillSwitches(entry);
   const all = [...effective.skills, ...effective.shadowed];
-  const groups = new Map<string, EffectiveSkill[]>();
-  for (const copy of all) {
-    if (copy.origin === "plugin") continue;
-    const named = skillName(copy);
-    const key = "name" in named ? lower(named.name) : lower(copy.slug);
-    groups.set(key, [...(groups.get(key) ?? []), copy]);
-  }
+  const groups = nameGroups(all.filter((copy) => copy.origin !== "plugin"));
+  const rules = mergedRules(settings, switches);
+  const saved = (name: string) => SKILL_NAME.test(name) && (rules.get(lower(name))?.state ?? "inherit") !== "inherit";
   const controls = new Map<EffectiveSkill, InheritedSkillControl>();
   for (const copy of all) {
-    const named = skillName(copy);
-    const name = "name" in named ? named.name : copy.title;
-    const group = copy.origin === "plugin" ? [copy] : groups.get(lower("name" in named ? named.name : copy.slug)) ?? [copy];
+    const plugin = copy.origin === "plugin";
+    const group = groups.get(copy) ?? [copy];
+    // A title renamed after a switch was saved leaves the switch under the folder name: shown there, so it clears.
+    const name = copy.title !== copy.slug && !saved(copy.title) && saved(copy.slug) ? copy.slug : copy.title;
     // A row whose name T3 could hold shows the switch saved for it, read only or not, so a stale one is visible.
-    const state = copy.origin !== "plugin" && SKILL_NAME.test(name) ? projectSkillState(switches, name) : "inherit";
-    const environmentOff = copy.origin !== "plugin" && environmentSkillOff(settings, name);
-    const readOnly: InheritedSkillReadOnly | null = copy.origin === "plugin" ? "plugin"
+    const rule = !plugin && SKILL_NAME.test(name) ? rules.get(lower(name)) : undefined;
+    const state = rule?.state ?? "inherit";
+    const exact = !plugin && copy.title === name && copy.slug === name;
+    const environmentOff = exact && rule?.global === name;
+    const off = exact && rule?.sent === name;
+    const caseConflict = group.some(member => member.title !== name || member.slug !== name)
+      || (rule && (rule.spellings.size > 1 || !rule.spellings.has(name)));
+    const readOnly: InheritedSkillReadOnly | null = plugin ? "plugin"
       : copy.enforcement === "enforced" ? "managed"
-      : "readOnly" in named ? named.readOnly
-      : groupReadOnly(group);
+      : copyReadOnly(copy) ?? groupReadOnly(group) ?? (caseConflict ? "name-mismatch" : null);
     const partial = readOnly === null ? groupPartial(group) : undefined;
     controls.set(copy, {
       name,
       state,
       environmentOff,
-      off: state === "disable" || (state === "inherit" && environmentOff),
+      off,
       editable: readOnly === null,
       ...(readOnly ? { readOnly } : {}),
       copies: group.length,
@@ -219,7 +267,8 @@ export async function setInheritedSkillState({ call, environmentId, projectId, n
       if (!settings) throw failure("T3 Code didn't answer. Try again in a moment.", 503);
       if (!supportsProjectSkillOverrides(settings)) throw failure("This T3 Code can't switch skills per project. Update T3 Code to 0.1.14 or newer.", 409);
       const switches = projectSkillSwitches(current);
-      if (projectSkillState(switches, name) === state && Object.keys(switches).filter((key) => lower(key) === lower(name)).length <= 1) return { write: false, value: state };
+      // A key saved in another case is not this switch: T3 would send that spelling, so it is rewritten.
+      if (holdsExactly(switches, name, state)) return { write: false, value: state };
       const next = nextProjectSkillSwitches(switches, name, state);
       // Every other key of the entry (MCP servers, models, other skills' switches) goes back as read.
       const entry: Record<string, any> = { ...current };
@@ -232,7 +281,7 @@ export async function setInheritedSkillState({ call, environmentId, projectId, n
   // T3 answers the saved settings; check the switch is what was asked, so a T3 that drops it isn't reported as done.
   const saved = result.saved ?? (await call(environmentId, "server.getSettings", {}).catch(() => null));
   const savedEntry = isRecord(saved?.projectSettingsOverrides) ? saved.projectSettingsOverrides[projectId] : undefined;
-  if (!isRecord(saved) || projectSkillState(projectSkillSwitches(savedEntry), name) !== state) {
+  if (!isRecord(saved) || !holdsExactly(projectSkillSwitches(savedEntry), name, state)) {
     throw failure("T3 Code didn't keep this Bot's skill setting. Update T3 Code to 0.1.14 or newer.", 502);
   }
   return state;

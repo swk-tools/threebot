@@ -756,7 +756,8 @@ export function SkillsView(props: SkillsViewProps) {
     if (!control || (skill.enforcement === "enforced" && !control.clearable && !control.environmentOff)) return null;
     const readOnly = control.readOnly ? READ_ONLY_KEYS[control.readOnly] : undefined;
     return <small className="skills-source skill-meta">
-      {control.state !== "inherit" || control.environmentOff ? <span>{t(control.off ? "bots.skills.inheritedOff" : "bots.skills.inheritedOn")}</span> : null}
+      {control.off && <span>{t("bots.skills.inheritedOff")}</span>}
+      {control.state === "enable" && control.editable && <span>{t("bots.skills.inheritedOn")}</span>}
       {control.state === "inherit" && control.environmentOff && <span>{t("bots.skills.inheritedEnvironmentOff")}</span>}
       {control.partial && <span>{t("bots.skills.inheritedScope", { reaches: harnessList(control.partial.reaches), untouched: harnessList(control.partial.untouched) })}</span>}
       {control.editable && control.copies > 1 && <span>{t("bots.skills.inheritedCopies", { count: control.copies, name: control.name })}</span>}
