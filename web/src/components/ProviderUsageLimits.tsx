@@ -14,30 +14,16 @@ import {
   subscribeUsageDashboardInvalidation,
   usageDisplayPercent,
   usageLevel,
-  type CountdownPart,
   type ParsedProviderLimit,
   type ProviderLimitGroup,
   type ResetCreditResult,
   type UsageLabFilter,
-  type UsageLevel,
 } from "../lib/usageApi";
+import { levelLabel, resetLabel } from "../lib/usageLabels";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Pill } from "./ui";
 
 export { formatCountdown };
-
-type FormatNumber = ReturnType<typeof useFormat>["formatNumber"];
-
-/** Time left in the reader's language: "2d 4h" in English, "2 T 4h" in German, "2天4小时" in Chinese. */
-function localCountdown(parts: readonly CountdownPart[], formatNumber: FormatNumber, unitDisplay: "narrow" | "long"): string {
-  return parts.map((part) => formatNumber(part.value, { style: "unit", unit: part.unit, unitDisplay })).join(" ");
-}
-
-function levelLabel(level: UsageLevel, t: TranslateFn): string | null {
-  if (level === "exhausted") return t("settings.usage.limitReached");
-  if (level === "warning") return t("settings.usage.almostUsed");
-  return null;
-}
 
 function cardTitle(card: ProviderLimitGroup, t: TranslateFn): string {
   if (card.kind === "session") return t("settings.usage.sessionLimits");
@@ -237,9 +223,7 @@ export function ProviderUsageLimits({
                         )}
                         {resetMs !== null && (
                           <span data-usage-reset="true">
-                            {resetParts.length
-                              ? t("settings.usage.resetsIn", { time: localCountdown(resetParts, formatNumber, "narrow") })
-                              : t("settings.usage.resetsSoon")}
+                            {resetLabel(resetParts, formatNumber, t)}
                           </span>
                         )}
                       </span>
@@ -337,9 +321,7 @@ export function ProviderUsageLimits({
                       </div>
                       {row.resetsAt && (
                         <div className="usage-reset" title={formatDate(row.resetsAt, { dateStyle: "medium", timeStyle: "short" })}>
-                          {reset
-                            ? t("settings.usage.resetsIn", { time: localCountdown([reset], formatNumber, "long") })
-                            : t("settings.usage.resetsSoon")}
+                          {resetLabel(reset, formatNumber, t)}
                         </div>
                       )}
                     </div>

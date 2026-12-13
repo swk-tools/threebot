@@ -823,3 +823,64 @@ test("compact quota rows in English say 99% used · Almost used, and 100% used �
   assert.deepEqual([...stats("claude-work:weekly").children].map((c) => c.textContent), ["100% used", "Limit reached", "Resets in 2d 4h"]);
   assert.deepEqual([...stats("claude-work-2:weekly").children].map((c) => c.textContent), ["40% used", "Resets in 5d 0h"]);
 });
+
+test("the Usage chart header matches quota rows: 99.9% reads 99% · Almost used, 100% reads Limit reached, in English and Spanish with local dates", async () => {
+  resetT3Features();
+  const payload = buildUsageDashboard({
+    rows: [
+      { day: "2026-12-09", bot: "scout", source: "you", model: "claude-opus-5-5", input: 100_000, cached: 0, cacheWrite: 0, output: 20_000, turns: 3 },
+      { day: "2026-12-10", bot: "chief", source: "routine", model: "gpt-6.1-sol", input: 80_000, cached: 0, cacheWrite: 0, output: 20_000, turns: 2 },
+    ],
+    providerUsageLimits: {
+      providers: [
+        { instanceId: "claude-main", driver: "claudeAgent", displayName: "Claude", enabled: true, usageLimits: { windows: [{ id: "weekly", label: "Weekly", usedPercent: 99.9, resetsAt: "2026-12-15T00:00:00Z" }] } },
+        { instanceId: "codex-main", driver: "codex", displayName: "Codex", enabled: true, usageLimits: { windows: [{ id: "weekly", label: "Weekly", usedPercent: 100, resetsAt: "2026-12-16T00:00:00Z" }] } },
+      ],
+    },
+    accounts: [{ account: "Claude Max · trabajo", input: 400_000, cached: 0, cacheWrite: 0, output: 20_000, costUsd: 1, unpricedRecords: 0 }],
+    accountsAvailable: true,
+    timeZone: "UTC",
+    now: NOW,
+  });
+  const fetchDashboard = async () => payload;
+  const text = (sel: string) => host.querySelector(sel)?.textContent?.trim() ?? "";
+  const render = async (locale: "en" | "es") => {
+    const panel = h(UsagePanel, { fetchDashboard, now: () => NOW });
+    await act(async () => {
+      root.render(locale === "en" ? panel : h(I18nProvider, { initialLocale: "es", persist: false, syncDocument: false, loaders: { es: async () => esCatalog } }, panel));
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+  };
+
+  const expectations = {
+    en: { near: "Almost used", full: "Limit reached", subtitle: /^of your weekly limit · Dec 8 – Dec 15$/, reset: "Resets Dec 15", range: "7 days", accounts: /\(Dec 5 – Dec 11\)/ },
+    es: { near: "Casi agotado", full: "Límite alcanzado", subtitle: /^de tu límite semanal · 8 dic – 15 dic$/, reset: "Se reinicia el 15 dic", range: "7 días", accounts: /\(5 dic – 11 dic\)/ },
+  } as const;
+  for (const locale of ["en", "es"] as const) {
+    const want = expectations[locale];
+    await render(locale);
+    assert.equal(text('[data-lab-tab="anthropic"] .tabular-nums'), "99%", `${locale}: 99.9% tab never reads 100%`);
+    assert.equal(text('[data-lab-tab="openai"] .tabular-nums'), "100%");
+
+    await click(host.querySelector('[data-lab-tab="anthropic"]'));
+    assert.equal(text('[data-usage-hero="true"]'), "99%");
+    assert.equal(text('[data-usage-warning="true"]'), want.near);
+    assert.equal(host.querySelector('[data-usage-warning="true"]')?.getAttribute("data-usage-level"), "warning");
+    assert.match(text('[data-usage-subtitle="true"]'), want.subtitle);
+    assert.equal(text('[data-usage-reset-pill="true"]'), want.reset);
+    if (locale === "es") assert.match(host.querySelector('[data-usage-reset-pill="true"]')?.getAttribute("title") ?? "", /^Se reinicia/);
+    assert.equal(text('[data-usage-range="7"]'), want.range);
+
+    await click(host.querySelector('[data-lab-tab="openai"]'));
+    assert.equal(text('[data-usage-hero="true"]'), "100%");
+    assert.equal(text('[data-usage-warning="true"]'), want.full);
+    assert.equal(host.querySelector('[data-usage-warning="true"]')?.getAttribute("data-usage-level"), "exhausted");
+
+    assert.match(text('[data-usage-accounts="ready"]'), want.accounts);
+    assert.ok(text('[data-usage-accounts="ready"]').includes("Claude Max · trabajo"), "account names stay as provided");
+    if (locale === "es") {
+      assert.equal(host.querySelector("section[data-usage-dashboard]")?.getAttribute("aria-label"), "Panel de uso");
+      assert.doesNotMatch(host.querySelector("section[data-usage-dashboard]")?.textContent ?? "", /Almost used|Limit reached|of your weekly|Resets|\bdays\b|\bDec\b| in · /);
+    }
+  }
+});

@@ -11,14 +11,16 @@ import {
   type UsageDashboardResponse,
   type UsageLabFilter,
 } from "../lib/usageApi";
-import { useT } from "../i18n";
+import { useFormat, useT } from "../i18n";
 import { ProviderUsageLimits } from "./ProviderUsageLimits";
-import { formatShortDay, UsageDashboardCard } from "./UsageDashboardCard";
+import { usageDay } from "../lib/usageLabels";
+import { UsageDashboardCard } from "./UsageDashboardCard";
 import { Spinner } from "./ui";
 
 /** T3's totals for every transcript on the computer, per account, so Bot use can be read against all use. */
 function AccountTotals({ accounts }: { accounts: UsageAccountsSummary }) {
   const t = useT();
+  const { locale } = useFormat();
   if (!accounts.available) {
     return (
       <p role="status" data-usage-accounts="unavailable" className="usage-empty">
@@ -29,7 +31,9 @@ function AccountTotals({ accounts }: { accounts: UsageAccountsSummary }) {
   const rows = [...accounts.accounts].sort((a: UsageAccount, b: UsageAccount) => totalUsageTokens(b) - totalUsageTokens(a));
   const all = accounts.totalTokens;
   const unpriced = accounts.unpricedRecords;
-  const rangeLabel = accounts.since && accounts.until ? ` (${formatShortDay(accounts.since)} – ${formatShortDay(accounts.until)})` : "";
+  const rangeLabel = accounts.since && accounts.until
+    ? ` (${t("settings.usage.dateRange", { from: usageDay(accounts.since, locale), to: usageDay(accounts.until, locale) })})`
+    : "";
   return (
     <section className="usage-card" data-usage-accounts="ready">
       {!rows.length ? (

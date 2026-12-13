@@ -1,5 +1,5 @@
 import {
-  parseProviderUsageLimits, totalInputTokens,
+  parseProviderUsageLimits, totalInputTokens, usageDisplayPercent,
   type ParsedProviderLimit, type UsageDashboardResponse, type UsageLabFilter, type UsageRow,
 } from "../../../shared/usage.mts";
 import { apiRequest } from "./api";
@@ -15,7 +15,7 @@ export function parseProviderUsage(value: unknown): ParsedProviderLimit[] {
 
 export function peakUsage(providers: readonly ParsedProviderLimit[]): number | null {
   const percents = providers.flatMap(p => p.unavailable ? [] : p.windows.map(window => window.usedPercent));
-  return percents.length ? Math.round(Math.max(...percents)) : null;
+  return percents.length ? usageDisplayPercent(Math.max(...percents)) : null;
 }
 
 export type BotUsage = { since: string; until: string; timeZone: string; ledgerSince: string; days: string[]; rows: UsageRow[] };
