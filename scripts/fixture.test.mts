@@ -317,7 +317,7 @@ test('interactions use exact paired messages and runtime cards through the real 
   const request = (projection: Json, id: string) => projection.runtimeRequests.find((request: Json) => request.id === id);
   const item = (projection: Json, id: string) => projection.turnItems.find((item: Json) => item.id === id || item.requestId === id);
   const disconnect = () => { for (const stream of streams.splice(0)) stream.cancel(); rpc?.close(); };
-  const pid = fixture.gatewayPid;
+  const firstGateway = fixture.gatewayProcess;
   const t3Port = fixture.t3Port;
   try {
     const watched = await connect();
@@ -496,8 +496,11 @@ test('interactions use exact paired messages and runtime cards through the real 
     assert.ok(!dismissed.turnItems.some((item: Json) => item.messageId === `async-answer:${INTERACTION_IDS.multi}`), 'dismissal does not send a synthetic answer');
   } finally { disconnect(); await fixture.close(); }
   await assert.rejects(access(fixture.root), { code: 'ENOENT' });
-  assert.throws(() => process.kill(pid!, 0), { code: 'ESRCH' });
-  assert.throws(() => process.kill(fixture.gatewayPid!, 0), { code: 'ESRCH' });
+  // A busy system can reuse an exited gateway's numeric PID during reset.
+  assert.notEqual(fixture.gatewayProcess, firstGateway);
+  for (const gateway of [firstGateway, fixture.gatewayProcess]) {
+    assert.ok(gateway.exitCode !== null || gateway.signalCode !== null, 'the gateway child exited');
+  }
   await assert.rejects(fetch(fixture.url, { signal: AbortSignal.timeout(1000) }));
   await assert.rejects(fetch(`http://127.0.0.1:${t3Port}/api/projects`, { signal: AbortSignal.timeout(1000) }));
 });
@@ -571,9 +574,10 @@ test('Executor scenario drives real gateway account completion, restart/reset an
       assert.ok(projection.turnItems.at(-1).text.includes(`${executorUrl}/org/fixture/connections/con_fixture_seed`));
       watched.stream.cancel();
     } finally { rpc.close(); }
-    const previousPid = fixture.gatewayPid;
+    const previousGateway = fixture.gatewayProcess;
     await fixture.restart();
-    assert.notEqual(fixture.gatewayPid, previousPid);
+    assert.notEqual(fixture.gatewayProcess, previousGateway);
+    assert.ok(previousGateway.exitCode !== null || previousGateway.signalCode !== null);
     assert.equal(fixture.executorUrl, executorUrl);
     assert.equal((await fixture.request(`/api/executor/apps/${app}`)).body.app.status, 'connected');
     assert.equal((await fixture.request('/api/executor')).body.connections.length, 4);
