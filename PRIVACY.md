@@ -72,7 +72,9 @@ Threebot contacts Petdex only from your browser, and only while you use the Petd
 
 ## Optional gateway delivery for reviewed drafts
 
-By default, approving an email or SMS draft opens a prepared message on your device. You send it from your email or messaging app. With [gateway delivery](docs/self-hosting.md#optional-gateway-delivery-for-reviewed-drafts) enabled, approval sends the reviewed recipient details and content to Resend for email or Twilio for SMS. The gateway reads credentials from its environment. Drafts and receipts do not contain those credentials.
+The gateway saves reviewed messages, recipient details, the sender shown on the review screen and any delivery receipts in `threebot.db`. The [draft limits](docs/self-hosting.md#optional-gateway-delivery-for-reviewed-drafts) apply per conversation. Backups of this database include that content.
+
+By default, you open a prepared email or SMS in your device’s mail or messaging app and send it there. If you enable gateway delivery, choosing **Send** shares the sender, recipient details and message with Resend for email or Twilio for SMS. The gateway reads API credentials from its environment. Those credentials stay out of drafts, receipts and the browser.
 
 ## The threebot.dev website
 
