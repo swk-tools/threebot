@@ -99,7 +99,29 @@ test('the conversation title toggles Details and its actions menu retains comput
   }
   await act(async () => items.find(item => item.textContent.trim() === 'Open computer')!.click());
   assert.deepEqual(useApp.getState().dialog, { kind: 'computer', slug: alpha.slug });
-  useApp.setState({ dialog: null });
+  await act(async () => useApp.setState({ dialog: null }));
+});
+
+test('a browser screenshot opens the live Computer without losing the original image or chat position', async () => {
+  const id = alpha.mainThreadId;
+  const item = { ...message('screen', 2), type: 'dynamic_tool', toolName: 'preview_screenshot', outputImages: [{ type: 'image' }] };
+  data[id].items.screen = item;
+  const original = t3.call;
+  t3.call = async (method, ...rest) => method === 'assets.createUrl' ? { relativeUrl: '/images/screen.jpg' } : original(method, ...rest);
+  useApp.setState({dialog: null, threadData: data});
+  await render();
+  await readAt(270);
+  const before = position();
+  const liveButton = () => [...host.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open computer');
+  assert.ok(host.querySelector('img[src$="/images/screen.jpg"]'));
+  assert.ok(liveButton());
+  await act(async () => liveButton().click());
+  assert.deepEqual(useApp.getState().dialog, { kind: 'computer', slug: alpha.slug });
+  await act(async () => useApp.setState({dialog: null}));
+  assert.deepEqual(position(), before);
+  await act(async () => useApp.setState({ threadData: { ...data, [id]: { ...data[id], stale: true } } }));
+  assert.ok(!liveButton(), 'a saved copy cannot open a live page');
+  assert.ok(host.querySelector('img[src$="/images/screen.jpg"]'));
 });
 
 test('opening a large child bounds rendered history and earlier messages remain reachable', async () => {
