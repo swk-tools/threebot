@@ -83,6 +83,48 @@ Connect apps in **Settings → Apps**: pick one in Browse (Notion, GitHub, Linea
 
 [Executor](https://executor.sh) is a Labs feature for people who already run it. Set the `EXECUTOR_*` values in `.env` (self-hosted or cloud), then switch on **Settings → Labs → Executor connected apps**. Bots then also reach your apps through Executor, which holds those credentials. An install that had Executor configured before it moved to Labs keeps it on.
 
+## Optional gateway delivery for reviewed drafts
+
+From any chat message's **Send to…** menu—or when a Bot proposes a draft through the `threebot_propose_message` tool—you can review and edit a plain-text message before sending it to another Bot, an email address, or an SMS number.
+
+### External fallback (default)
+
+Email and SMS need no gateway credentials by default. When no provider is configured for that channel, approving a draft (**Prepare draft**) moves it to **Ready to open** and builds an escaped `mailto:` or `sms:` link for your device's Mail or Messages app. You finish sending in that app; Threebot cannot confirm delivery and never marks an external handoff as sent.
+
+### Optional provider environment variables
+
+To let the Threebot gateway submit approved email or SMS drafts directly, set the variables below in `~/.threebot/.env` (or `.env` in a source checkout) and restart the gateway:
+
+| Channel | Required variables | Notes |
+|---|---|---|
+| Email ([Resend](https://resend.com)) | `THREEBOT_RESEND_API_KEY`, `THREEBOT_MAIL_FROM` | Both variables must be set. Uses `POST https://api.resend.com/emails` with a per-revision `Idempotency-Key` header. |
+| SMS ([Twilio](https://www.twilio.com)) | `THREEBOT_TWILIO_ACCOUNT_SID`, `THREEBOT_TWILIO_AUTH_TOKEN`, `THREEBOT_SMS_FROM` | All three must be set; `THREEBOT_TWILIO_ACCOUNT_SID` must match `AC` followed by 32 hex characters. Uses Twilio's Messages API (`Messages.json`). |
+
+Credentials and sender identities stay in the gateway process environment. They are never sent to the browser, stored in the Vault, or supplied by a Bot.
+
+### Reviewed revisions and approval rules
+
+- **Exact revision bound:** Every save increments the draft's revision in `threebot.db` and syncs across your open devices. Editing and approving are separate steps—an approval never accepts replacement text in the same request.
+- **Change detection:** If the draft is edited on another device, the destination Bot's name, thread, or machine changes, or the gateway's configured sender changes, approval is blocked until you review the latest version.
+- **Single claim and decline:** The gateway claims a send atomically before network I/O so concurrent clicks across devices dispatch at most once. Declining sends nothing.
+- **Bots cannot send drafts:** `threebot_propose_message` lets a Bot create a draft in its own main conversation only; editing, approving, and declining belong solely to the owner.
+
+### Provider acceptance vs actual delivery
+
+- **Accepted by provider:** For Resend and Twilio, a recorded receipt ID (Resend message `id` or Twilio `sid`) proves only that the provider API accepted the request—not that the email reached an inbox or the SMS reached a handset. Bounces, spam filtering, and carrier blocks happen downstream.
+- **Send failed:** Clear provider rejections (such as HTTP `400`, `401`, `403`, `404`, `413`, `422`, `429`, or a Twilio `failed`/`undelivered` reply) mark the draft failed. You must edit and review it again before trying to send.
+- **Delivery unconfirmed:** Network errors, timeouts (25 seconds; redirects are refused), `5xx` responses, missing or malformed receipt IDs, or a gateway restart while sending (after 2 minutes) mark the draft **Delivery unconfirmed**. Ambiguous sends are never retried automatically; check the destination before creating a new copy. An unconfirmed handoff to another Bot is the exception: after you check, **Try again** reuses the same command ID, so T3 does not deliver a second copy. Unconfirmed email and SMS cannot be sent again.
+
+### Limitations
+
+- Plain text only, up to **16,000 characters**; no HTML email, rich formatting, or file attachments.
+- Email supports comma-separated `To` and optional `Cc` up to **20 recipients total** (no `Bcc` field).
+- SMS supports **one E.164 international phone number** per draft (`+` followed by 7–15 digits); no group SMS or MMS.
+- Bot drafts target a visible Bot's **main conversation** (not a Room, side chat, or the same conversation).
+- Up to **12 open pending drafts** per conversation (50 completed/historical drafts retained).
+- No provider delivery webhooks or status polling, no unattended forwarding, and no offline draft editing or approval.
+- Provider environment settings apply gateway-wide and take effect after a gateway restart.
+
 ## Back up
 
 Back up `THREEBOT_HOME`. It holds your Bots, memory and the encrypted Vault. `vault.enc` is useless without `.vault-key`, so keep the key somewhere separate and safe.

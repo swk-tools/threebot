@@ -80,6 +80,7 @@ threebot service restart
 - Confirm T3 Code is running (`t3 status` or `curl http://127.0.0.1:3773/.well-known/t3/environment`).
 - If T3 listens on a custom port, set `T3_URL=http://127.0.0.1:<port>` in `~/.threebot/.env` and restart.
 - If no models appear in Bot creation, sign into at least one provider (Claude, Codex, Antigravity, Grok Build, OpenCode, Pi, or Ollama) in T3 Code and reload.
+- **Provider sign-in on T3 Code 0.1.15+ vs older versions:** **Add provider** (in first-run setup and the model picker) uses T3 Code's instance-based `provider.auth.*` flow when available—including credentials forms, interactive terminal replies, device codes, browser OAuth consent/callback, and switching advertised methods—even if `provider.install.list` is absent. If a specific provider does not advertise in-app sign-in (or on older T3 Code without `provider.auth.*`), Threebot displays the manual CLI command to run on the host machine. On linked remote machines, sign in on that machine directly.
 
 ---
 
@@ -246,3 +247,11 @@ Every release install lives under `~/.threebot/runtime/versions/<version>`, with
   threebot update --check          # check without installing
   ```
 - **GitHub API rate limit (HTTP 403/429):** Threebot sends conditional `ETag` requests to stay within GitHub's anonymous rate limit. If a shared IP exhausts the quota, wait until the reported reset time or install from a release mirror via `THREEBOT_RELEASE_BASE_URL`.
+
+---
+
+## 10. Reviewed Drafts & Optional Gateway Email/SMS Delivery
+
+- **Email/SMS draft opens Mail or Messages instead of sending directly:** Expected when optional gateway delivery env vars are not set. Configure `THREEBOT_RESEND_API_KEY` + `THREEBOT_MAIL_FROM` (Resend) or `THREEBOT_TWILIO_ACCOUNT_SID` (`AC` + 32 hex chars) + `THREEBOT_TWILIO_AUTH_TOKEN` + `THREEBOT_SMS_FROM` (Twilio) in `~/.threebot/.env` and restart the gateway. See [Self-hosting](self-hosting.md#optional-gateway-delivery-for-reviewed-drafts).
+- **"The draft or its destination changed. Review it again."** The draft was edited on another device, the destination Bot's name/thread/machine changed, or the gateway's configured sender changed since the draft was saved. Open **Review latest** and confirm before sending.
+- **"Send failed" vs "Delivery unconfirmed":** **Send failed** means the provider rejected the request (verify your API key/token, sender address/number, and recipient format, then edit and review again). **Delivery unconfirmed** means the response timed out, returned `5xx`, omitted a receipt ID, or was interrupted by a gateway restart—Threebot never retries ambiguous sends automatically, so check your Resend/Twilio dashboard or recipient before sending another copy. For an unconfirmed handoff to another Bot, **Try again** reuses the same command ID, so T3 does not deliver a second copy; unconfirmed email and SMS cannot be sent again.

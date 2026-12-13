@@ -19,7 +19,7 @@ When T3 Code supports project-scoped MCP settings (`projectSettingsOverrides[pro
 | Pi | `.pi/mcp.json` (project), after project trust | Automatic, written by the gateway |
 | Antigravity | T3's Antigravity profile `mcp_config.json` (host), through the stdio bridge | Automatic, written by the gateway |
 
-All harnesses receive the `bot` server — Vault (`vault_*`), Memory (`memory_search`), Routine Progress (`routine_progress_*`), Local Docs (`threebot_docs`), and Projects (`projects_*` when enabled) — plus `executor` when configured. Memory editing itself needs no MCP tools: the Bot edits its Markdown files, and the snapshot in `AGENTS.md` works in every harness.
+All harnesses receive the `bot` server — Vault (`vault_*`), Memory (`memory_search`), Routine Progress (`routine_progress_*`), Local Docs (`threebot_docs`), Reviewed Drafts (`threebot_propose_message`), and Projects (`projects_*` when enabled) — plus `executor` when configured. Memory editing itself needs no MCP tools: the Bot edits its Markdown files, and the snapshot in `AGENTS.md` works in every harness.
 
 Global provider files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.codex/config.toml`) are not mutated by default; see [SANDBOX.md](SANDBOX.md) for workspace-scoped defaults and `THREEBOT_ALLOW_GLOBAL_CONFIG=1`.
 

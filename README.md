@@ -125,6 +125,12 @@ Full side-by-sides: [vs Grok Bot](https://threebot.dev/vs/grok-bot/) · [vs Open
 
 Everything stays a normal T3 thread, so you can open any of it in T3 Code at any time.
 
+**[What’s new in v0.1.54](release-notes/v0.1.54.md)**
+
+Tap a Bot’s activity to see its recent steps. Use **Send to…** to review a message before passing it to another Bot, email or SMS. [Gateway delivery](docs/self-hosting.md#optional-gateway-delivery-for-reviewed-drafts) is optional. Model pickers now show which account you’re using and its remaining quota when available.
+
+Try the [Android](docs/mobile-android.md) and [iPhone](docs/mobile-ios.md) companions in beta. Keep the installed web app for push notifications.
+
 **New in v0.1.42–v0.1.43**
 
 - **Unified Settings → Apps.** One screen with Connected and Browse tabs replaces the separate MCP servers, MCP Store, and Executor apps views, with hosted and local apps deduplicated (#295), inside one Settings layout shared by desktop and phone (#296).
@@ -165,6 +171,6 @@ Active MIT open-source project. Threebot can install T3 Code automatically or us
 
 Threebot stands on [T3 Code](https://t3.codes) ([GitHub](https://github.com/pingdotgg/t3code)), made by T3 Tools Inc. and [its contributors](https://github.com/pingdotgg/t3code/graphs/contributors). The threads, subagents, scheduled tasks, browser, secure requests, MCP Gateway, and visualizations protocol are all theirs. Thank you.
 
-Connected apps use T3 Code's MCP servers, [`swk-tools/threebot-catalog`](https://github.com/swk-tools/threebot-catalog), and optionally [Executor](https://executor.sh). The type is [Rubik](https://fonts.google.com/specimen/Rubik). The launch film [At Home](https://threebot.dev/#film) by Jaime Nistal features [“Out of My Mind” by Ye](https://www.youtube.com/watch?v=mimgWuGJKqE). The full list, including every open source library, is in [NOTICE](NOTICE).
+Connected apps use T3 Code's MCP servers, [`swk-tools/threebot-catalog`](https://github.com/swk-tools/threebot-catalog), and optionally [Executor](https://executor.sh). Cross-client bot chat, account-picker, and companion UX also draws design inspiration from [`tarunravi/t4code`](https://github.com/tarunravi/t4code). The type is [Rubik](https://fonts.google.com/specimen/Rubik). The launch film [At Home](https://threebot.dev/#film) by Jaime Nistal features [“Out of My Mind” by Ye](https://www.youtube.com/watch?v=mimgWuGJKqE). The full list, including every open source library, is in [NOTICE](NOTICE).
 
-Threebot is an independent project, not affiliated with or endorsed by T3 Tools Inc. MIT licensed; see [LICENSE](LICENSE).
+Threebot is an independent project, not affiliated with or endorsed by T3 Tools Inc. or any project cited as inspiration. MIT licensed; see [LICENSE](LICENSE).

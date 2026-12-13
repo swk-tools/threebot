@@ -69,3 +69,7 @@ Icons T3 Code finds itself come from T3 Code, which asks the MCP server it alrea
 ## Petdex avatars
 
 Threebot contacts Petdex only from your browser, and only while you use the Petdex tab of the avatar editor. Opening that tab downloads Petdex's pet list from `https://petdex.dev/api/manifest` (about 2 MB, once per page load) so you can search it; picking a pet downloads that one pet's sprite sheet from `assets.petdex.dev`. Both downloads carry no cookies and no referrer. The Threebot gateway never contacts Petdex: it stores a small copy of the picked pet with the Bot, so showing the avatar later never contacts Petdex again.
+
+## Optional gateway delivery for reviewed drafts
+
+By default, Threebot never contacts an email or SMS service: approving an email or SMS draft only prepares a local `mailto:` or `sms:` link on your device. If you explicitly configure optional Resend (`THREEBOT_RESEND_API_KEY`, `THREEBOT_MAIL_FROM`) or Twilio (`THREEBOT_TWILIO_ACCOUNT_SID`, `THREEBOT_TWILIO_AUTH_TOKEN`, `THREEBOT_SMS_FROM`) environment variables on your gateway and approve a draft, the gateway sends that single reviewed message to `api.resend.com` or `api.twilio.com`. Credentials remain in the gateway environment and are never sent to the browser or to Bots. See [docs/self-hosting.md](docs/self-hosting.md#optional-gateway-delivery-for-reviewed-drafts).
