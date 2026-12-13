@@ -487,6 +487,13 @@ test("disk origins share one searchable list with the existing controls, and onl
   assert.match(text(), /1 managed copy removed\./);
 });
 
+const selectState = async (control: HTMLSelectElement, value: string) => {
+  await act(async () => {
+    control.value = value;
+    control.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+};
+
 test("an inherited Claude or Codex skill gets Inherit / Enable / Disable only where the gateway verified it, and other rows say why not", async () => {
   const control = (name, extra = {}) => ({ name, state: "inherit", environmentOff: false, off: false, editable: true, copies: 1, ...extra });
   const effective = (reviewState = "inherit") => ({
@@ -514,10 +521,12 @@ test("an inherited Claude or Codex skill gets Inherit / Enable / Disable only wh
   await openSkills();
   assert.match(text(), /Enable lifts a T3-wide block for this Bot\./);
   assert.match(text(), /Provider settings still apply\./);
-  const group = (slug) => host.querySelector(`li[data-skill-row="effective:user:${slug}"] [role="radiogroup"]`);
+  const group = (slug) => host.querySelector(`li[data-skill-row="effective:user:${slug}"] select`);
   const review = group("review");
   assert.equal(review?.getAttribute("aria-label"), "Setting for review in this Bot");
-  assert.deepEqual([...review.querySelectorAll('[role="radio"]')].map((item) => [item.textContent, item.getAttribute("aria-checked")]), [["Inherit", "true"], ["Enable", "false"], ["Disable", "false"]]);
+  assert.deepEqual([...review.options].map(item => [item.textContent, item.selected]), [["Inherit", true], ["Enable", false], ["Disable", false]]);
+  assert.doesNotMatch(review.closest("li").textContent, /Read only/);
+  assert.doesNotMatch(text(), /Switches control only this Bot/);
   assert.match(host.querySelector('li[data-skill-row="effective:user:review"]')?.textContent ?? "", /Covers all 2 copies named review/);
   // A T3-wide disable shows through Inherit, and Enable is how this Bot turns it back on.
   assert.match(host.querySelector('li[data-skill-row="effective:user:notes"]')?.textContent ?? "", /Off in T3 Code for every project/);
@@ -528,15 +537,15 @@ test("an inherited Claude or Codex skill gets Inherit / Enable / Disable only wh
   // Read only rows: no control, and a reason.
   assert.equal(group("pionly"), null);
   assert.match(host.querySelector('li[data-skill-row="effective:user:pionly"]')?.textContent ?? "", /Only Pi or Antigravity load a copy of pionly/);
-  assert.equal(host.querySelector('li[data-skill-row="effective:plugin:plugged"] [role="radiogroup"]'), null);
+  assert.equal(host.querySelector('li[data-skill-row="effective:plugin:plugged"] select'), null);
   assert.match(text(), /Claude plugin skills can't be switched for one Bot/);
   // The managed copy keeps its own switch and gets no second control.
-  assert.equal(host.querySelector('li[data-skill-row="canonical:demo"] [role="radiogroup"]'), null);
+  assert.equal(host.querySelector('li[data-skill-row="canonical:demo"] select'), null);
   assert.ok(host.querySelector('li[data-skill-row="canonical:demo"] [role="switch"]'));
 
-  await click([...review.querySelectorAll('[role="radio"]')].find((item) => item.textContent === "Disable")); await settle();
+  await selectState(review, "disable"); await settle();
   assert.deepEqual(sent, { name: "review", state: "disable" });
-  assert.equal([...group("review").querySelectorAll('[role="radio"]')].find((item) => item.getAttribute("aria-checked") === "true")?.textContent, "Disable");
+  assert.equal(group("review").value, "disable");
   assert.match(host.querySelector('li[data-skill-row="effective:user:review"]')?.textContent ?? "", /Off for new Claude and Codex sessions/);
   assert.match(text(), /Saved for review\. The next session T3 starts for this Bot uses it\./);
 });
@@ -554,9 +563,9 @@ test("switching Bots during an inherited change releases the controls and ignore
   let resolveSave: (response: Response) => void;
   const save = new Promise<Response>(resolve => { resolveSave = resolve; });
   reply = url => url === "/api/bots/alpha/skills/inherited" ? save : answerFor(url.split("/")[3]);
-  const disable = () => [...host.querySelectorAll('[role="radio"]')].find(item => item.textContent === "Disable");
+  const disable = () => host.querySelector("li[data-skill-row] select");
   await render(view("alpha")); await settle();
-  await click(disable());
+  await selectState(disable(), "disable");
   assert.equal(disable()?.disabled, true);
   await render(view("beta")); await settle();
   assert.equal(disable()?.disabled, false);
@@ -593,15 +602,17 @@ test("a stale project setting on a now read-only name offers Inherit alone, on t
   const managed = host.querySelector('li[data-skill-row="canonical:demo"]');
   assert.ok(managed?.querySelector('[role="switch"]'), "the Managed switch stays");
   assert.match(managed?.textContent ?? "", /This Bot's T3 project still has a setting for demo\. Choose Inherit to clear it\./);
-  const radios = [...(managed?.querySelectorAll('[role="radio"]') ?? [])];
-  assert.deepEqual(radios.map((item) => [item.textContent, item.disabled]), [["Inherit", false], ["Enable", true], ["Disable", true]]);
+  assert.equal(managed.querySelector("select"), null, "can't set another override");
+  const reset = managed.querySelector('button[aria-label^="Inherit"]');
+  assert.equal(reset?.textContent, "Inherit");
+  assert.equal(reset.disabled, false);
   assert.match(host.querySelector('li[data-skill-row="effective:user:demo"]')?.textContent ?? "", /Threebot also manages a copy named demo/);
 
-  await click(radios[0]); await settle();
+  await click(reset); await settle();
   assert.deepEqual(sent, { name: "demo", state: "inherit" });
-  assert.equal(host.querySelector('li[data-skill-row="canonical:demo"] [role="radiogroup"]'), null, "nothing left to clear");
+  assert.equal(host.querySelector('li[data-skill-row="canonical:demo"] button[aria-label^="Inherit"]'), null, "nothing left to clear");
   assert.match(host.querySelector('li[data-skill-row="canonical:demo"]')?.textContent ?? "", /Off in T3 Code for every project/, "a managed file can still be suppressed by T3");
-  assert.equal(host.querySelector('[role="radiogroup"]'), null);
+  assert.equal(host.querySelector('li[data-skill-row] select'), null);
 });
 
 test("older T3 Code or a project shared with another Bot leaves inherited skills read only, with the reason", async () => {
@@ -614,6 +625,6 @@ test("older T3 Code or a project shared with another Bot leaves inherited skills
       : new Response("{}", { status: 404 });
     await openFresh();
     assert.match(text(), note);
-    assert.equal(host.querySelector('[role="radiogroup"]'), null);
+    assert.equal(host.querySelector('li[data-skill-row] select'), null);
   }
 });

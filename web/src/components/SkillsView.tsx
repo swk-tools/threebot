@@ -746,7 +746,7 @@ export function SkillsView(props: SkillsViewProps) {
     <span>{t(ORIGIN_LABEL_KEYS[skill.origin])}</span>
     {skill.origin !== "shared" && <span className="skills-destination">{skill.source}</span>}
     <span>{skill.harnesses.map((harness) => EFFECTIVE_HARNESS_NAMES[harness]).join(", ")}</span>
-    <span>{t(skill.enforcement === "enforced" ? "bots.skills.loadEnforced" : "bots.skills.loadSuggested")}</span>
+    {!skill.t3?.editable && <span>{t(skill.enforcement === "enforced" ? "bots.skills.loadEnforced" : "bots.skills.loadSuggested")}</span>}
     {skill.disabled && <span>{t("bots.skills.disabled")}</span>}
   </>;
   /** What the Bot's T3 project setting does to an inherited row, and why it can't be changed when it can't. */
@@ -770,14 +770,16 @@ export function SkillsView(props: SkillsViewProps) {
     const control = skill.t3;
     if (!control?.editable && !control?.clearable) return null;
     const busy = inheriting?.key === `inherited:${control.name.toLowerCase()}`;
-    return <div role="radiogroup" aria-label={t("bots.skills.inheritedFor", { title: skill.title })} aria-busy={busy || undefined}
-      className="flex shrink-0 gap-1 rounded-full bg-card p-1 text-[13px]">
-      {INHERITED_SKILL_STATES.map((state) => <button key={state} type="button" role="radio" aria-checked={control.state === state}
-        disabled={anyBusy || (!control.editable && state !== "inherit")} onClick={() => void setInherited(skill, state)}
-        className={`h-8 max-sm:min-h-11 rounded-full px-3 ${control.state === state ? "bg-elevated shadow-sm" : "text-muted"}`}>
-        {busy && control.state === state ? <Spinner /> : null}{t(INHERITED_STATE_KEYS[state])}
-      </button>)}
-    </div>;
+    const label = t("bots.skills.inheritedFor", { title: skill.title });
+    if (!control.editable) return <Pill variant="soft" className="min-h-11" disabled={anyBusy}
+      aria-label={`${t("bots.skills.inheritInherit")} · ${label}`} onClick={() => void setInherited(skill, "inherit")}>
+      {busy && <Spinner />}{t("bots.skills.inheritInherit")}
+    </Pill>;
+    return <select value={control.state} aria-label={label} aria-busy={busy || undefined} disabled={anyBusy}
+      onChange={event => void setInherited(skill, event.currentTarget.value as InheritedSkillState)}
+      className="ml-auto min-h-11 max-w-full rounded-xl border border-line bg-elevated px-2 text-[14px] text-fg">
+      {INHERITED_SKILL_STATES.map(state => <option key={state} value={state}>{t(INHERITED_STATE_KEYS[state])}</option>)}
+    </select>;
   };
   const inheritedFailure = (skill: EffectiveSkill) => skill.t3 ? rowFailureFor(`inherited:${skill.t3.name.toLowerCase()}`) : null;
 
@@ -992,10 +994,9 @@ export function SkillsView(props: SkillsViewProps) {
       {props.onBack && <button type="button" aria-label={t("bots.skills.backToDetails")} className="skills-back min-h-11 items-center gap-1.5 rounded-full pr-3 pl-1.5 text-[13.5px] text-muted hover:text-fg" onClick={props.onBack}><ArrowLeft size={16} /> {t("common.back")}</button>}
       <h2 ref={props.headingRef} tabIndex={-1} className="skills-title">{t("bots.skills.title")}</h2>
       <p className="skills-subtitle">{t(effective ? "bots.skills.effectiveNote" : "bots.skills.subtitleBot")}</p>
-      <p className="skills-note">{t(effective ? "bots.skills.effectiveEnforcedNote" : "bots.skills.isolationNote")}</p>
-      {effective?.inherited && (effective.inherited.available
-        ? <p className="skills-note">{t("bots.skills.inheritedNote")}</p>
-        : INHERITED_BLOCK_KEYS[effective.inherited.reason] && <p className="skills-note">{t(INHERITED_BLOCK_KEYS[effective.inherited.reason]!)}</p>)}
+      <p className="skills-note">{t(effective?.inherited?.available ? "bots.skills.inheritedNote" : effective ? "bots.skills.effectiveEnforcedNote" : "bots.skills.isolationNote")}</p>
+      {effective?.inherited && !effective.inherited.available && INHERITED_BLOCK_KEYS[effective.inherited.reason] &&
+        <p className="skills-note">{t(INHERITED_BLOCK_KEYS[effective.inherited.reason]!)}</p>}
     </> : <p className="skills-subtitle">{t("bots.skills.subtitleOverview")}</p>}
     <div className="skills-controls">
       <label className="skills-search"><Search size={17} /><input aria-label={t("bots.skills.searchLabel")} placeholder={t("bots.skills.searchLabel")} autoComplete="off" className="max-sm:min-h-11" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
