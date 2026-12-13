@@ -71,7 +71,7 @@ struct PanelHandle: View {
             .accessibilityElement()
             .accessibilityLabel("Bots and settings")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction(perform: open)
+            .accessibilityAction(.default) { open() }
     }
 }
 

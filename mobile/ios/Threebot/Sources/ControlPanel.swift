@@ -44,7 +44,7 @@ struct ControlPanel: View {
     @ViewBuilder private var botRows: some View {
         let shown = BotDirectory.search(bots.bots, query: query)
         switch bots.state {
-        case .idle, .loading where bots.bots.isEmpty:
+        case .idle where bots.bots.isEmpty, .loading where bots.bots.isEmpty:
             HStack { Spacer(); ProgressView(); Spacer() }
         case .signedOut:
             Text("Sign in on the Threebot page, then come back to switch Bots here.")
