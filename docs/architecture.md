@@ -55,6 +55,12 @@ browser (web/)  ──HTTP + WS──>  gateway (server/)  ──WS + HTTP, bear
 - Only the events listed in the mapping above become centered system lines.
 - Typing `@` in a composer offers the visible Bots (the open Bot is left out). Picking one inserts `@Name` as plain text; Bot and user bubbles both show it as a chip linking to that Bot.
 
+## Watching a Bot’s browser
+
+**Open computer** shows the selected conversation’s T3 browser beside chat when there’s room. The same viewer fills a narrow screen. Hiding the panel stops the feed and leaves the tab open. The viewer remembers the last tab per conversation during the session and saves the panel width on the device.
+
+T3’s browser index reports tab changes without identifying the foreground tab. Threebot follows the most recently opened, loading or navigated tab. **Pin this tab** keeps a particular page in view. **Take control** enables input on the focused browser surface once T3 confirms ownership. **Hand back** returns to watching. Older servers that can’t negotiate frame sizes keep the original stream dimensions.
+
 ## Executor (Labs)
 
 T3 Code's MCP servers are the default way to connect apps. Executor is opt-in, for people who already run it; its hosted apps merge into Settings → Apps.

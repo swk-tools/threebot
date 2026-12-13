@@ -120,7 +120,7 @@ Full side-by-sides: [vs Grok Bot](https://threebot.dev/vs/grok-bot/) · [vs Open
 | Subagents | T3 subagents and delegated threads (local or remote) |
 | Thread Groups | T3 Thread Groups across local and linked machines |
 | Routines | Scheduled tasks (with fallback chains & zero-token gates) |
-| A Bot's computer | The T3 browser, with Take control |
+| A Bot's computer | Watch the T3 browser beside chat or full screen, pin a tab and take control |
 | The model in Bot details | Your T3 providers (+ in-app `+ Add provider`) |
 
 Everything stays a normal T3 thread, so you can open any of it in T3 Code at any time.
