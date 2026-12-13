@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { run } from "../server/release.mts";
+import { compareVersions, run } from "../server/release.mts";
 import { createDatabase } from "../server/db.mts";
 import type { Bot } from "../server/main-bot.mts";
 import { createMcpServers } from "../server/mcp-servers.mts";
@@ -15,8 +15,10 @@ import { createRemoteBotOnEnvironment } from "../server/remote-bots.mts";
 import { createReviewedActions } from "../server/reviewed-actions.mts";
 import { createT3Adapter, firstStreamValue } from "../server/t3-adapter.mts";
 import { T3Client } from "../server/t3rpc.mts";
+import { setInheritedSkillState, supportsProjectSkillOverrides } from "../server/bot-skill-overrides-t3.mts";
+import { projectEntry, readT3Settings } from "../server/t3-project-settings.mts";
 
-async function check(client: T3Client, environmentId: string, root: string) {
+async function check(client: T3Client, environmentId: string, root: string, version: string | undefined) {
   await client.connect();
   const adapter = createT3Adapter({ connect: async () => client, descriptor: async () => null });
   const config = await client.call("server.getConfig");
@@ -37,6 +39,27 @@ async function check(client: T3Client, environmentId: string, root: string) {
   assert.equal((await adapter.getThreadProjection(threadId))?.thread?.projectId, projectId);
   assert.ok(Array.isArray((await adapter.getShellSnapshot(true)).threads), "Expected archived threads");
   console.log("Created a project, launched an empty thread and checked shell and thread projections");
+
+  // Only older builds can skip this. Detect a field disappearing from a future release.
+  const settingsCall = (_environment: string, tag: string, payload: object) => client.call(tag, payload);
+  const settingsBefore = await readT3Settings(settingsCall, environmentId);
+  if (settingsBefore && supportsProjectSkillOverrides(settingsBefore)) {
+    const { disabledSkills: _unused, ...otherBefore } = projectEntry(settingsBefore, projectId);
+    const steps = [["disable", { "compat-skill": true }], ["enable", { "compat-skill": false }], ["inherit", undefined]] as const;
+    for (const [state, expected] of steps) {
+      assert.equal(await setInheritedSkillState({ call: settingsCall, environmentId, projectId, name: "compat-skill", state }), state);
+      const settings = await readT3Settings(settingsCall, environmentId);
+      assert.ok(settings, "Expected T3 settings after changing a skill");
+      const { disabledSkills, ...other } = projectEntry(settings, projectId);
+      assert.deepEqual(disabledSkills, expected, `Expected T3 to keep the project skill switch after ${state}`);
+      assert.deepEqual(other, otherBefore, "Expected a skill switch to keep the project's other settings");
+      assert.deepEqual(settings.disabledSkills, settingsBefore.disabledSkills, "A project skill switch must not change T3's global list");
+    }
+    console.log("Verified project skill choices, preserving global skills and other project settings");
+  } else {
+    assert.ok(version && compareVersions(version, "0.1.14") < 0, "Expected T3 Code 0.1.14+ to support project skill choices");
+    console.log("Skipped project skill choices on older T3 Code");
+  }
 
   // An empty thread has no agent session. This tests the real T3 refusal without
   // contacting any app, opening an approval page or starting a model turn.
@@ -164,7 +187,7 @@ try {
   const server = await provisionManagedT3({ t3Bin: binary, profileDir: root, readyTimeoutMs: 60_000 });
   const client = new T3Client({ baseUrl: server.t3Url, token: server.token, timeoutMs: 15_000 });
   try {
-    await check(client, server.environmentId, root);
+    await check(client, server.environmentId, root, /\bv?(\d+\.\d+\.\d+)\b/.exec(label)?.[1]);
   } finally {
     client.close();
     await server.stop();
