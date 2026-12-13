@@ -1136,13 +1136,15 @@ original in `.bot/skills/` or the shared library. Files you added separately sta
 same-named skill may still be available. **Read only** identifies copies Threebot leaves alone,
 including skills from your own folders, plugins and the harness itself.
 
-With T3 Code 0.1.14 or newer, an inherited Claude or Codex skill (from your own folders or the Bot's
-harness folders) can be set to **Inherit**, **Enable** or **Disable** for one Bot. Threebot saves the
-choice in that Bot's T3 project (`projectSettingsOverrides[projectId].disabledSkills`), so no file,
-other Bot or T3-wide setting changes. Inherit follows T3 Code; Enable turns back on a skill T3 Code
-turned off for every project; Disable turns it off. T3 matches the name ignoring case, so the choice
-covers every copy with that name, and it applies to the next session T3 starts for the Bot. T3 hands
-the result to Codex (`skills.config`) and Claude (`skillOverrides`).
+With T3 Code 0.1.14 or newer, you can change inherited skills for a Bot with its own local T3 project.
+**Inherit** follows T3 Code's default. **Disable** blocks the skill in new Codex and Claude sessions.
+**Enable** lifts a T3-wide block for this project. A provider's own settings may still block the skill.
+Running sessions keep their original choices. Threebot only updates that project's
+`disabledSkills` setting. It leaves files, other projects and T3-wide settings alone.
+
+The choice covers matching copies by name. T3 Code merges names without regard to case, but the
+runtimes can require exact spelling. If two copies disagree on spelling or capitalization, the
+row stays read only. Check both the folder name and the name inside `SKILL.md`.
 
 A skill in `.agents/skills` (yours or the Bot's) can be set too, but Codex shares that folder with Pi
 and Antigravity, and T3 hands them no skill setting. The choice reaches only Codex, and Claude when it

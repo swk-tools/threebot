@@ -165,7 +165,11 @@ function addSkillOrigins(rows: Part1Row[], skills: EffectiveSkill[], t: Translat
       row.parts.push(...parts);
     } else {
       const global = skill.origin === "user" || skill.origin === "plugin" || skill.origin === "harness";
-      rows.push({ kind: "effective", key: `effective:${skill.origin}:${skill.slug}${skill.disabled ? ":off" : ""}`, skill, category: global ? "global" : "bot", parts });
+      const base = `effective:${skill.origin}:${skill.slug}${skill.disabled ? ":off" : ""}`;
+      const key = byKey.has(base) ? `${base}:${skill.source}` : base;
+      const entry: Part1Row = { kind: "effective", key, skill, category: global ? "global" : "bot", parts };
+      byKey.set(key, entry);
+      rows.push(entry);
     }
   }
   return origins;
@@ -245,6 +249,8 @@ export function SkillsView(props: SkillsViewProps) {
     setSharing(null);
     setPromoting(null);
     setToggling(null);
+    setPolicy(null);
+    setInheriting(null);
     setReplacing(null);
     setDeletingShared(null);
     setRowFailure(null);
@@ -273,6 +279,7 @@ export function SkillsView(props: SkillsViewProps) {
     promoteOp.current++;
     toggleOp.current++;
     policyOp.current++;
+    inheritOp.current++;
     replaceOp.current++;
   }, [botKey]);
 
@@ -745,8 +752,8 @@ export function SkillsView(props: SkillsViewProps) {
   /** What the Bot's T3 project setting does to an inherited row, and why it can't be changed when it can't. */
   const inheritedNote = (skill: EffectiveSkill) => {
     const control = skill.t3;
-    // A managed row has its own switch; it only says something here when a stale project setting still covers it.
-    if (!control || (skill.enforcement === "enforced" && !control.clearable)) return null;
+    // Managed controls affect copies on disk. A T3-level rule can still suppress those copies.
+    if (!control || (skill.enforcement === "enforced" && !control.clearable && !control.environmentOff)) return null;
     const readOnly = control.readOnly ? READ_ONLY_KEYS[control.readOnly] : undefined;
     return <small className="skills-source skill-meta">
       {control.state !== "inherit" || control.environmentOff ? <span>{t(control.off ? "bots.skills.inheritedOff" : "bots.skills.inheritedOn")}</span> : null}

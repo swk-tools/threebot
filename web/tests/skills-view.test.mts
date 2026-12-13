@@ -512,7 +512,8 @@ test("an inherited Claude or Codex skill gets Inherit / Enable / Disable only wh
   };
 
   await openSkills();
-  assert.match(text(), /Inherited Claude and Codex skills can be set for this Bot alone/);
+  assert.match(text(), /Enable lifts a T3-wide block for this Bot\./);
+  assert.match(text(), /Provider settings still apply\./);
   const group = (slug) => host.querySelector(`li[data-skill-row="effective:user:${slug}"] [role="radiogroup"]`);
   const review = group("review");
   assert.equal(review?.getAttribute("aria-label"), "Setting for review in this Bot");
@@ -540,12 +541,38 @@ test("an inherited Claude or Codex skill gets Inherit / Enable / Disable only wh
   assert.match(text(), /Saved for review\. The next session T3 starts for this Bot uses it\./);
 });
 
+test("switching Bots during an inherited change releases the controls and ignores the earlier response", async () => {
+  const headingRef = { current: null };
+  const view = (slug: string) => h(SkillsView, { mode: "bot", bot: bot(slug), headingRef, onBack() {} });
+  const answerFor = (slug: string) => Response.json({
+    available: true, skills: [], canonical: [], incomplete: false,
+    effective: { skills: [{
+      slug, title: slug, description: "", origin: "user", source: "~/.codex/skills/" + slug, harnesses: ["codex"], enforcement: "suggested", disabled: false,
+      t3: { name: slug, state: "inherit", environmentOff: false, off: false, editable: true, copies: 1 },
+    }], shadowed: [], incomplete: false, inherited: { available: true } },
+  });
+  let resolveSave: (response: Response) => void;
+  const save = new Promise<Response>(resolve => { resolveSave = resolve; });
+  reply = url => url === "/api/bots/alpha/skills/inherited" ? save : answerFor(url.split("/")[3]);
+  const disable = () => [...host.querySelectorAll('[role="radio"]')].find(item => item.textContent === "Disable");
+  await render(view("alpha")); await settle();
+  await click(disable());
+  assert.equal(disable()?.disabled, true);
+  await render(view("beta")); await settle();
+  assert.equal(disable()?.disabled, false);
+  await act(async () => { resolveSave!(answerFor("alpha")); await save; });
+  await settle();
+  assert.ok(host.querySelector('li[data-skill-row="effective:user:beta"]'));
+  assert.equal(disable()?.disabled, false);
+  assert.doesNotMatch(text(), /Saved for alpha/);
+});
+
 test("a stale project setting on a now read-only name offers Inherit alone, on the managed row too", async () => {
   const stale = { state: "disable", environmentOff: false, off: true, editable: false, copies: 2, clearable: true };
   const effective = (cleared = false) => ({
     skills: [
       { slug: "demo", title: "Demo", description: "", origin: "bot", source: ".bot/skills/demo", harnesses: ["claude", "codex", "pi", "antigravity"], enforcement: "enforced", disabled: false,
-        t3: cleared ? { name: "demo", state: "inherit", environmentOff: false, off: false, editable: false, readOnly: "managed", copies: 2 } : { name: "demo", readOnly: "managed", ...stale } },
+        t3: cleared ? { name: "demo", state: "inherit", environmentOff: true, off: true, editable: false, readOnly: "managed", copies: 2 } : { name: "demo", readOnly: "managed", ...stale } },
       { slug: "demo", title: "demo", description: "", origin: "user", source: "~/.agents/skills/demo", harnesses: ["codex", "pi", "antigravity"], enforcement: "suggested", disabled: false,
         t3: cleared ? { name: "demo", state: "inherit", environmentOff: false, off: false, editable: false, readOnly: "managed-copy", copies: 2 } : { name: "demo", readOnly: "managed-copy", ...stale } },
     ],
@@ -573,6 +600,7 @@ test("a stale project setting on a now read-only name offers Inherit alone, on t
   await click(radios[0]); await settle();
   assert.deepEqual(sent, { name: "demo", state: "inherit" });
   assert.equal(host.querySelector('li[data-skill-row="canonical:demo"] [role="radiogroup"]'), null, "nothing left to clear");
+  assert.match(host.querySelector('li[data-skill-row="canonical:demo"]')?.textContent ?? "", /Off in T3 Code for every project/, "a managed file can still be suppressed by T3");
   assert.equal(host.querySelector('[role="radiogroup"]'), null);
 });
 
