@@ -122,6 +122,7 @@ Full side-by-sides: [vs Grok Bot](https://threebot.dev/vs/grok-bot/) · [vs Open
 | Routines | Scheduled tasks (with fallback chains & zero-token gates) |
 | A Bot's computer | Watch the T3 browser beside chat or full screen, pin a tab and take control |
 | The model in Bot details | Your T3 providers (+ in-app `+ Add provider`) |
+| [Inherited skills](docs/harnesses.md#where-a-skill-comes-from) | Per-project choices for new Claude and Codex sessions on T3 Code 0.1.14 or newer |
 
 Everything stays a normal T3 thread, so you can open any of it in T3 Code at any time.
 

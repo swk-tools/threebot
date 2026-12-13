@@ -74,9 +74,9 @@ load (`.pi/…`, `.gemini/…`, Antigravity's own), a name Threebot also manages
 switch), a skill whose declared name differs from its folder, a Bot whose project is shared with
 another Bot, adopted from an existing project or placed on another machine, and older T3 Code. If a
 setting was saved before a name's copies changed and its row became read only, the row offers only
-**Inherit**, which clears the setting. Threebot writes the project entry one change at a time,
-together with the Bot's own MCP servers and your per-Bot MCP switches, so one change never undoes
-another. This builds on the per-Bot effective list and **Managed** switches from #342 by @warhammered.
+**Inherit**, which clears the setting. Threebot saves skill and MCP changes one at a time for each
+project. If you also edit the same project in T3 Code at the same moment, one save can overwrite
+the other. This builds on the per-Bot effective list and **Managed** switches from #342 by @warhammered.
 
 The shared library is validated exactly like a Bot's own canonical folder (no links, size and depth
 limits, valid slugs). A Bot's own `.bot/skills/<slug>/` always wins over a shared copy of the same
