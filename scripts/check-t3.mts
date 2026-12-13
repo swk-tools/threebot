@@ -1,14 +1,18 @@
 // Exercise Threebot's production paths against an installed T3. The only server
-// we talk to is the disposable one we launch here. No message or model turn.
+// we talk to is the disposable one we launch here. Synthetic messages remain
+// deferred or queued, so no provider runs or outside recipients are involved.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { run } from "../server/release.mts";
+import { createDatabase } from "../server/db.mts";
+import type { Bot } from "../server/main-bot.mts";
 import { createMcpServers } from "../server/mcp-servers.mts";
 import { findT3Binary, provisionManagedT3, spawnCommand } from "../server/profile-t3-manager.mts";
 import { createRemoteBotOnEnvironment } from "../server/remote-bots.mts";
+import { createReviewedActions } from "../server/reviewed-actions.mts";
 import { createT3Adapter, firstStreamValue } from "../server/t3-adapter.mts";
 import { T3Client } from "../server/t3rpc.mts";
 
@@ -72,6 +76,76 @@ async function check(client: T3Client, environmentId: string, root: string) {
   assert.ok(Number.isSafeInteger(receipt.sequence));
   assert.equal((await client.dispatch(command)).sequence, receipt.sequence, "Command replay must return the original sequence");
   console.log("Received a bounded stream snapshot and replayed a read receipt");
+
+  // Hold the thread in "preparing" via defer_start (no deliveryIntent -> zero provider turns),
+  // so we verify real senderThreadId + commandId replay + reviewed-actions dispatch & refusal
+  // without starting any model or CLI process.
+  const senderThreadId = randomUUID();
+  const deferredId = randomUUID();
+  const deferred = {
+    type: "message.dispatch", commandId: deferredId, messageId: deferredId, threadId, senderThreadId,
+    text: "Compatibility check deferred dispatch", attachments: [], createdBy: "user", creationSource: "web",
+    dispatchMode: { type: "defer_start" },
+  };
+  const deferredReceipt = await client.dispatch(deferred);
+  assert.ok(Number.isSafeInteger(deferredReceipt.sequence) && deferredReceipt.sequence >= 0);
+  assert.equal((await client.dispatch(deferred)).sequence, deferredReceipt.sequence, "Deferred message replay must return the original sequence");
+
+  const db = createDatabase(":memory:");
+  try {
+    const bots = [{ slug: "target", name: "Target", mainThreadId: threadId } as Bot];
+    const source = { threadId: senderThreadId, environmentId: "local" };
+    const to = { slug: "target", name: "Target", threadId, environmentId: "local" };
+    let dispatches = 0;
+    const dispatched: object[] = [];
+    const actions = createReviewedActions({
+      db,
+      listBots: async () => bots,
+      changed: () => {},
+      pool: {
+        keyOf: async () => "local",
+        dispatch: async (_env, cmd) => {
+          dispatches++;
+          dispatched.push(cmd);
+          return client.dispatch(cmd);
+        },
+      },
+    });
+    const draft = await actions.create(source, "compat-item", { kind: "bot", to, text: "Compatibility handoff check" });
+    const sent = await actions.decide(source, draft.id, draft.revision, "send");
+    assert.equal(sent.state, "sent");
+    assert.equal(sent.receiptId, draft.id);
+    assert.equal(dispatches, 1);
+    const replay = await client.dispatch(dispatched[0]);
+    assert.ok(Number.isSafeInteger(replay.sequence) && replay.sequence >= 0);
+
+    const afterSend = await firstStreamValue(client, "orchestration.subscribeThread", {
+      threadId, requestCompletionMarker: true, acceptBoundedSnapshot: true, acceptCompactTurnItems: true,
+    }, frame => frame);
+    const items = (afterSend.projection.visibleTurnItems?.map((row: { item: any }) => row.item) ?? afterSend.projection.turnItems ?? []) as any[];
+    assert.equal(items.filter(item => item.type === "assistant_message" || item.type === "error").length, 0, "Compatibility check must not start a provider turn");
+    const deferredItem = items.find(item => item.type === "user_message" && item.messageId === deferredId);
+    assert.equal(deferredItem?.senderThreadId, senderThreadId, "Expected T3 to preserve senderThreadId on user_message turn items");
+    assert.equal(deferredItem?.createdBy, "user");
+    assert.equal((afterSend.projection.runs ?? []).filter((run: { userMessageId?: string }) => run.userMessageId === draft.id).length, 1, "Replayed handoff command must not create a second run");
+    assert.equal((afterSend.projection.messages ?? []).find((msg: { id: string }) => msg.id === draft.id)?.senderThreadId, senderThreadId, "Expected T3 to preserve senderThreadId on queued messages");
+
+    // Once the destination thread is deleted or absent, reviewed handoffs fail truthfully instead of claiming sent/unknown.
+    await client.dispatch({ type: "thread.delete", threadId });
+    const doomed = await actions.create(source, "compat-deleted", { kind: "bot", to, text: "After delete" });
+    const failedDeleted = await actions.decide(source, doomed.id, doomed.revision, "send");
+    assert.equal(failedDeleted.state, "failed");
+    await assert.rejects(client.dispatch(dispatched.at(-1)!), /OrchestratorCommandPreviouslyRejectedError/);
+
+    const missingThreadId = randomUUID();
+    bots[0].mainThreadId = missingThreadId;
+    const missing = await actions.create(source, "compat-missing", { kind: "bot", to: { ...to, threadId: missingThreadId }, text: "Missing thread" });
+    const failedMissing = await actions.decide(source, missing.id, missing.revision, "send");
+    assert.equal(failedMissing.state, "failed");
+  } finally {
+    db.close();
+  }
+  console.log("Verified senderThreadId preservation, commandId replay deduplication and deleted/missing thread refusals");
 }
 
 const cli = findT3Binary();

@@ -8,6 +8,8 @@ import { sameTaskBot } from "../lib/threadFamily";
 import { Pill, Spinner } from "./ui";
 import { answerQuestion, answerSecret, assetUrl, dismissQuestion, openDialog, respondRequest, saveSettings, selectThread, toast, useApp } from "../store";
 import { timeAgo } from "../lib/projects";
+import { botMainThreadKey } from "../lib/botThreads";
+import { threadTarget } from "../lib/t3";
 import { clockTime, dayLabel, fullDay, fullTime } from "../lib/messageTime";
 import { assetKey, assetSource } from "../lib/assetCopies";
 import type { Entry } from "../lib/transcript";
@@ -685,10 +687,15 @@ export function ErrorLine({ message, detail, link }: { message: string; detail?:
   </div>;
 }
 
-export function useBotsByThread() {
+export function useBotsByThread(threadId?: string | null) {
   const bots = useApp((s) => s.bots);
   const historical = useApp((s) => s.historicalBots);
-  return useMemo(() => new Map([...Object.values(historical), ...Object.values(bots)].flatMap((b) => b.mainThreadId ? [[b.mainThreadId, b]] : [])), [bots, historical]);
+  const machine = threadId ? threadTarget(threadId).environmentId ?? "local" : null;
+  return useMemo(() => new Map([...Object.values(historical), ...Object.values(bots)].flatMap((b) => {
+    const key = botMainThreadKey(b);
+    if (!key || (machine && (threadTarget(key).environmentId ?? "local") !== machine)) return [];
+    return [[b.mainThreadId!, b] as const];
+  })), [bots, historical, machine]);
 }
 
 // ---------- page (html_render) ----------

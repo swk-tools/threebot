@@ -676,6 +676,43 @@ test('scoped gateway HTTP, RPC and assets use only the requested machine; missin
  } finally {rpc?.close();await fixture.close();}
 });
 
+test('a reviewed Bot handoff reaches the fake T3 once and stays sent across a gateway restart', { timeout: 60000 }, async () => {
+  const fixture = await createFixture();
+  let rpc: T3Client | undefined;
+  try {
+    const bots = (await fixture.request('/api/bots')).body.bots;
+    const [alpha, beta] = ['alpha', 'beta'].map((slug) => bots.find((bot: Json) => bot.slug === slug));
+    const scope = `?threadId=${alpha.mainThreadId}&environmentId=local`;
+    const to = { slug: 'beta', name: beta.name, threadId: beta.mainThreadId, environmentId: 'local' };
+    const text = 'Reviewed generic handoff';
+    const projection = async () => {
+      if (!rpc) { rpc = new T3Client({ baseUrl: `${fixture.url}/t3`, token: 'fixture-only' }); await bounded(rpc.connect()); }
+      return (await bounded(rpc.call('orchestration.getThreadProjection', { threadId: beta.mainThreadId }))).turnItems.filter((item: Json) => item.text === text);
+    };
+    assert.equal((await fixture.request('/api/reviewed-actions?environmentId=local', 'POST', { itemId: 'm', content: { kind: 'bot', to, text } })).status, 400);
+    const created = await fixture.request('/api/reviewed-actions' + scope, 'POST', { itemId: 'fixture-item', content: { kind: 'bot', to, text } });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.equal(created.body.state, 'draft');
+    assert.deepEqual(await projection(), [], 'saving a draft sends nothing');
+    const send = (revision: number) => fixture.request(`/api/reviewed-actions/${created.body.id}/send${scope}`, 'POST', { revision });
+    const sent = await send(created.body.revision);
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.equal(sent.body.state, 'sent');
+    const delivered = await projection();
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].messageId, created.body.id);
+    assert.equal(delivered[0].createdBy, 'user');
+    rpc?.close(); rpc = undefined;
+    await fixture.restart();
+    const listed = await fixture.request('/api/reviewed-actions' + scope);
+    assert.deepEqual(listed.body.actions.map(({ id, state }: Json) => ({ id, state })), [{ id: created.body.id, state: 'sent' }]);
+    assert.equal(listed.body.senders.email, null, 'no email transport is configured in the fixture');
+    for (const revision of [created.body.revision, sent.body.revision]) assert.equal((await send(revision)).status, 409);
+    assert.equal((await fixture.request(`/api/reviewed-actions/${created.body.id}/send?threadId=${beta.mainThreadId}&environmentId=local`, 'POST', { revision: sent.body.revision })).status, 404, 'another conversation cannot act on it');
+    assert.equal((await projection()).length, 1, 'a reload or restart never sends again');
+  } finally { rpc?.close(); await fixture.close(); }
+});
+
 test('Library fixture supplies real signed resources and rejects missing files and unknown owners', { timeout: 30000 }, async () => {
   const fixture = await createFixture({ scenario: 'library' });
   const rpc = new T3Client({ baseUrl: `${fixture.url}/t3`, token: 'fixture-only' });
