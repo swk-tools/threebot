@@ -109,7 +109,8 @@ beforeEach(() => {
   script = {};
   current = null;
   resetT3Features();
-  useApp.setState({ providers: [workCodex, { ...workCodex, instanceId: "codex", displayName: "Codex", status: "ready" }] });
+  const ready = { ...workCodex, instanceId: "codex", displayName: "Codex", status: "ready" };
+  useApp.setState({ providers: [ready], allProviders: [workCodex, ready] });
   document.body.innerHTML = "";
 });
 
@@ -122,6 +123,18 @@ test("the account a card signs in to: one needing sign-in first, then any enable
   assert.equal(signInInstanceFor("codex", providers), "codex_work");
   assert.equal(signInInstanceFor("claudeAgent", providers), "claude_off");
   assert.equal(signInInstanceFor("cursor", providers), undefined, "the gateway then uses T3's default instance");
+});
+
+test("first-run sign-in targets the configured account even before any account is ready", async () => {
+  useApp.setState({ providers: [], allProviders: [workCodex] });
+  script[START] = [{ body: { supported: true, session: session("signed-in", { kind: "done", account: null }) } }];
+  const root = await openFor();
+  try {
+    const connect = document.querySelector('[data-provider="codex"] button');
+    assert.ok(connect);
+    await click(connect);
+    assert.deepEqual(bodyOf(START), { provider: "codex", instanceId: "codex_work", local: false });
+  } finally { await act(async () => root.unmount()); }
 });
 
 test("an account from the picker signs in through credentials, a terminal reply and browser consent", async () => {

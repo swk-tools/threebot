@@ -102,6 +102,11 @@ export function signInInstanceFor(driver: string, providers: readonly Provider[]
   return (own.find((p) => p.enabled && p.status !== "ready") ?? own.find((p) => p.enabled) ?? own[0])?.instanceId;
 }
 
+function useProviderAccounts() {
+  // The model list only contains ready accounts. Setup also needs each pending instance ID.
+  return useApp((s) => s.allProviders?.length ? s.allProviders : s.providers);
+}
+
 /** One provider's connect card/row: start, follow T3's steps, end signed in (or with the CLI fallback). */
 export function ProviderConnect({
   provider,
@@ -297,7 +302,7 @@ export function ProviderAccountList({
   variant?: "card" | "grouped";
 }) {
   const [others, setOthers] = useState(false);
-  const storeProviders = useApp((s) => s.providers);
+  const storeProviders = useProviderAccounts();
   const readyByDriver = useMemo(() => {
     const map = new Map<string, Provider[]>();
     for (const p of storeProviders) {
@@ -437,7 +442,7 @@ export function AddProviderButton({ className, onConnected, instanceId, label }:
   label?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const providers = useApp((s) => s.allProviders?.length ? s.allProviders : s.providers);
+  const providers = useProviderAccounts();
   const account = useMemo(() => {
     if (!instanceId) return null;
     const instance = providers.find((p) => p.instanceId === instanceId);
