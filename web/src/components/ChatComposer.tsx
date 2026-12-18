@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import clsx from "clsx";
 import { ArrowUp, AudioLines, Eraser, GraduationCap, MessageCircle, Mic, TriangleAlert, X } from "lucide-react";
+import { ChatLimits } from "./ChatLimits";
+import { workspaceEnvironment } from "../lib/workspaceTransport";
 import { PendingAttachments } from "./ChatAttachments";
 import { ComposerActions, type ComposerAction } from "./ComposerActions";
 import { ComposerFileDrop, composerBlocked } from "./ComposerFileDrop";
@@ -74,6 +76,7 @@ export function ChatComposer({ bot, threadId, citeTo, restoreTo, working, embedd
   const currentModel = mainThread
     ? chatModelFrom(bot, shell, project)
     : shell?.modelSelection ?? project?.defaultModelSelection ?? null;
+  const usageProvider = providers.find(p => p.instanceId === currentModel?.instanceId);
   const visionGuard = useMemo(
     () => evaluateVisionGuard({ selection: currentModel, providers, attachments: atts }),
     [currentModel, providers, atts],
@@ -570,6 +573,9 @@ export function ChatComposer({ bot, threadId, citeTo, restoreTo, working, embedd
       {!archived && <ComposerFileDrop textarea={ta} onFiles={addFiles} activate={focus.onPointerDown}
         target={!embedded && threadId === botMainThreadKey(bot) ? `bot:${bot.slug}` : undefined} />}
       <div className="composer-content mx-auto w-full max-w-[820px]">
+        {mainThread && !embedded && !offline && !archived && !workspaceEnvironment(threadId) && usageProvider && (
+          <ChatLimits instanceId={usageProvider.instanceId} />
+        )}
         <div ref={shellRef} className="composer-shell relative rounded-[22px] border border-line bg-elevated focus-within:border-line-strong">
           {mention && !archived && suggestions.length > 0 && (
             <MentionMenu

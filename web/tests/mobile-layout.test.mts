@@ -71,6 +71,7 @@ const bundle = await buildOnce({
       export { createRoot } from "react-dom/client";
       export { Shell, useNarrow } from ${JSON.stringify(`${src}App.tsx`)};
       export { MOBILE_LAYOUT_QUERY } from ${JSON.stringify(`${src}lib/layout.ts`)};
+      export { Sidebar } from ${JSON.stringify(`${src}components/Sidebar.tsx`)};
       export { Details } from ${JSON.stringify(`${src}components/Details.tsx`)};
       export { useApp } from ${JSON.stringify(`${src}store.ts`)};
       export { t3 } from ${JSON.stringify(`${src}lib/t3.ts`)};` : undefined,
@@ -81,7 +82,7 @@ const bundle = await buildOnce({
 const directory = await mkdtemp(join(tmpdir(), "bot-mobile-layout-"));
 for (const output of bundle.output) { const file = join(directory, output.fileName); await mkdir(dirname(file), { recursive: true }); await writeFile(file, output.type === "chunk" ? output.code : output.source); }
 const filename = join(directory, "entry.mjs");
-const { createElement: h, act, createRoot, Shell, useNarrow, MOBILE_LAYOUT_QUERY, Details, useApp, t3 } = await import(pathToFileURL(filename).href);
+const { createElement: h, act, createRoot, Shell, useNarrow, MOBILE_LAYOUT_QUERY, Sidebar, Details, useApp, t3 } = await import(pathToFileURL(filename).href);
 const sheets = await Promise.all(["index.css", "mobile-chat.css", "mobile-settings.css"].map(async (name) => ({
   name, css: postcss.parse(await readBundledCss(join(src, name))),
 })));
@@ -328,4 +329,30 @@ test("bundled mobile cascade keeps sheets, file viewer, and search aligned with 
     document.documentElement.style.removeProperty("--app-height");
     style.remove();
   }
+});
+
+test("mobile quota follows the active model without rereading provider data", async () => {
+  const model = (instanceId: string) => ({ instanceId, model: "example" });
+  const providers = ["default", "bot", "project", "thread"].map((instanceId, index) => ({
+    instanceId, displayName: instanceId, driver: "codex", models: [],
+    usageLimits: { windows: [{ id: "weekly", usedPercent: 10 + index }] },
+  }));
+  let reads = 0;
+  const call = t3.call;
+  t3.call = async method => {
+    if (method !== "server.getConfig") return call(method);
+    reads++;
+    return { providers };
+  };
+  useApp.setState({ providers, settings: { ...useApp.getState().settings, defaultModel: model("default") } });
+  await act(async () => root.render(h(Sidebar, { wide: true })));
+  const reading = () => host.querySelector("[data-chat-limits]")?.textContent;
+  assert.match(reading(), /default.*90%/);
+  await act(async () => useApp.setState({ bots: { example: { ...bot, primary: true, projectId: "p", model: model("bot") } } }));
+  assert.match(reading(), /bot.*89%/);
+  await act(async () => useApp.setState({ projects: { p: { id: "p", defaultModelSelection: model("project") } } }));
+  assert.match(reading(), /project.*88%/);
+  await act(async () => useApp.setState({ threads: { main: { id: "main", modelSelection: model("thread") } } }));
+  assert.match(reading(), /thread.*87%/);
+  assert.equal(reads, 1);
 });
