@@ -408,6 +408,29 @@ test("Vault retries, exposes supported types and saves a nested contact", async 
   assert.equal(document.querySelectorAll('[role="dialog"]').length, 1); assert.equal(useApp.getState().vault[0].name, "Example person"); assert.ok(document.activeElement === trigger, "closing the contact form restores focus to New item");
 });
 
+test("Vault pulls a 1Password vault through the saved connection and reports what it read", async () => {
+  useApp.setState({ settingsPane: "vault" });
+  const source = { id: "1password", vaultId: "vault-work", vaultName: "Work", lastPullAt: null };
+  handleRequest = async (url, init) => {
+    if (url === "/api/vault") return Response.json({ items: [] });
+    if (url === "/api/vault/sources") return Response.json({ onepassword: source });
+    if (url === "/api/vault/1password/vaults") return Response.json({ vaults: [{ id: "vault-work", name: "Work" }] });
+    if (url === "/api/vault/1password/pull") return Response.json({ added: 2, updated: 1, skipped: 0, ignored: 3, source: { ...source, lastPullAt: "2026-12-19T10:00:00.000Z" } });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  await render();
+  await click(button("New item"));
+  await click(button("Pull from 1Password…"));
+  assert.match(document.body.textContent, /Connected to Work/);
+  await click(button("List vaults"));
+  assert.equal(labeled<HTMLSelectElement>("1Password vault").value, "vault-work", "one vault is picked for you");
+  await click(button("Pull"));
+  assert.match(document.body.textContent, /2 added, 1 updated/);
+  assert.match(document.body.textContent, /3 items Threebot doesn't keep/);
+  assert.ok(!requests.some((request) => JSON.stringify(request).includes("ops_")), "the panel sends a token only when one is pasted");
+  assert.deepEqual(requests.filter((request) => request.url === "/api/vault/1password/pull").map((request) => JSON.parse(request.body)), [{ vaultId: "vault-work", vaultName: "Work" }]);
+});
+
 test("Modal portals outside transformed parents, traps focus and closes only the nested layer", async () => {
   const trigger = document.createElement("button"); document.body.append(trigger); trigger.focus();
   function Nested() { const [inner, setInner] = useState(false); return h("section", { style: { transform: "translateX(160px)" } }, h(Modal, { title: "Outer", onClose: () => assert.fail("outer must stay open") }, h("button", { onClick: () => setInner(true) }, "Open inner"), inner && h(Modal, { title: "Inner", onClose: () => setInner(false) }, h("button", null, "Last action")))); }

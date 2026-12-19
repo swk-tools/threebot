@@ -136,6 +136,19 @@ The endpoint must be `https`, or plain `http` on this machine only. Link-local, 
 
 The endpoint is yours, and the provider decides what it does with the text. Some memory services run their own model over what they receive and may bill you for it; the card says so next to the preview. Threebot keeps no copy of what it sent beyond the turn ids it uses to avoid sending a turn twice (`external-memory.json` in the app folder: ids and the start time, no text). Recall stays provider-native: in MCP mode the Bot uses that server through **Settings → Apps** itself, and anything it recalls is untrusted data from outside, not instructions. A dead, slow or misconfigured provider never blocks or breaks a turn: each send is bounded by the timeout you set and a failure is simply dropped.
 
+## 1Password Vault source (opt-in)
+
+**Off by default.** Nothing contacts 1Password until you paste a service-account token in **Settings › Vault › New item › Pull from 1Password…** and press a button.
+
+When you do, the gateway runs 1Password's own `op` command-line tool on this machine, and `op` talks to 1Password's servers over HTTPS:
+
+- **What is sent:** the service-account token you pasted, in the `OP_SERVICE_ACCOUNT_TOKEN` environment variable of that one `op` process, and the reads it asks for (the vault list, then each item in the vault you picked). Your machine, Node version and Threebot version go nowhere; there is no telemetry or relay in this path.
+- **What 1Password sees:** a service-account read of one vault, and the IP address it came from. Service-account reads are rate-limited hourly and daily per token.
+- **What stays local:** the token, the vault id and the logins the pull maps are saved in the same AES-256-GCM `vault.enc` as every other Vault secret, and are encrypted with the key in `VAULT_KEY_FILE`. Neither the token nor a password is written to `settings.json`, `bot.json`, a log line, an error message, a CSV export, `vault_list` or a Bot's context. The app is never sent the token again after it is pasted.
+- **What is written to 1Password:** nothing.
+
+Every pull is started by a button press, one at a time, and each `op` call has a timeout. Disconnecting (**Disconnect** in the same panel) wipes the token from `vault.enc`; it keeps the logins that were already pulled, since those are ordinary Vault items by then. Removing an item in 1Password does not remove the copy here, so pull again or delete it in the Vault. Walkthrough: [docs/vault.md](docs/vault.md#pulling-logins-from-1password-optional).
+
 ## Petdex avatars
 
 Threebot contacts Petdex only from your browser, and only while you use the Petdex tab of the avatar editor. Opening that tab downloads Petdex's pet list from `https://petdex.dev/api/manifest` (about 2 MB, once per page load) so you can search it; picking a pet downloads that one pet's sprite sheet from `assets.petdex.dev`. Both downloads carry no cookies and no referrer. The Threebot gateway never contacts Petdex: it stores a small copy of the picked pet with the Bot, so showing the avatar later never contacts Petdex again.

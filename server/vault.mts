@@ -3,7 +3,7 @@
 // File format (version 1), JSON:
 //   {"format":"bot-vault","version":1,"cipher":"aes-256-gcm","iv":b64,"tag":b64,"data":b64}
 // `data` decrypts (key = 32 raw bytes in the key file, AAD "bot-vault:v1") to
-//   {"items":[...], "updatedAt": iso}
+//   {"items":[...], "updatedAt": iso, "sources":{...}}
 // Writes are atomic (temp file + fsync + rename) and serialized.
 //
 // Never log or return passwords from here except through get(id, {reveal:true}) and exportCsv().
@@ -56,7 +56,15 @@ export interface VaultItem {
 /** Item fields as the app, Bots or an import send them (a JSON body); normalize() checks every field it keeps. */
 export type VaultInput = Record<string, any>;
 export interface VaultEnvelope { format: string; version: number; cipher: string; iv: string; tag: string; data: string }
-interface VaultPayload { items?: unknown; updatedAt?: string }
+/**
+ * A password manager the Vault pulls logins from. The token is a service-account credential: it is
+ * stored in the same encrypted payload as the items and never leaves the server.
+ */
+export interface OnePasswordSource { token: string; vaultId: string; vaultName: string; lastPullAt: string | null }
+interface VaultSourceState { onepassword?: OnePasswordSource }
+/** What the app may see of a connected source: which vault, when it was last pulled, never the token. */
+export interface SourceSummary { id: "1password"; vaultId: string; vaultName: string; lastPullAt: string | null }
+interface VaultPayload { items?: unknown; updatedAt?: string; sources?: unknown }
 type RepeatedField = "website" | "email" | "phone";
 /** An item as the app list and Bots see it; logins also carry where they fill and whether a password is saved. */
 export interface RedactedItem extends VaultItem { domain?: string; hasPassword?: boolean }
@@ -246,6 +254,45 @@ export function toCsv(rows: unknown[][]) {
 export const LOGIN_CSV_HEADER = ["name", "url", "username", "password", "note"];
 export const CONTACT_CSV_HEADER = ["label", "name", "email", "phone", "street", "apt", "city", "state", "zip", "country", "kind", "note"];
 
+// ---------- sources ----------
+/**
+ * 1Password vault ids are opaque (26 characters on 1Password.com), but a leading "-" would reach the
+ * `op` CLI as an option, so it is refused here as well as at the transport.
+ */
+export function cleanVaultId(v: unknown): string {
+  const s = clean(v, 200).trim();
+  if (!s) throw httpError(400, "Pick a 1Password vault first.");
+  if (s.startsWith("-") || !/^[\w-]+$/.test(s)) throw httpError(400, "That isn't a 1Password vault id.");
+  return s;
+}
+
+function cleanToken(v: unknown): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  if (!s) throw httpError(400, "Paste a 1Password service-account token.");
+  if (s.length > 2000 || /\s/.test(s)) throw httpError(400, "That doesn't look like a service-account token. Copy it whole from 1Password and paste it again.");
+  return s;
+}
+
+function isoTimestamp(v: unknown): string | null {
+  if (typeof v !== "string" || !v) return null;
+  const time = Date.parse(v);
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
+}
+
+/** Reads the stored sources back; anything unrecognized is dropped rather than trusted. */
+function readSources(raw: unknown): VaultSourceState {
+  const source = (raw as VaultSourceState | null | undefined)?.onepassword;
+  if (!source || typeof source.token !== "string" || !source.token) return {};
+  return {
+    onepassword: {
+      token: source.token,
+      vaultId: typeof source.vaultId === "string" ? source.vaultId : "",
+      vaultName: typeof source.vaultName === "string" ? source.vaultName : "",
+      lastPullAt: isoTimestamp(source.lastPullAt),
+    },
+  };
+}
+
 // ---------- the store ----------
 /** What a mutation hands back: the next item list and the caller's result. */
 type Mutation<T> = { next: VaultItem[]; result: T };
@@ -254,7 +301,14 @@ export type Vault = ReturnType<typeof createVault>;
 export function createVault({ file, keyFile }: { file: string; keyFile: string }) {
   let key: Buffer | null = null;
   let items: VaultItem[] | null = null;
+  // Sources load and clear with items: a node-synced vault.enc must apply without a restart.
+  let sources: VaultSourceState = {};
   let queue: Promise<unknown> = Promise.resolve();
+
+  function summary(): SourceSummary | null {
+    const source = sources.onepassword;
+    return source ? { id: "1password", vaultId: source.vaultId, vaultName: source.vaultName, lastPullAt: source.lastPullAt } : null;
+  }
 
   async function load(): Promise<VaultItem[]> {
     if (items) return items;
@@ -268,6 +322,7 @@ export function createVault({ file, keyFile }: { file: string; keyFile: string }
     key ??= await loadOrCreateKey(keyFile, { create: raw === null });
     if (raw === null) {
       items = [];
+      sources = {};
       return items;
     }
     let envelope;
@@ -278,12 +333,13 @@ export function createVault({ file, keyFile }: { file: string; keyFile: string }
     }
     const payload = decrypt(key, envelope);
     items = Array.isArray(payload.items) ? payload.items : [];
+    sources = readSources(payload.sources);
     return items;
   }
 
   async function save(next: VaultItem[]) {
     // load() always runs first (in mutate), so the key is set.
-    const envelope = encrypt(key!, { items: next, updatedAt: new Date().toISOString() });
+    const envelope = encrypt(key!, { items: next, ...(sources.onepassword ? { sources } : {}), updatedAt: new Date().toISOString() });
     await writeAtomic(file, JSON.stringify(envelope) + "\n");
     items = next;
   }
@@ -360,8 +416,11 @@ export function createVault({ file, keyFile }: { file: string; keyFile: string }
     /**
      * Adds imported items. A login with the same domain and username as a saved one updates it
      * (password and hints); an identical one is skipped.
+     *
+     * `replacePasswords` is for a source pull: the incoming password is authoritative, so a password
+     * cleared where the pull came from clears here too instead of keeping the old one.
      */
-    importItems(list: unknown) {
+    importItems(list: unknown, { replacePasswords = false }: { replacePasswords?: boolean } = {}) {
       if (!Array.isArray(list)) throw httpError(400, "items must be a list");
       return mutate((all) => {
         let added = 0, updated = 0, skipped = 0;
@@ -380,7 +439,7 @@ export function createVault({ file, keyFile }: { file: string; keyFile: string }
               const prev = all[same];
               if ((prev.password ?? "") === (item.password ?? "") && (!item.hints || prev.hints === item.hints) && (!("websites" in raw) || JSON.stringify(repeatedValues(prev, "website")) === JSON.stringify(item.websites))) skipped++;
               else {
-                all[same] = normalize({ password: item.password || prev.password, hints: item.hints || prev.hints, ...("websites" in raw ? { websites: raw.websites } : {}) }, prev);
+                all[same] = normalize({ password: replacePasswords ? item.password ?? "" : item.password || prev.password, hints: item.hints || prev.hints, ...("websites" in raw ? { websites: raw.websites } : {}) }, prev);
                 updated++;
               }
               continue;
@@ -410,9 +469,41 @@ export function createVault({ file, keyFile }: { file: string; keyFile: string }
       const repeated = logins.some(item => repeatedValues(item, "website").length > 1);
       return toCsv([[...LOGIN_CSV_HEADER, ...(repeated ? ["websites"] : [])], ...logins.map(l => [l.title, l.website, l.username, l.password, l.hints, ...(repeated ? [JSON.stringify(repeatedValues(l, "website"))] : [])])]);
     },
-    /** Drop cached vault items & key so a synced vault.enc / .vault-key takes effect without restart. */
+    /** The connected source as the app may see it (never the token). */
+    async sources(): Promise<{ onepassword: SourceSummary | null }> {
+      await load();
+      return { onepassword: summary() };
+    },
+    /** The service-account token, for the 1Password transport only. Never sent to the app or a Bot. */
+    async sourceToken(): Promise<string | null> {
+      await load();
+      return sources.onepassword?.token ?? null;
+    },
+    /** Saves the connection; a field left out keeps its saved value. */
+    setSource(input: VaultInput = {}) {
+      return mutate((all) => {
+        const prev = sources.onepassword;
+        sources = {
+          onepassword: {
+            token: "token" in input ? cleanToken(input.token) : (prev?.token ?? cleanToken(undefined)),
+            vaultId: "vaultId" in input ? cleanVaultId(input.vaultId) : prev?.vaultId ?? "",
+            vaultName: "vaultName" in input ? clean(input.vaultName, 200).trim() : prev?.vaultName ?? "",
+            lastPullAt: "lastPullAt" in input ? isoTimestamp(input.lastPullAt) : prev?.lastPullAt ?? null,
+          },
+        };
+        return { next: all, result: summary() };
+      });
+    },
+    /** Disconnects the source and wipes its token from the vault file. */
+    clearSource() {
+      return mutate((all) => {
+        delete sources.onepassword;
+        return { next: all, result: { ok: true } };
+      });
+    },
+    /** Drop cached vault items, sources & key so a synced vault.enc / .vault-key takes effect without restart. */
     reload() {
-      const run = queue.then(async () => { items = null; key = null; });
+      const run = queue.then(async () => { items = null; sources = {}; key = null; });
       queue = run.catch(() => {});
       return run;
     },
