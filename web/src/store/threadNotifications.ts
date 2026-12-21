@@ -1,4 +1,4 @@
-import { botBadge, notificationContent, notificationTarget, threadRoute, waitingThread } from "../lib/notification";
+import { botBadge, newlyPending, notificationContent, notificationTarget, threadRoute, waitingThread } from "../lib/notification";
 import { appRouteUrl } from "../../../shared/deep-link.mts";
 import { enablePushNotifications, pushSubscriptionActive, pushTurnedOff } from "../lib/push";
 import { effectiveAlerts, routineOwner, routinePlace, routineTag } from "../lib/routineAlerts";
@@ -85,7 +85,10 @@ export function notifyIfNeeded(prev: ThreadShell | undefined, next: ThreadShell)
   if (!prev) return;
   if (prev.pendingRuntimeRequest && !next.pendingRuntimeRequest) closeAnsweredNotifications();
   if (next.archivedAt || isSnoozed(next) || next.lineage.relationshipToParent === "subagent") return;
-  if (!prev.pendingRuntimeRequest && next.pendingRuntimeRequest) {
+  // A thread already waiting can be asked again before the first request is answered: the newer
+  // request id is a new ask, while a refresh of the same one stays quiet. Its notice replaces the
+  // older one, since a wait's tag is its conversation.
+  if (newlyPending(prev, next)) {
     void waitingNotification(next).catch(() => {});
     return;
   }

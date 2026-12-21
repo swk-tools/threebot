@@ -75,3 +75,17 @@ test("a routine's thread on another machine keeps its machine in the link", () =
   assert.deepEqual(threadRoute("environment:env%202:t%3A1"), { thread: "t:1", environment: "env 2" });
   assert.deepEqual(threadRoute("thread-1"), { thread: "thread-1" });
 });
+test("a second request while the first is still pending is new; a repeat of the same one is not", async () => {
+  const { newlyPending, pendingRequestId } = await import("../src/lib/notification.ts");
+  const waiting = (id) => ({ pendingRuntimeRequest: { id, kind: "user_input", blocking: false } });
+  const idle = { pendingRuntimeRequest: null };
+  assert.equal(pendingRequestId(waiting("request-1")), "request-1");
+  assert.equal(pendingRequestId(idle), null);
+  assert.equal(pendingRequestId(undefined), null);
+  assert.equal(newlyPending(idle, waiting("request-1")), true, "the first request of a shell");
+  assert.equal(newlyPending(waiting("request-1"), waiting("request-2")), true, "asked again while waiting");
+  assert.equal(newlyPending(waiting("request-1"), waiting("request-1")), false, "a poll of the same request stays quiet");
+  assert.equal(newlyPending(undefined, waiting("request-1")), true);
+  assert.equal(newlyPending(waiting("request-1"), idle), false, "an answered request is not a new one");
+  assert.equal(newlyPending(idle, idle), false);
+});

@@ -18,7 +18,7 @@ const src = fileURLToPath(new URL('../src/', import.meta.url));
 const bundle = await buildOnce({ configFile:false, logLevel:'silent', define:{'process.env.NODE_ENV':'"development"'}, plugins:[{name:'inbox', resolveId:id=>id.endsWith('virtual:inbox')?'\0inbox':undefined,load:id=>id==='\0inbox'?`export { createElement, act } from 'react'; export { createRoot } from 'react-dom/client'; export { Sidebar } from ${JSON.stringify(src+'components/Sidebar.tsx')}; export { SearchDialog } from ${JSON.stringify(src+'components/SearchDialog.tsx')}; export * from ${JSON.stringify(src+'store.ts')}; export { t3 } from ${JSON.stringify(src+'lib/t3.ts')}; export { api } from ${JSON.stringify(src+'lib/api.ts')};`:undefined}],ssr:{noExternal:true},build:{ssr:'virtual:inbox',write:false, rollupOptions: { output: { codeSplitting: false } } }});
 const entry=entryChunk(bundle);
 const directory=await mkdtemp(path.join(tmpdir(),'bot-inbox-test-')); await writeFile(path.join(directory,'entry.mjs'),entry.code);
-const {createElement:h,act,createRoot,Sidebar,SearchDialog,useApp,t3,api,setThreadDone,snoozeThread,archiveThread,botStatus,resolvedSnoozes,completionNotification,loadThreadMeta,navigateSearchHit,loadArchivedThreads}=await import(pathToFileURL(path.join(directory, 'entry.mjs')).href);
+const {createElement:h,act,createRoot,Sidebar,SearchDialog,useApp,t3,api,setThreadDone,snoozeThread,archiveThread,botStatus,resolvedSnoozes,completionNotification,notifyIfNeeded,loadThreadMeta,navigateSearchHit,loadArchivedThreads}=await import(pathToFileURL(path.join(directory, 'entry.mjs')).href);
 const bot={slug:'sample',name:'Sample',projectId:'project',mainThreadId:'main',shape:'blob',color:'blue',createdAt:'2026-01-01',workspaceRoot:'/fixture',notifications:true};
 const original={id:'main',projectId:'project',title:'Conversation',status:'completed',activityRunStatus:null,pendingRuntimeRequest:null,settledOverride:null,settledAt:null,archivedAt:null,snoozedUntil:null,lastVisitedAt:'2026-01-01',latestRunCompletedAt:'2026-01-01',latestRunStartedAt:'2026-01-01',latestRunId:'run',lineage:{parentThreadId:null,rootThreadId:'main'},updatedAt:'2026-01-01'};
 let root,host,thread,commands;
@@ -75,6 +75,22 @@ test('completion notifications never repeat a user prompt or stale prior-run rep
  await completionNotification(thread);assert.equal(notifications.at(-1),'Finished');
  api.threadPreviews=async()=>({main:{role:'assistant',text:'Current answer',at:'2026-01-02'}});
  await completionNotification(thread);assert.equal(notifications.at(-1),'Current answer');
+});
+
+test('a request asked while the thread already waits notifies again, and a poll of the same one does not',async()=>{
+ const notifications=[];globalThis.Notification=class {static permission='granted';constructor(title,options){notifications.push(options.body)}close(){}} as unknown as typeof Notification;
+ const waiting=id=>({...original,pendingRuntimeRequest:{id,kind:'user_input',blocking:false}});
+ const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
+ // The store holds the newer shell before the page notices, as a thread update leaves it.
+ const transition=(prev,next)=>{useApp.setState(state=>({threads:{...state.threads,main:next}}));notifyIfNeeded(prev,next);};
+ transition(original,waiting('first'));await settle();
+ assert.deepEqual(notifications,['Waiting for you']);
+ transition(waiting('first'),waiting('first'));await settle();
+ assert.equal(notifications.length,1,'a poll of the request already announced stays quiet');
+ transition(waiting('first'),waiting('second'));await settle();
+ assert.deepEqual(notifications,['Waiting for you','Waiting for you'],'a second question while the first is open is announced');
+ transition(waiting('second'),{...original});await settle();
+ assert.equal(notifications.length,2,'answering a request is not a new one');
 });
 
 test('a device with a push subscription leaves its notices to the service worker instead of stacking them',async()=>{

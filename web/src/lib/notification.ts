@@ -54,6 +54,25 @@ export function notificationTarget(slug: string, kind: "finished" | "waiting", t
   return { tag: waitingTag(slug, threadId), url: appRouteUrl({ bot: slug, ...threadRoute(threadId), request }) };
 }
 
+/** The request a thread's shell names, if any. Only a shell's own fields are read, so any shape fits. */
+export function pendingRequestId(thread: { pendingRuntimeRequest?: { id: string } | null } | null | undefined): string | null {
+  const id = thread?.pendingRuntimeRequest?.id;
+  return typeof id === "string" && id ? id : null;
+}
+
+/**
+ * Whether `next` waits on a request `prev` wasn't waiting on: the first one, or a second one asked
+ * while the first is still open. The shell names one request at a time, so a new id is the new ask;
+ * a poll or refresh that repeats the same id is not.
+ */
+export function newlyPending(
+  prev: { pendingRuntimeRequest?: { id: string } | null } | undefined,
+  next: { pendingRuntimeRequest?: { id: string } | null },
+): boolean {
+  const id = pendingRequestId(next);
+  return id !== null && id !== pendingRequestId(prev);
+}
+
 /**
  * A thread key as a link names it. One on another machine is keyed `environment:<machine>:<thread>`
  * (threadKey in lib/t3.ts, kept out of this dependency-free module); the link names the two apart.

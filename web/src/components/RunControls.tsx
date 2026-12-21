@@ -67,6 +67,12 @@ function ChildApproval({ bot, child }: { bot: Bot; child: ThreadShell }) {
   </div>;
 }
 
+/**
+ * Every request waiting in a thread, each on its own card, in the order it was asked: a thread can be
+ * asked several things before any of them is answered, though its shell names only one request. A
+ * request that draws a card answers for it once, so the same request never appears twice. `requestId`
+ * is the request the shell names: it says whether the thread's own wait is among the cards.
+ */
 export function PendingThreadCards({ bot, threadId, requestId }: { bot: Bot; threadId: string; requestId: string }) {
   useEffect(() => {
     void loadCards().catch(() => {});
@@ -74,26 +80,38 @@ export function PendingThreadCards({ bot, threadId, requestId }: { bot: Bot; thr
     return watchThread(threadId);
   }, [threadId]);
   const data = useApp((s) => s.threadData[threadId]);
-  const cards = useMemo(() => {
-    if (!data?.loaded || data.stale) return [];
-    return buildEntries(Object.values(data.items), { bot, botsByThread: new Map(), tasks: [], requests: data.requests, threadId: threadTarget(threadId).threadId }).flatMap((entry) => {
-      if (entry.kind === "secret" && entry.item.id === requestId && secretStatus(entry.item) === "pending") {
+  const { cards, named } = useMemo(() => {
+    if (!data?.loaded || data.stale) return { cards: [], named: false };
+    const here = threadTarget(threadId).threadId;
+    const asked = new Set<string>();
+    const once = (id: string) => asked.has(id) ? false : (asked.add(id), true);
+    const cards = buildEntries(Object.values(data.items), { bot, botsByThread: new Map(), tasks: [], requests: data.requests, threadId: here }).flatMap((entry) => {
+      if (entry.kind === "secret") {
+        if (secretStatus(entry.item) !== "pending" || !once(entry.item.id)) return [];
         return [<RetryableCard key={entry.id}>{({ key, loading, failed }) => <SecretCard key={key} loading={loading} failed={failed} entry={entry} threadId={threadId} />}</RetryableCard>];
       }
-      // T3's link, move and feedback cards (and newer requests): the shell names them by their item id.
-      if (entry.kind === "card" && entry.item.id === requestId && cardState(entry.item, entry.item.threadId === threadTarget(threadId).threadId).kind === "pending") {
+      // T3's link, move and feedback cards (and newer requests): the thread names them by their item id.
+      if (entry.kind === "card") {
+        if (cardState(entry.item, entry.item.threadId === here).kind !== "pending" || !once(entry.item.id)) return [];
         return [<RetryableCard key={entry.id}>{({ key, loading, failed }) => <RequestCard key={key} loading={loading} failed={failed} entry={entry} threadId={threadId} />}</RetryableCard>];
       }
-      if ((entry.kind !== "approval" && entry.kind !== "question") || (entry.request?.id !== requestId && entry.item.requestId !== requestId) || requestStatus(entry.item, entry.request) !== "pending") return [];
+      if (entry.kind !== "approval" && entry.kind !== "question") return [];
+      const id = entry.request?.id ?? entry.item.requestId ?? entry.item.id;
+      if (requestStatus(entry.item, entry.request) !== "pending" || !once(id)) return [];
       return [
         entry.kind === "approval"
           ? <RetryableCard key={entry.id}>{({ key, loading, failed }) => <ApprovalCard key={key} loading={loading} failed={failed} entry={entry} threadId={threadId} />}</RetryableCard>
           : <RetryableCard key={entry.id}>{({ key, loading, failed }) => <QuestionCard key={key} loading={loading} failed={failed} entry={entry} threadId={threadId} />}</RetryableCard>,
       ];
     });
+    return { cards, named: asked.has(requestId) };
   }, [bot, data, requestId, threadId]);
-  if (cards.length) return <div className="min-w-0 px-2 pb-1 [overflow-wrap:anywhere]">{cards}</div>;
-  return <p className="px-3 pb-3 text-[13px] text-muted">{data?.loaded && !data.stale ? "Open the thread for this request." : "Loading request…"}</p>;
+  if (!data?.loaded || data.stale) return <p className="px-3 pb-3 text-[13px] text-muted">Loading request…</p>;
+  if (!cards.length) return <p className="px-3 pb-3 text-[13px] text-muted">Open the thread for this request.</p>;
+  return <div className="min-w-0 px-2 pb-1 [overflow-wrap:anywhere]">
+    {cards}
+    {named ? null : <p className="px-1 pb-2 text-[13px] text-muted">Open the thread for this request.</p>}
+  </div>;
 }
 
 /** The latest Stop the agent didn't confirm, while its run is still going. */

@@ -136,6 +136,44 @@ test("the notifier ignores the first snapshot and pushes completions and request
   assert.equal(cancelled, true);
 });
 
+test("a second request while a thread already waits pushes a new wait, and a repeat of the same one stays quiet", async () => {
+  let handler: any = null;
+  const client = {
+    stream(_tag: string, _payload: unknown, onItem: (event: any) => void) {
+      handler = onItem;
+      return { done: new Promise<void>(() => {}), cancel: () => {} };
+    },
+  };
+  const bot = { slug: "alpha", name: "Alpha", projectId: "project", mainThreadId: "thread-1", notifications: true, hidden: false };
+  const sent: any[] = [];
+  const notifier = createPushNotifier({
+    connect: async () => client as any,
+    bots: async () => [bot as any],
+    send: async (payload) => { sent.push(payload); },
+    retryMs: 60_000,
+    log: () => {},
+  });
+  void notifier.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  const waiting = (id: string) => ({ id: "thread-1", projectId: "project", status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id }, updatedAt: "2026-11-10T10:00:00.000Z", lineage: { rootThreadId: "thread-1", parentThreadId: null } });
+  handler!({ kind: "snapshot", snapshot: { threads: [{ id: "thread-1", projectId: "project", status: "running", activityRunStatus: "running", pendingRuntimeRequest: null }] } });
+  handler!({ kind: "thread.updated", thread: waiting("request-1") });
+  await until(() => sent.length === 1);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, "/?bot=alpha&thread=thread-1&request=request-1");
+  // Asked again before the first request is answered: the newer id is a new wait.
+  handler!({ kind: "thread.updated", thread: waiting("request-2") });
+  await until(() => sent.length === 3);
+  assert.deepEqual(sent.slice(1).map((payload) => payload.kind), ["resolved", "waiting"]);
+  assert.equal(sent[2].tag, sent[0].tag, "one notice per conversation, the newer request's");
+  assert.equal(sent[2].url, "/?bot=alpha&thread=thread-1&request=request-2");
+  // The same request refreshed by another update is not a new ask.
+  handler!({ kind: "thread.updated", thread: waiting("request-2") });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(sent.length, 3, "a repeat of the same request pushes nothing");
+  notifier.stop();
+});
+
 test("a resolved push skips Safari, and asks Firefox to leave a quiet notice", async () => {
   const file = path.join(await mkdtemp(path.join(tmpdir(), "threebot-push-")), "push.json");
   const delivered: Array<{ endpoint: string; urgency?: string; topic?: string; show?: boolean }> = [];

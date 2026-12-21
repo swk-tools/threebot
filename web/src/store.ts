@@ -127,6 +127,7 @@ export {
   bringBackSideChat,
   deleteSideChat,
   navigateSearchHit,
+  notifyIfNeeded,
 } from "./store/threadsSlice";
 
 export {

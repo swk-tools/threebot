@@ -1152,9 +1152,10 @@ export function createPushNotifier({
   function transition(before: ShellThread, next: ShellThread, location?: string, catchUp = false): number {
     let queued = 0;
     const archived = location === "archive" || !!next.archivedAt;
-    // In a gap, one request can be answered and the next one asked: both are pending, with other ids.
+    // A thread is asked again before its first request is answered, live or in a gap: both shells
+    // are pending, with their own request ids, and the newer id is a new wait.
     const beforeId = pendingRequestId(before);
-    const replaced = catchUp && !!beforeId && !!next.pendingRuntimeRequest && beforeId !== pendingRequestId(next);
+    const replaced = !!beforeId && !!next.pendingRuntimeRequest && beforeId !== pendingRequestId(next);
     // Before the archive and snooze guards: an answered (or archived) request's notice is stale either way.
     if (before.pendingRuntimeRequest && !before.archivedAt && (!next.pendingRuntimeRequest || archived || replaced)) {
       inOrder(next.id, () => resolve(next));

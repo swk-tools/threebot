@@ -163,3 +163,46 @@ test("PendingThreadCards surfaces and submits an active async message-mode quest
   assert.equal(respond.payload.requestId, "req-async");
   assert.deepEqual(respond.payload.answers, { choice: "yes" });
 });
+
+test("PendingThreadCards lists every pending request in the thread, each once", async () => {
+  const question = (slot, requestId, asked) => ({
+    id: `q-${slot}`,
+    threadId: "main",
+    runId: "run",
+    ordinal: slot,
+    status: "completed",
+    responseMode: "message",
+    title: null,
+    type: "user_input_request",
+    requestId,
+    questions: [{ id: `choice-${slot}`, question: asked, options: [{ label: "Yes", value: "yes" }] }],
+    startedAt: null,
+    completedAt: null,
+    updatedAt: "2026-11-05T00:00:00Z",
+    parentItemId: null,
+  });
+  const request = (id) => ({ id, kind: "user_input", status: "pending", responseCapability: { type: "message" } });
+  const data = {
+    loaded: true, stale: false, runs: {}, subagents: {},
+    items: {
+      "q-1": question(1, "req-1", "Which branch?"),
+      "q-2": question(2, "req-2", "Ship the hotfix?"),
+      "q-3": question(3, "req-3", "Maybe later?"),
+    },
+    requests: { "req-1": request("req-1"), "req-2": request("req-2"), "req-3": { ...request("req-3"), status: "answered" } },
+  };
+  useApp.setState({
+    threads: { main: shell("main", { pendingRuntimeRequest: { id: "req-2", kind: "user_input", blocking: false } }) },
+    threadData: { main: data },
+  });
+  // The shell names one request; both it and the older one it doesn't name are waiting.
+  await act(async () => root.render(h(PendingThreadCards, { bot, threadId: "main", requestId: "req-2" })));
+  await waitFor(() => host.textContent.includes("Which branch?") && host.textContent.includes("Ship the hotfix?"));
+  assert.equal(host.textContent.split("Which branch?").length - 1, 1);
+  assert.equal(host.textContent.split("Ship the hotfix?").length - 1, 1);
+  assert.equal(host.textContent.includes("Maybe later?"), false, "an answered request keeps showing nothing");
+  // A poll of the same data redraws the same cards, not a second copy of one.
+  await act(async () => root.render(h(PendingThreadCards, { bot, threadId: "main", requestId: "req-2" })));
+  assert.equal(host.textContent.split("Which branch?").length - 1, 1);
+  assert.equal(host.textContent.split("Ship the hotfix?").length - 1, 1);
+});

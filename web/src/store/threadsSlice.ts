@@ -34,7 +34,7 @@ import {
 } from "./threadRequests";
 
 export { t3http, environmentT3, environmentHttp, threadClient, threadKey, threadTarget, scopedShell };
-export { watchedView, completionNotification, requestNotificationPermission };
+export { watchedView, completionNotification, notifyIfNeeded, requestNotificationPermission };
 export {
   respondRequest, answerQuestion, dismissQuestion, answerSecret,
   threadPeerLinks, answerLinkRequest, threadHandoffOptions, acceptHandoffRequest,
