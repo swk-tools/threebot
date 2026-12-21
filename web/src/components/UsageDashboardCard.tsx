@@ -1,7 +1,8 @@
 import clsx from "clsx";
+import { Check, Copy, Download, Share2, ShieldCheck } from "lucide-react";
 import { useFormat, useT, type MessageKey } from "../i18n";
 import { levelLabel, resetLabel, usageDay } from "../lib/usageLabels";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   computeCachePercent,
   formatTokens,
@@ -14,6 +15,15 @@ import {
   type UsageLabFilter,
   type UsageSlice,
 } from "../lib/usageApi";
+import {
+  copyUsageShareCardImage,
+  downloadUsageShareCardPng,
+  extractUsageShareCardData,
+  renderUsageShareCardBlob,
+  UsageShareCardError,
+  type UsageShareCardData,
+} from "../lib/usageShareCard";
+import { Modal, Pill, Spinner } from "./ui";
 
 type UsageDashboardCardProps = {
   data: UsageDashboardResponse | null;
@@ -582,6 +592,171 @@ function StackedAreaChart({
   );
 }
 
+function UsageShareCardModal({
+  cardData,
+  onClose,
+}: {
+  cardData: UsageShareCardData;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [blob, setBlob] = useState<Blob | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [rendering, setRendering] = useState(true);
+  const [renderError, setRenderError] = useState("");
+  const [copyState, setCopyState] = useState<"idle" | "copying" | "copied">("idle");
+  const [copyNotice, setCopyNotice] = useState("");
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setRendering(true);
+    setRenderError("");
+    setBlob(null);
+    setPreviewUrl(null);
+    setCopyState("idle");
+    setCopyNotice("");
+
+    void renderUsageShareCardBlob(cardData)
+      .then((rendered) => {
+        if (!active) return;
+        setBlob(rendered);
+        if (typeof URL.createObjectURL === "function") {
+          createdUrl = URL.createObjectURL(rendered);
+          setPreviewUrl(createdUrl);
+        }
+        setRendering(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setRenderError(t("settings.usage.shareCardRenderFailed"));
+        setRendering(false);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [cardData, t]);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const handleCopy = useCallback(() => {
+    if (copyState === "copying") return;
+    setCopyNotice("");
+    setCopyState("copying");
+    const targetBlob = blob ?? renderUsageShareCardBlob(cardData);
+    void copyUsageShareCardImage(targetBlob)
+      .then(() => {
+        setCopyState("copied");
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopyState("idle");
+          copyTimerRef.current = null;
+        }, 2400);
+      })
+      .catch((err: unknown) => {
+        setCopyState("idle");
+        if (err instanceof UsageShareCardError) {
+          if (err.reason === "unsupported") {
+            setCopyNotice(t("settings.usage.shareCardCopyUnsupported"));
+            return;
+          }
+          if (err.reason === "denied") {
+            setCopyNotice(t("settings.usage.shareCardCopyDenied"));
+            return;
+          }
+          if (err.reason === "render") {
+            setCopyNotice(t("settings.usage.shareCardRenderFailed"));
+            return;
+          }
+        }
+        setCopyNotice(t("settings.usage.shareCardCopyFailed"));
+      });
+  }, [blob, cardData, copyState, t]);
+
+  const handleDownload = useCallback(() => {
+    if (!blob) return;
+    downloadUsageShareCardPng(blob, cardData.days);
+  }, [blob, cardData.days]);
+
+  return (
+    <Modal
+      onClose={onClose}
+      title={t("settings.usage.shareCardTitle")}
+      className="w-[min(680px,calc(100vw-2rem))]"
+    >
+      <div data-usage-share-modal="true" className="flex flex-col gap-4 p-4 sm:p-5">
+        <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-line bg-[#0b0a12]">
+          {previewUrl ? (
+            <img
+              data-usage-share-preview="true"
+              src={previewUrl}
+              alt={t("settings.usage.shareCardPreviewAlt", { days: cardData.days })}
+              className="block size-full object-contain"
+            />
+          ) : rendering ? (
+            <div className="flex size-full items-center justify-center gap-2 text-xs text-muted">
+              <Spinner size={16} />
+              <span>{t("settings.usage.shareCardGenerating")}</span>
+            </div>
+          ) : (
+            <div role="alert" className="flex size-full items-center justify-center px-4 text-center text-xs text-muted">
+              {renderError || t("settings.usage.shareCardRenderFailed")}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p
+            data-usage-share-privacy="true"
+            className="flex min-w-0 flex-1 items-start gap-1.5 text-xs leading-relaxed text-muted"
+          >
+            <ShieldCheck size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-faint" />
+            <span>{t("settings.usage.shareCardPrivacyNote")}</span>
+          </p>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Pill
+              variant="primary"
+              data-usage-share-copy="true"
+              disabled={rendering || Boolean(renderError) || copyState === "copying"}
+              onClick={handleCopy}
+            >
+              {copyState === "copied" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+              <span>{copyState === "copied" ? t("settings.usage.shareCardCopied") : t("settings.usage.shareCardCopy")}</span>
+            </Pill>
+            <Pill
+              variant="soft"
+              data-usage-share-download="true"
+              disabled={rendering || Boolean(renderError) || !blob}
+              onClick={handleDownload}
+            >
+              <Download size={14} aria-hidden="true" />
+              <span>{t("settings.usage.shareCardDownload")}</span>
+            </Pill>
+          </div>
+        </div>
+
+        {copyNotice && (
+          <p
+            role="status"
+            data-usage-share-status="true"
+            className="rounded-xl border border-line bg-card-inner px-3 py-2 text-xs text-muted"
+          >
+            {copyNotice}
+          </p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 /** The panel owns requests and filters shared with the quota list. */
 export function UsageDashboardCard({
   data, loading, error, onRetry, lab: activeLab, days, onDaysChange, onLabChange,
@@ -590,8 +765,10 @@ export function UsageDashboardCard({
   const { locale, formatNumber } = useFormat();
   const [groupBy, setGroupBy] = useState<UsageGroupBy>("source");
   const [hoveredSliceId, setHoveredSliceId] = useState<string | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const activeView = data?.views?.[activeLab] ?? data?.view;
   const showLabTabs = (data?.labs.filter(tab => tab.id !== "all").length ?? 0) > 1;
+  const shareCardData = useMemo(() => extractUsageShareCardData(data, days), [data, days]);
 
   const handleLabSelect = (nextLab: UsageLabFilter) => {
     setHoveredSliceId(null);
@@ -792,6 +969,18 @@ export function UsageDashboardCard({
               {resetPillLabel}
             </span>
           )}
+
+          {shareCardData && (
+            <button
+              type="button"
+              data-usage-share-button="true"
+              onClick={() => setShareModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-pill-soft px-3 py-1 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-fg"
+            >
+              <Share2 size={13} aria-hidden="true" />
+              <span>{t("settings.usage.shareCard")}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -958,6 +1147,13 @@ export function UsageDashboardCard({
           mode={chartMode}
           hoveredSliceId={hoveredSliceId}
           onSelectSlice={setHoveredSliceId}
+        />
+      )}
+
+      {shareModalOpen && shareCardData && (
+        <UsageShareCardModal
+          cardData={shareCardData}
+          onClose={() => setShareModalOpen(false)}
         />
       )}
 
