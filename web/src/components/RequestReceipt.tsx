@@ -347,7 +347,6 @@ export function RequestReceipt({
 // ---------- RuleActionMenu ----------
 
 export type RulePolicy = "allow" | "deny";
-export type RuleScope = "bot" | "global";
 
 export type ApprovalRulePayload = {
   /** "allow" (Always) or "deny" (Never). */
@@ -360,8 +359,6 @@ export type ApprovalRulePayload = {
   requestKind: string;
   /** Optional target detail extracted from command/tool input. */
   target?: string;
-  scope: RuleScope;
-  botSlug?: string;
   requestId?: string;
   createdAt: string;
 };
@@ -372,8 +369,6 @@ export type BuildApprovalRuleInput = {
   title?: string | null;
   prompt?: string | null;
   target?: string | null;
-  scope?: RuleScope;
-  botSlug?: string;
   requestId?: string;
   now?: () => string;
 };
@@ -390,7 +385,6 @@ export function buildApprovalRulePayload(input: BuildApprovalRuleInput): Approva
   if (approvalRuleRefusal(rawTarget)) return null;
   const pattern = approvalRuleLine(requestKind, rawTarget);
   if (!pattern) return null;
-  const scope: RuleScope = input.scope ?? (input.botSlug ? "bot" : "global");
 
   return {
     policy: input.policy,
@@ -398,8 +392,6 @@ export function buildApprovalRulePayload(input: BuildApprovalRuleInput): Approva
     pattern,
     requestKind,
     ...(rawTarget ? { target: rawTarget } : {}),
-    scope,
-    ...(scope === "bot" && input.botSlug ? { botSlug: input.botSlug } : {}),
     ...(input.requestId ? { requestId: input.requestId } : {}),
     createdAt: (input.now ?? (() => new Date().toISOString()))(),
   };
@@ -412,9 +404,6 @@ export type RuleActionMenuProps = {
   prompt?: string | null;
   target?: string | null;
   requestId?: string;
-  botSlug?: string;
-  /** Default scope for saved rules ("bot" when botSlug is set, otherwise "global"). */
-  defaultScope?: RuleScope;
   /** Emits the structured rule payload for gateway persistence. */
   onSaveRule: (payload: ApprovalRulePayload) => void | Promise<void>;
   disabled?: boolean;
@@ -433,8 +422,6 @@ export function RuleActionMenu({
   prompt,
   target,
   requestId,
-  botSlug,
-  defaultScope,
   onSaveRule,
   disabled = false,
   label = "Rules",
@@ -443,7 +430,6 @@ export function RuleActionMenu({
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState<RulePolicy | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [scope, setScope] = useState<RuleScope>(defaultScope ?? (botSlug ? "bot" : "global"));
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const allowRef = useRef<HTMLButtonElement>(null);
@@ -472,13 +458,13 @@ export function RuleActionMenu({
   }, [open]);
 
   const previewPattern = useMemo(
-    () => buildApprovalRulePayload({ policy: "allow", requestKind, title, prompt, target, scope, botSlug, requestId })?.pattern ?? null,
-    [requestKind, title, prompt, target, scope, botSlug, requestId],
+    () => buildApprovalRulePayload({ policy: "allow", requestKind, title, prompt, target, requestId })?.pattern ?? null,
+    [requestKind, title, prompt, target, requestId],
   );
 
   const choose = async (policy: RulePolicy) => {
     if (disabled || lockRef.current) return;
-    const payload = buildApprovalRulePayload({ policy, requestKind, title, prompt, target, scope, botSlug, requestId });
+    const payload = buildApprovalRulePayload({ policy, requestKind, title, prompt, target, requestId });
     // Nothing to store: the menu says why, and these actions stay per-card.
     if (!payload) return;
     lockRef.current = true;
@@ -540,35 +526,6 @@ export function RuleActionMenu({
               ? <span className="block truncate font-mono text-fg/80" title={previewPattern}>{previewPattern}</span>
               : <span className="block">This action can't be saved as a rule: its text is too long or holds a credential. Approve it each time instead.</span>}
           </div>
-
-          {botSlug && (
-            <div className="mb-1 flex items-center gap-1 px-1.5 pt-0.5" role="group" aria-label="Rule scope">
-              <button
-                type="button"
-                aria-pressed={scope === "bot"}
-                disabled={actionsDisabled}
-                onClick={() => setScope("bot")}
-                className={clsx(
-                  "flex-1 rounded-lg px-2 py-1 text-[11.5px] font-medium transition-colors",
-                  scope === "bot" ? "bg-active text-fg" : "text-muted hover:bg-hover",
-                )}
-              >
-                This Bot
-              </button>
-              <button
-                type="button"
-                aria-pressed={scope === "global"}
-                disabled={actionsDisabled}
-                onClick={() => setScope("global")}
-                className={clsx(
-                  "flex-1 rounded-lg px-2 py-1 text-[11.5px] font-medium transition-colors",
-                  scope === "global" ? "bg-active text-fg" : "text-muted hover:bg-hover",
-                )}
-              >
-                All Bots
-              </button>
-            </div>
-          )}
 
           <div className="my-1 h-px bg-line" />
 
