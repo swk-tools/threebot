@@ -1839,7 +1839,8 @@ export const catalog: MessageCatalog = {
   "settings.permissions.noRulesYet": "まだルールがありません",
   "settings.permissions.appliesTo": "適用対象",
   "settings.permissions.ruleHint": "「team@example.com 宛てのメール送信」のように、アクションと対象を具体的に書いてください。",
-  "settings.permissions.boundary": "「確認せずに許可」のルールが「command: 何か」の形なら、保留中の承認と完全に一致したときだけ自動で許可します。「常に確認」が同じ行に一致する場合は、これまでどおり確認します。それ以外のルール（「常に確認」のルールも含む）は Bot への指示として扱い、残りはプロバイダーの承認ポリシーが決めます。",  "settings.permissions.ruleSecret": "パスワード、キー、トークン入りのリンクはルールに保存できません。代わりに操作の内容を書いてください。",
+  "settings.permissions.boundary": "「確認せずに許可」のルールが「command: 何か」の形なら、保留中の承認と完全に一致したときだけ自動で許可します。「常に確認」が同じ行に一致する場合は、これまでどおり確認します。それ以外のルール（「常に確認」のルールも含む）は Bot への指示として扱い、残りはプロバイダーの承認ポリシーが決めます。",
+  "settings.permissions.ruleSecret": "パスワード、キー、トークン入りのリンクはルールに保存できません。代わりに操作の内容を書いてください。",
 
   "settings.permissions.autoReviewOnToast": "自動レビューをオンにしました",
   "settings.permissions.autoReviewOffToast": "自動レビューをオフにしました",

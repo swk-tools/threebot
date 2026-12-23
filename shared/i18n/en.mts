@@ -1839,7 +1839,8 @@ export const en = {
   "settings.permissions.noRulesYet": "No rules yet",
   "settings.permissions.appliesTo": "Applies to",
   "settings.permissions.ruleHint": "Name the action and who or what it affects, like “Emails to team@example.com”.",
-  "settings.permissions.boundary": "An “Allow without Asking” rule shaped like “command: something” is matched exactly against a pending approval and approved automatically; Always Ask matching the same line still asks. Other rules, including all Always Ask rules, are guidance for your Bots. Provider approval policies decide everything else.",  "settings.permissions.ruleSecret": "A rule can’t hold a password, a key or a link with a token in it. Describe the action instead.",
+  "settings.permissions.boundary": "An “Allow without Asking” rule shaped like “command: something” is matched exactly against a pending approval and approved automatically; Always Ask matching the same line still asks. Other rules, including all Always Ask rules, are guidance for your Bots. Provider approval policies decide everything else.",
+  "settings.permissions.ruleSecret": "A rule can’t hold a password, a key or a link with a token in it. Describe the action instead.",
 
   "settings.permissions.autoReviewOnToast": "Auto-review on",
   "settings.permissions.autoReviewOffToast": "Auto-review off",

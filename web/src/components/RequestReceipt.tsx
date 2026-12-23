@@ -3,6 +3,7 @@ import { approvalRuleLine, approvalRuleRefusal, collapseText } from "../../../sh
 import clsx from "clsx";
 import { Ban, Check, ChevronDown, Clock, KeyRound, MessageSquareCheck, ShieldBan, ShieldCheck, ShieldX, SlidersHorizontal } from "lucide-react";
 import { approvalDecision, questionAnswers, requestQuestions, requestStatus, secretLink, secretStatus, type ApprovalDecision, type RequestStatus } from "../lib/runtimeRequests";
+import { useT } from "../i18n";
 import type { RuntimeRequest, TurnItem } from "../lib/types";
 
 export type RequestKind = "approval" | "question" | "secret";
@@ -427,6 +428,7 @@ export function RuleActionMenu({
   label = "Rules",
   className,
 }: RuleActionMenuProps) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState<RulePolicy | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -524,7 +526,7 @@ export function RuleActionMenu({
           <div className="px-2 py-1 text-[11px] leading-4 text-muted">
             {previewPattern
               ? <span className="block truncate font-mono text-fg/80" title={previewPattern}>{previewPattern}</span>
-              : <span className="block">This action can't be saved as a rule: its text is too long or holds a credential. Approve it each time instead.</span>}
+              : <span className="block">{t("settings.permissions.ruleSecret")}</span>}
           </div>
 
           <div className="my-1 h-px bg-line" />

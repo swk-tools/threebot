@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
 import { buildOnce, domWindow, entryChunk } from "./support.mts";
+import { catalog as deCatalog } from "../../shared/i18n/locales/de.mts";
 
 const channels: MessageChannel[] = [];
 globalThis.MessageChannel = class extends MessageChannel {
@@ -29,6 +30,7 @@ const bundle = await buildOnce({
     load: (id) => id === "\0request-receipt" ? `
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
+      export { I18nProvider } from ${JSON.stringify(join(src, "i18n/index.tsx"))};
       export * from ${JSON.stringify(join(src, "components/RequestReceipt.tsx"))};` : undefined,
   }],
   ssr: { noExternal: true },
@@ -43,6 +45,7 @@ const {
   createElement: h,
   act,
   createRoot,
+  I18nProvider,
   RequestSeal,
   RequestReceipt,
   RuleActionMenu,
@@ -282,14 +285,15 @@ test("buildApprovalRulePayload refuses a rule it would have to shorten or that c
   assert.equal(ok?.pattern, "command: MCP Tool browser_navigate");
 });
 
-test("RuleActionMenu offers no rule when the action can't be stored as one", async () => {
+test("RuleActionMenu offers no rule when the action can't be stored as one, and says so in the active locale", async () => {
   const saved: unknown[] = [];
   const view = await render(
-    h(RuleActionMenu, {
-      requestKind: "command",
-      prompt: 'open https://api.example.com/cb?access_token=abcdef1234567890',
-      onSaveRule: (payload: unknown) => { saved.push(payload); },
-    }),
+    h(I18nProvider, { initialLocale: "de", persist: false, syncDocument: false, loaders: { de: async () => ({ default: deCatalog }) } },
+      h(RuleActionMenu, {
+        requestKind: "command",
+        prompt: 'open https://api.example.com/cb?access_token=abcdef1234567890',
+        onSaveRule: (payload: unknown) => { saved.push(payload); },
+      })),
   );
   try {
     const trigger = view.container.querySelector<HTMLButtonElement>("button[aria-haspopup='menu']")!;
@@ -298,7 +302,7 @@ test("RuleActionMenu offers no rule when the action can't be stored as one", asy
     const denyBtn = view.container.querySelector<HTMLButtonElement>("[data-rule-policy='deny']");
     assert.equal(allowBtn?.disabled, true);
     assert.equal(denyBtn?.disabled, true);
-    assert.match(view.container.textContent ?? "", /can't be saved as a rule/);
+    assert.match(view.container.textContent ?? "", /Eine Regel darf kein Passwort/);
     await act(async () => { allowBtn?.click(); });
     assert.equal(saved.length, 0, "nothing is saved, and nothing is silently shortened");
   } finally {

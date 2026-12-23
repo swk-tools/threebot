@@ -1839,7 +1839,8 @@ export const catalog: MessageCatalog = {
   "settings.permissions.noRulesYet": "暂无规则",
   "settings.permissions.appliesTo": "适用范围",
   "settings.permissions.ruleHint": "写明操作内容及其影响对象，例如「发给 team@example.com 的邮件」。",
-  "settings.permissions.boundary": "「直接允许」中形如「command: 某操作」的规则会与待处理的批准精确比对并自动批准；如果「始终询问」命中同一行，仍然会询问。其他规则（包括所有「始终询问」规则）是对 Bot 的说明，其余由提供商的审批策略决定。",  "settings.permissions.ruleSecret": "规则里不能保存密码、密钥或带令牌的链接。请改为描述这个操作。",
+  "settings.permissions.boundary": "「直接允许」中形如「command: 某操作」的规则会与待处理的批准精确比对并自动批准；如果「始终询问」命中同一行，仍然会询问。其他规则（包括所有「始终询问」规则）是对 Bot 的说明，其余由提供商的审批策略决定。",
+  "settings.permissions.ruleSecret": "规则里不能保存密码、密钥或带令牌的链接。请改为描述这个操作。",
 
   "settings.permissions.autoReviewOnToast": "已开启自动审核",
   "settings.permissions.autoReviewOffToast": "已关闭自动审核",

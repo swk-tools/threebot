@@ -1839,7 +1839,8 @@ export const catalog: MessageCatalog = {
   "settings.permissions.noRulesYet": "Nenhuma regra ainda",
   "settings.permissions.appliesTo": "Aplica-se a",
   "settings.permissions.ruleHint": "Indique a ação e quem ou o que ela afeta, como “E-mails para team@example.com”.",
-  "settings.permissions.boundary": "Uma regra de “Permitir sem perguntar” no formato “command: algo” é comparada exatamente com a aprovação pendente e aprovada sozinha; se “Sempre perguntar” casar com essa mesma linha, ele ainda pergunta. As demais regras, incluindo todas as de Sempre perguntar, são instruções para os seus Bots. As políticas de aprovação do provedor decidem o resto.",  "settings.permissions.ruleSecret": "Uma regra não pode conter uma senha, uma chave nem um link com um token. Descreva a ação em vez disso.",
+  "settings.permissions.boundary": "Uma regra de “Permitir sem perguntar” no formato “command: algo” é comparada exatamente com a aprovação pendente e aprovada sozinha; se “Sempre perguntar” casar com essa mesma linha, ele ainda pergunta. As demais regras, incluindo todas as de Sempre perguntar, são instruções para os seus Bots. As políticas de aprovação do provedor decidem o resto.",
+  "settings.permissions.ruleSecret": "Uma regra não pode conter uma senha, uma chave nem um link com um token. Descreva a ação em vez disso.",
 
   "settings.permissions.autoReviewOnToast": "Revisão automática ativada",
   "settings.permissions.autoReviewOffToast": "Revisão automática desativada",
