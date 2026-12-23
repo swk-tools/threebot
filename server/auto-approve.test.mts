@@ -16,7 +16,9 @@ const approval = ({ requestId = "req-1", requestKind = "command", prompt = "MCP 
   return { turnItems: items, runtimeRequests: [{ id: requestId, kind: requestKind, status: "pending", responseCapability: { type: "live" } }] };
 };
 
-function scripted({ autoReview = true, rules = { alwaysAsk: [] as string[], allowWithoutAsking: [] as string[] }, bots = [{ slug: "alpha", projectId: "p-alpha", mainThreadId: "main" }] } = {}) {
+type ScriptedBot = { slug: string; projectId: string; mainThreadId: string; adopted?: boolean };
+
+function scripted({ autoReview = true, rules = { alwaysAsk: [] as string[], allowWithoutAsking: [] as string[] }, bots = [{ slug: "alpha", projectId: "p-alpha", mainThreadId: "main" }] as ScriptedBot[] } = {}) {
   let shellListener: ((event: unknown) => void) | null = null;
   const projections = new Map<string, unknown>();
   const dispatched: Record<string, any>[] = [];
@@ -164,6 +166,23 @@ test("the person's own thread is theirs, even in a Bot's project", async () => {
   t3.approver.stop();
 });
 
+test("an adopted Bot's project is shared with the person, so only its own chat is its own", async () => {
+  const t3 = await harness({
+    bots: [{ slug: "repo", projectId: "p-repo", mainThreadId: "main", adopted: true }],
+    rules: { alwaysAsk: [], allowWithoutAsking: ["command: MCP Tool browser_navigate"] },
+  });
+  t3.projections.set("human-thread", approval());
+  t3.shell({ kind: "snapshot", snapshot: { threads: [thread("human-thread", { projectId: "p-repo", pendingRuntimeRequest: { id: "req-1", kind: "command" } })] } });
+  await t3.approver.idle("human-thread");
+  assert.deepEqual(t3.reads, [], "a human thread in an adopted project is never read");
+  assert.equal(t3.dispatched.length, 0);
+  t3.projections.set("main", approval());
+  t3.shell({ kind: "thread.updated", thread: waiting("main", "command", { projectId: "p-repo" }) });
+  await t3.approver.idle("main");
+  assert.equal(t3.dispatched.length, 1, "the adopted Bot's own chat is still answered");
+  t3.approver.stop();
+});
+
 test("a question or a secret card is never answered, whatever the rules say", async () => {
   const t3 = await harness({ rules: { alwaysAsk: [], allowWithoutAsking: ["user_input: Which sample?", "secret: Sign in"] } });
   t3.projections.set("main", { turnItems: [], runtimeRequests: [{ id: "q1", kind: "user_input", status: "pending" }, { id: "s1", kind: "secret", status: "pending" }] });
@@ -230,4 +249,7 @@ test("botThreadOwner covers a Bot's chat, its project and what descends from the
   assert.equal(botThreadOwner(bots, thread("delegated"))?.slug, "alpha");
   assert.equal(botThreadOwner(bots, thread("child", { projectId: "p-other", lineage: { rootThreadId: "main", parentThreadId: "main" } }))?.slug, "alpha");
   assert.equal(botThreadOwner(bots, thread("someone-else", { projectId: "p-user" })), null);
+  const adopted = [{ slug: "repo", projectId: "p-repo", mainThreadId: "repo-main", adopted: true }];
+  assert.equal(botThreadOwner(adopted, thread("repo-main", { projectId: "p-repo" }))?.slug, "repo");
+  assert.equal(botThreadOwner(adopted, thread("human", { projectId: "p-repo" })), null);
 });

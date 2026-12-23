@@ -31,7 +31,7 @@ import {
 import { isProjectEnrichmentSnapshot, type SharedT3Streams, type StreamHandleLike } from "./t3-observations.mts";
 import { createThrottledLog, isTransientT3Error } from "./t3-transient.mts";
 
-type Bot = { slug: string; projectId?: string | null; mainThreadId?: string | null };
+type Bot = { slug: string; projectId?: string | null; mainThreadId?: string | null; adopted?: boolean };
 
 /** A thread from T3's shell, as far as this file reads it. */
 export type ShellThread = {
@@ -77,7 +77,8 @@ function isApprovalPending(value: unknown): boolean {
 export function botThreadOwner(bots: readonly Bot[], thread: ShellThread): Bot | null {
   const own = bots.find((bot) => bot.mainThreadId && bot.mainThreadId === thread.id);
   if (own) return own;
-  const project = bots.find((bot) => !!bot.projectId && bot.projectId === thread.projectId);
+  // An adopted Bot shares its project with the person's own threads, so only its chat and descendants are its own.
+  const project = bots.find((bot) => !bot.adopted && !!bot.projectId && bot.projectId === thread.projectId);
   if (project) return project;
   return bots.find((bot) => !!bot.mainThreadId
     && (thread.lineage?.rootThreadId === bot.mainThreadId || thread.lineage?.parentThreadId === bot.mainThreadId)) ?? null;
