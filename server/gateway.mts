@@ -1167,6 +1167,7 @@ function stopGateway() {
   for (const socket of auth.upgraded) socket.destroy();
   pushNotifier.stop();
   modelFailover.stop();
+  autoApprover.stop();
   routineHistoryRoutes.close();
   localStreams.close();
   monitors.stopTimers();
