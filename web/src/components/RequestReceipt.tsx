@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { approvalRuleLine, approvalRuleRefusal, collapseText } from "../../../shared/approval-rules.mts";
 import clsx from "clsx";
 import { Ban, Check, ChevronDown, Clock, KeyRound, MessageSquareCheck, ShieldBan, ShieldCheck, ShieldX, SlidersHorizontal } from "lucide-react";
 import { approvalDecision, questionAnswers, requestQuestions, requestStatus, secretLink, secretStatus, type ApprovalDecision, type RequestStatus } from "../lib/runtimeRequests";
@@ -35,7 +36,6 @@ export type SecretReceiptInput = {
 export type ReceiptSummaryInput = ApprovalReceiptInput | QuestionReceiptInput | SecretReceiptInput;
 
 const MAX_SUMMARY_ANSWER = 64;
-const MAX_RULE_PATTERN = 160;
 
 const APPROVAL_SUBJECT_BY_KIND: Readonly<Record<string, string>> = {
   command: "bash command",
@@ -379,20 +379,23 @@ export type BuildApprovalRuleInput = {
 };
 
 /**
- * Derives a clean, deterministic gateway rule payload for an "Always" or "Never" decision.
+ * Derives a clean, deterministic gateway rule payload for an "Always" or "Never" decision, or null
+ * when the action can't be held as a rule: the gateway matches a rule verbatim against the line it
+ * derives for a pending request, so a target that would have to be shortened, or that copies a
+ * credential, a URL with a token, or a message body out of the card, is refused rather than stored.
  */
-export function buildApprovalRulePayload(input: BuildApprovalRuleInput): ApprovalRulePayload {
+export function buildApprovalRulePayload(input: BuildApprovalRuleInput): ApprovalRulePayload | null {
   const requestKind = cleanSingleLine(input.requestKind, 48) || "action";
-  const rawTarget = cleanSingleLine(input.target, MAX_RULE_PATTERN)
-    || cleanSingleLine(input.prompt, MAX_RULE_PATTERN)
-    || cleanSingleLine(input.title, MAX_RULE_PATTERN);
-  const pattern = rawTarget ? `${requestKind}: ${rawTarget}` : requestKind;
+  const rawTarget = collapseText(input.target) || collapseText(input.prompt) || collapseText(input.title);
+  if (approvalRuleRefusal(rawTarget)) return null;
+  const pattern = approvalRuleLine(requestKind, rawTarget);
+  if (!pattern) return null;
   const scope: RuleScope = input.scope ?? (input.botSlug ? "bot" : "global");
 
   return {
     policy: input.policy,
     bucket: input.policy === "allow" ? "allowWithoutAsking" : "neverAllow",
-    pattern: pattern.slice(0, MAX_RULE_PATTERN),
+    pattern,
     requestKind,
     ...(rawTarget ? { target: rawTarget } : {}),
     scope,
@@ -469,16 +472,18 @@ export function RuleActionMenu({
   }, [open]);
 
   const previewPattern = useMemo(
-    () => buildApprovalRulePayload({ policy: "allow", requestKind, title, prompt, target, scope, botSlug, requestId }).pattern,
+    () => buildApprovalRulePayload({ policy: "allow", requestKind, title, prompt, target, scope, botSlug, requestId })?.pattern ?? null,
     [requestKind, title, prompt, target, scope, botSlug, requestId],
   );
 
   const choose = async (policy: RulePolicy) => {
     if (disabled || lockRef.current) return;
+    const payload = buildApprovalRulePayload({ policy, requestKind, title, prompt, target, scope, botSlug, requestId });
+    // Nothing to store: the menu says why, and these actions stay per-card.
+    if (!payload) return;
     lockRef.current = true;
     setSaving(policy);
     setError(null);
-    const payload = buildApprovalRulePayload({ policy, requestKind, title, prompt, target, scope, botSlug, requestId });
     try {
       await onSaveRule(payload);
       setOpen(false);
@@ -499,6 +504,8 @@ export function RuleActionMenu({
   };
 
   const controlsDisabled = disabled || saving !== null;
+  // A rule that can't be stored exactly as it is shown is never offered, though the menu still opens to say why.
+  const actionsDisabled = controlsDisabled || previewPattern === null;
 
   return (
     <div ref={rootRef} className={clsx("rule-action-menu relative inline-flex", className)}>
@@ -529,7 +536,9 @@ export function RuleActionMenu({
           className="pop-in absolute right-0 bottom-full z-40 mb-1.5 w-[240px] rounded-xl border border-line bg-elevated p-1.5 shadow-[var(--shadow-pop)]"
         >
           <div className="px-2 py-1 text-[11px] leading-4 text-muted">
-            <span className="block truncate font-mono text-fg/80" title={previewPattern}>{previewPattern}</span>
+            {previewPattern
+              ? <span className="block truncate font-mono text-fg/80" title={previewPattern}>{previewPattern}</span>
+              : <span className="block">This action can't be saved as a rule: its text is too long or holds a credential. Approve it each time instead.</span>}
           </div>
 
           {botSlug && (
@@ -537,7 +546,7 @@ export function RuleActionMenu({
               <button
                 type="button"
                 aria-pressed={scope === "bot"}
-                disabled={controlsDisabled}
+                disabled={actionsDisabled}
                 onClick={() => setScope("bot")}
                 className={clsx(
                   "flex-1 rounded-lg px-2 py-1 text-[11.5px] font-medium transition-colors",
@@ -549,7 +558,7 @@ export function RuleActionMenu({
               <button
                 type="button"
                 aria-pressed={scope === "global"}
-                disabled={controlsDisabled}
+                disabled={actionsDisabled}
                 onClick={() => setScope("global")}
                 className={clsx(
                   "flex-1 rounded-lg px-2 py-1 text-[11.5px] font-medium transition-colors",
@@ -568,7 +577,7 @@ export function RuleActionMenu({
             type="button"
             role="menuitem"
             data-rule-policy="allow"
-            disabled={controlsDisabled}
+            disabled={actionsDisabled}
             onClick={() => void choose("allow")}
             className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-fg transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40"
           >
@@ -584,7 +593,7 @@ export function RuleActionMenu({
             type="button"
             role="menuitem"
             data-rule-policy="deny"
-            disabled={controlsDisabled}
+            disabled={actionsDisabled}
             onClick={() => void choose("deny")}
             className="mt-0.5 flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-danger transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40"
           >

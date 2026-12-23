@@ -279,3 +279,37 @@ test("RuleActionMenu shows an inline alert and stays open when persistence rejec
     await view.unmount();
   }
 });
+
+test("buildApprovalRulePayload refuses a rule it would have to shorten or that copies a credential", () => {
+  const base = { policy: "allow" as const, requestKind: "command" };
+  assert.equal(buildApprovalRulePayload({ ...base, prompt: "x".repeat(161) }), null, "a target too long to hold is refused, never cut down");
+  assert.equal(buildApprovalRulePayload({ ...base, prompt: 'curl -H "Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwx" https://api.example.com' }), null);
+  assert.equal(buildApprovalRulePayload({ ...base, prompt: "open https://api.example.com/cb?access_token=abcdef1234567890" }), null);
+  assert.equal(buildApprovalRulePayload({ ...base, prompt: "   " }), null, "an action with no text has no line to match");
+  const ok = buildApprovalRulePayload({ ...base, prompt: "MCP Tool browser_navigate" });
+  assert.equal(ok?.pattern, "command: MCP Tool browser_navigate");
+});
+
+test("RuleActionMenu offers no rule when the action can't be stored as one", async () => {
+  const saved: unknown[] = [];
+  const view = await render(
+    h(RuleActionMenu, {
+      requestKind: "command",
+      prompt: 'open https://api.example.com/cb?access_token=abcdef1234567890',
+      onSaveRule: (payload: unknown) => { saved.push(payload); },
+    }),
+  );
+  try {
+    const trigger = view.container.querySelector<HTMLButtonElement>("button[aria-haspopup='menu']")!;
+    await act(async () => { trigger.click(); });
+    const allowBtn = view.container.querySelector<HTMLButtonElement>("[data-rule-policy='allow']");
+    const denyBtn = view.container.querySelector<HTMLButtonElement>("[data-rule-policy='deny']");
+    assert.equal(allowBtn?.disabled, true);
+    assert.equal(denyBtn?.disabled, true);
+    assert.match(view.container.textContent ?? "", /can't be saved as a rule/);
+    await act(async () => { allowBtn?.click(); });
+    assert.equal(saved.length, 0, "nothing is saved, and nothing is silently shortened");
+  } finally {
+    await view.unmount();
+  }
+});
