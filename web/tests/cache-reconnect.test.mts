@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { clearCache, readRooms, resetCacheForTest, writeRooms } from "../src/lib/threadCache.ts";
-import type { RoomSummary } from "../src/lib/rooms.ts";
+import { buildOnce, entryChunk } from "./support.mts";
+import { fileURLToPath } from "node:url";
 
-const room = { id: "r1", name: "Launch" } as RoomSummary;
+const bundle = await buildOnce({ configFile: false, logLevel: "silent", ssr: { noExternal: true }, build: { ssr: fileURLToPath(new URL("../src/lib/threadCache.ts", import.meta.url)), write: false } });
+const { clearCache, readRooms, resetCacheForTest, writeRooms } = await import(`data:text/javascript;base64,${Buffer.from(entryChunk(bundle).code).toString("base64")}`);
+
+const room = { id: "r1", name: "Launch" };
 
 /** IndexedDB with one store, whose connection a test can lose the way iOS drops one while the app is in the background. */
 function fakeIndexedDB() {
