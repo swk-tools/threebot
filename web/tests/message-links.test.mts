@@ -480,3 +480,39 @@ test("a linked thread surfaces pending async questions on native peerLinks strea
     globalThis.EventSource = OriginalEventSource;
   }
 });
+
+test("a linked thread's draft stays with its thread, and a late send only clears what it sent", async () => {
+  const originals = { read: api.readRemote, send: api.sendRemote };
+  const sent: { threadId: string; text: string; finish: () => void }[] = [];
+  api.readRemote = async () => ({ thread: null, items: [] });
+  api.sendRemote = (_environmentId, threadId, text) => new Promise((resolve) => { sent.push({ threadId, text, finish: () => resolve({}) }); });
+  const show = (id: string) => act(async () => { root.render(h(RemoteThread, { bot, threadId: `environment:env-1:${id}` })); await flush(); });
+  const box = () => host.querySelector("form textarea") as HTMLTextAreaElement;
+  const write = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(box(), value);
+    box().dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  const submit = () => act(async () => { host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+  try {
+    await show("thread-1");
+    await write("delete the staging copy");
+    await show("thread-2");
+    assert.equal(box().value, "", "text written for thread 1 must not be one Enter away from thread 2");
+    await show("thread-1");
+    assert.equal(box().value, "delete the staging copy", "and it is still there on the way back");
+
+    await submit();
+    await show("thread-2");
+    await write("hello two");
+    await submit();
+    assert.deepEqual(sent.map(({ threadId, text }) => [threadId, text]), [["thread-1", "delete the staging copy"], ["thread-2", "hello two"]]);
+    await write("hello two, and more");
+    await act(async () => { sent[0].finish(); sent[1].finish(); await flush(); });
+    assert.equal(box().value, "hello two, and more");
+    await show("thread-1");
+    assert.equal(box().value, "");
+  } finally {
+    api.readRemote = originals.read;
+    api.sendRemote = originals.send;
+  }
+});

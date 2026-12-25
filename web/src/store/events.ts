@@ -36,6 +36,8 @@ let source: EventSource | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let backoffMs = 1_000;
 let hadConnection = false;
+/** A failed attempt before the first connection: what is on screen came from a saved copy. */
+let missedConnection = false;
 let connect: (() => void) | null = null;
 
 export type FeedbackEvent = { action?: string; id?: string; threadId?: string; mode?: "ask" | "background" | "off" };
@@ -74,7 +76,7 @@ export function startGatewayEvents(handlers: GatewayEventHandlers) {
       backoffMs = 1_000;
       // The first one too: a draft proposed between the page's first read and this connection sent no event here.
       for (const listener of draftListeners) listener();
-      if (hadConnection) {
+      if (hadConnection || missedConnection) {
         handlers.onReconnect();
         for (const listener of failoverListeners) listener({});
         notifyRoutineHandoffs();
@@ -110,6 +112,7 @@ export function startGatewayEvents(handlers: GatewayEventHandlers) {
     });
     es.onerror = () => {
       if (source !== es) return;
+      missedConnection = true;
       es.close();
       source = null;
       if (reconnectTimer) clearTimeout(reconnectTimer);

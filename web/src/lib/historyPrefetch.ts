@@ -21,8 +21,10 @@ export const anchoredScrollTop = (before: { scrollTop: number; scrollHeight: num
  * Watch a scroll container and call `loadOlder` when the reader nears the top. Keeps the reader's place
  * when the page lands. `loadOlder` resolves once its items are rendered (or rejects; the next scroll retries).
  */
-export function useHistoryPrefetch({ container, hasMore, loadOlder, enabled = true, screens = 2, eager = true }: {
+export function useHistoryPrefetch({ container, view, hasMore, loadOlder, enabled = true, screens = 2, eager = true }: {
   container: RefObject<HTMLElement | null>;
+  /** The conversation in the container, which stays mounted when another one opens in it. */
+  view: string | null | undefined;
   hasMore: boolean;
   loadOlder: () => Promise<void>;
   enabled?: boolean;
@@ -30,8 +32,8 @@ export function useHistoryPrefetch({ container, hasMore, loadOlder, enabled = tr
   eager?: boolean;
 }) {
   const loading = useRef(false);
-  const latest = useRef({ hasMore, loadOlder, screens });
-  latest.current = { hasMore, loadOlder, screens };
+  const latest = useRef({ view, hasMore, loadOlder, screens });
+  latest.current = { view, hasMore, loadOlder, screens };
 
   useEffect(() => {
     const element = container.current;
@@ -39,11 +41,12 @@ export function useHistoryPrefetch({ container, hasMore, loadOlder, enabled = tr
     let frame = 0;
     const check = () => {
       frame = 0;
-      const { hasMore: more, loadOlder: load, screens: ahead } = latest.current;
+      const { view: asked, hasMore: more, loadOlder: load, screens: ahead } = latest.current;
       if (!shouldPrefetch({ scrollTop: element.scrollTop, clientHeight: element.clientHeight, hasMore: more, loading: loading.current, screens: ahead })) return;
       loading.current = true;
       const before = { scrollTop: element.scrollTop, scrollHeight: element.scrollHeight };
       load().then(() => {
+        if (latest.current.view !== asked) return;
         // The page landed above the view: move down by what it added so the same message stays in place.
         if (element.scrollHeight !== before.scrollHeight) element.scrollTop = anchoredScrollTop({ scrollTop: element.scrollTop, scrollHeight: before.scrollHeight }, element.scrollHeight);
       }, () => { /* the next scroll retries */ }).finally(() => { loading.current = false; });

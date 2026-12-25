@@ -289,6 +289,7 @@ function MemoryFileCard({ title, file, empty, editing, locked, scope, onEdit, on
         aria-describedby={stats.truncated || stats.nearLimit !== "none" ? `${meterId} ${noticeId}` : meterId}
         className="memory-editor block w-full resize-y rounded-lg bg-transparent p-2 font-mono text-[12.5px] leading-[20px] outline-none"
         value={draft}
+        readOnly={saving}
         rows={rows}
         autoFocus
         spellCheck
@@ -301,7 +302,7 @@ function MemoryFileCard({ title, file, empty, editing, locked, scope, onEdit, on
         {botName} changed this file while you were editing.
         <div className="mt-2 flex flex-wrap gap-2">
           <Pill variant="soft" className="h-7 text-[12px]" disabled={saving} onClick={() => void save(conflict.revision)}>Save mine over it</Pill>
-          <Pill variant="soft" className="h-7 text-[12px]" onClick={useTheirs}>Load theirs</Pill>
+          <Pill variant="soft" className="h-7 text-[12px]" disabled={saving} onClick={useTheirs}>Load theirs</Pill>
         </div>
       </div>}
       <p id={meterId} className="mt-2 px-1 text-[12px] leading-relaxed text-muted">{meterText(stats, true)}</p>
@@ -311,7 +312,7 @@ function MemoryFileCard({ title, file, empty, editing, locked, scope, onEdit, on
       <span role="status" aria-live="polite" className="sr-only">{announcement}</span>
       <div className="mt-2 flex items-center gap-2 px-1">
         <span className="mr-auto text-[11.5px] text-muted">Markdown · ⌘S to save</span>
-        <Pill variant="soft" className="h-7 text-[12px]" onClick={cancel}>Cancel</Pill>
+        <Pill variant="soft" className="h-7 text-[12px]" disabled={saving} onClick={cancel}>Cancel</Pill>
         <Pill className="h-7 text-[12px]" disabled={saving || draft === file.text && !conflict} onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Pill>
       </div>
     </div> : <>

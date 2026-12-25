@@ -499,6 +499,10 @@ export function RoomView({ roomId, onBack }: { roomId: string; onBack?: () => vo
   );
 }
 
+/** Sends still on their way, by room: a composer that was left and reopened must not offer the same message again. */
+type RoomSend = { text: string; files: string[]; done: Promise<string | null> };
+const roomSends = new Map<string, RoomSend>();
+
 function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, running, stopping, onStop }: {
   roomId: string;
   members: MemberView[];
@@ -520,8 +524,8 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
   const attachments = usePendingAttachments(initialDraft.attachments);
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(null);
   const [focused, setFocused] = useState(false);
-  const [sending, setSending] = useState(false);
-  const sendPending = useRef(false);
+  const [sending, setSending] = useState(() => roomSends.has(roomId));
+  const sendPending = useRef(sending);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState("");
@@ -571,6 +575,23 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
   useEffect(() => {
     focus.onEntry(ta.current, { blocked: true });
   }, [focus, roomId]);
+
+  // Take over a send started before this composer was mounted, once it lands.
+  useEffect(() => {
+    const send = roomSends.get(roomId);
+    if (!send) return;
+    let current = true;
+    void send.done.then((failure) => {
+      if (!current) return;
+      sendPending.current = false;
+      setSending(false);
+      if (failure !== null) { setError(failure); return; }
+      setText((value) => value === send.text ? "" : value);
+      for (const id of send.files) attachments.remove(id);
+    });
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomId]);
 
   const removeMention = (token: string) => {
     const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -647,6 +668,10 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
     sendPending.current = true;
     setSending(true);
     setError("");
+    let settle!: (failure: string | null) => void;
+    const send: RoomSend = { text, files: attachments.ready.map((file) => file.id), done: new Promise((resolve) => { settle = resolve; }) };
+    roomSends.set(roomId, send);
+    let failure: string | null = null;
     try {
       await sendRoomMessage(roomId, trimmed, mentions, null, attachments.ready);
       // Only acknowledge the submitted selection. The user can keep writing while we wait.
@@ -662,8 +687,11 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
       dismissed.current = null;
       requestAnimationFrame(() => ta.current?.focus({ preventScroll: true }));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("rooms.composer.sendError"));
+      failure = cause instanceof Error ? cause.message : t("rooms.composer.sendError");
+      setError(failure);
     } finally {
+      roomSends.delete(roomId);
+      settle(failure);
       sendPending.current = false;
       setSending(false);
     }

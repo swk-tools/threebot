@@ -270,6 +270,7 @@ test("actual app build precaches core shell on install and caches optional asset
   const katexFonts = app.manifest.entries.filter((entry) => /\/KaTeX_[^/]+\.woff2$/.test(entry.url));
   assert.ok(katexFonts.length > 0, "the build still ships KaTeX's fonts");
   assert.deepEqual(katexFonts.filter((entry) => !entry.optional), [], "KaTeX fonts are optional, not core");
+  assert.deepEqual([...app.files.keys()].filter((name) => /KaTeX_.*\.(woff|ttf)$/.test(name)), [], "only the woff2 copy of each font ships");
   assert.equal(app.manifest.entries.filter((entry) => /\/katex-[^/]+\.js$/.test(entry.url)).length, 1, "one KaTeX chunk, shared by math and diagrams");
   const cssOf = (entry) => app.files.get(decodeURIComponent(entry.url.slice(1))).toString();
   assert.equal(core.filter((entry) => entry.url.endsWith(".css")).some((entry) => cssOf(entry).includes("KaTeX_Main")), false, "the core stylesheets leave KaTeX's out");
@@ -929,4 +930,26 @@ test("a nested app scope stores a share under its own base", async () => {
   const read = await readShare(runtime.caches, shareBase(location.href), id);
   assert.equal(read.state, "ready");
   assert.equal(read.payload.text, "Nested");
+});
+
+test("libraries keep their file names when only the app changes, so an update doesn't download them again", () => {
+  // A chunk's name covers what it imports, so a library chunk that imports app code is renamed by every app change.
+  const chunks = ([...app.chunkModules.keys()] as string[]).filter((name) => app.files.has(name));
+  const imports = new Map(chunks.map((name) => [name, [...app.files.get(name).toString().matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map((match) => `assets/${match[1]}`)]));
+  const reaches = (name: string, seen = new Set<string>()): Set<string> => {
+    if (!seen.has(name)) { seen.add(name); for (const next of imports.get(name) ?? []) reaches(next, seen); }
+    return seen;
+  };
+  const isApp = (id: string) => !id.includes("node_modules/") && !id.startsWith("\0") && !id.includes("rolldown/runtime");
+  const holding = (pattern: RegExp) => {
+    const found = chunks.filter((name) => app.chunkModules.get(name).some((id) => pattern.test(id)));
+    assert.ok(found.length > 0, `a chunk holds ${pattern}`);
+    return found;
+  };
+  for (const library of [/node_modules\/react-dom\//, /node_modules\/micromark\//, /node_modules\/mermaid\//, /node_modules\/katex\//, /node_modules\/pdfjs-dist\/.*pdf\.mjs$/]) {
+    for (const chunk of holding(library)) for (const reached of reaches(chunk)) {
+      assert.deepEqual(app.chunkModules.get(reached).filter(isApp), [], `${chunk} depends on app code in ${reached}`);
+    }
+  }
+  assert.equal(chunks.some((name) => app.chunkModules.get(name).some((id) => id.includes("/mdast-util-to-markdown/"))), false, "the unused Markdown writer stays out");
 });

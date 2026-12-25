@@ -1092,3 +1092,39 @@ test('concurrent cold /latest requests wait for initial task snapshot, archived 
   assert.equal(resNew.status, 200);
   assert.ok(Date.now() - swapStart < 2_000, 'replacing RPC client must unblock settleThread immediately');
 });
+
+test('saving to SQLite writes only what changed, and a reread equals memory after edits, trims, removal and a failed save', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'routine-writes-')); const file = join(root, 'history.json');
+  const db = createDatabase(join(root, 'threebot.db'));
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true, maxRetries: 5 }); });
+  const changes = () => (db.raw.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+  const writes = async (work: () => Promise<unknown>) => { const before = changes(); await work(); return changes() - before; };
+  const history = createRoutineHistory({ file, db, limit: 3 });
+  const run = (task: string, n: number, status = 'completed') => ({ id: `${task}-${n}`, threadId: `thread-${task}`, userMessageId: `message-${task}-${n}`, requestedAt: `2026-01-0${n}T00:00:00.000Z`, startedAt: `2026-01-0${n}T00:00:00.000Z`, status });
+  const projection = (task: string, runs: ReturnType<typeof run>[]) => ({ messages: runs.map((r) => ({ id: r.userMessageId, scheduledTaskId: task })), runs }) as any;
+  const feed = (task: string, ...runs: ReturnType<typeof run>[]) => history.consumeProjection(projection(task, runs), new Set([task]));
+  const same = async () => {
+    for (const task of ['a', 'b']) assert.deepEqual((await createRoutineHistory({ file, db, limit: 3 }).get(task)).rows, (await history.get(task)).rows);
+  };
+
+  await feed('a', run('a', 1), run('a', 2), run('a', 3, 'running'));
+  await feed('b', run('b', 1));
+  await same();
+  const summary = [{ id: 'a', lastRunAt: '2026-01-03T00:00:00.000Z', lastRunStatus: 'completed' }] as any;
+  assert.equal(await writes(() => history.consumeTasks(summary)), 0, 'an event that changes nothing writes nothing');
+  assert.equal(await writes(() => feed('a', run('a', 1), run('a', 2), run('a', 3, 'running'))), 0);
+  assert.equal(await writes(() => feed('a', run('a', 3))) <= 2, true, 'one run that finished is one row');
+  await same();
+  await feed('a', run('a', 4)); // The oldest run falls off the limit.
+  assert.equal((await history.get('a')).rows.length, 3);
+  await same();
+
+  db.raw.exec("CREATE TRIGGER refuse BEFORE INSERT ON routine_history BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  await assert.rejects(feed('b', run('b', 2)), /disk full/);
+  db.raw.exec('DROP TRIGGER refuse');
+  await history.consumeTasks(summary);
+  await same();
+  await history.remove('a');
+  assert.equal((await history.get('a')).rows.length, 0);
+  await same();
+});

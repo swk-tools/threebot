@@ -103,24 +103,28 @@ export function createMachineRoutes({
     if (!streamLinkedThread) return send(res, 409, { error: "Live linked thread streaming is not available on this T3 Code." });
     let closed = false;
     let handle: T3StreamHandle | null = null;
-    try {
-      handle = await streamLinkedThread(environmentId, threadId, (item) => {
-        if (!closed) res.write(`event: item\ndata: ${JSON.stringify(item)}\n\n`);
-      });
-    } catch (error) {
-      return send(res, machine.status === "online" ? 502 : 503, { error: (error as Error).message || "Couldn't open linked thread stream." });
-    }
-    if (!handle) return send(res, 409, { error: "Live linked thread streaming is not supported by this T3 Code." });
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
-    res.write(`event: hello\ndata: ${JSON.stringify({ environmentId, threadId, machine })}\n\n`);
-    const heartbeat = setInterval(() => { if (!closed) res.write(": keepalive\n\n"); }, 20_000);
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     const cleanup = () => {
       if (closed) return;
       closed = true;
       clearInterval(heartbeat);
       try { handle?.cancel(); } catch {}
     };
-    req.on("close", cleanup);
+    // Before the wait below: someone who leaves while the stream opens must still end it.
+    res.on("close", cleanup);
+    try {
+      handle = await streamLinkedThread(environmentId, threadId, (item) => {
+        if (!closed) res.write(`event: item\ndata: ${JSON.stringify(item)}\n\n`);
+      });
+    } catch (error) {
+      if (closed) return;
+      return send(res, machine.status === "online" ? 502 : 503, { error: (error as Error).message || "Couldn't open linked thread stream." });
+    }
+    if (closed) { try { handle?.cancel(); } catch {} return; }
+    if (!handle) return send(res, 409, { error: "Live linked thread streaming is not supported by this T3 Code." });
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
+    res.write(`event: hello\ndata: ${JSON.stringify({ environmentId, threadId, machine })}\n\n`);
+    heartbeat = setInterval(() => { if (!closed) res.write(": keepalive\n\n"); }, 20_000);
     handle.done.then(() => { if (!closed) { res.write("event: end\ndata: {}\n\n"); res.end(); cleanup(); } })
       .catch((error) => { if (!closed) { res.write(`event: error\ndata: ${JSON.stringify({ error: (error as Error)?.message ?? "Stream ended" })}\n\n`); res.end(); cleanup(); } });
   });

@@ -117,7 +117,10 @@ beforeEach(async () => {
   document.body.append(host);
   root = runtime.createRoot(host);
 });
-afterEach(async () => { await runtime.act(async () => root.unmount()); document.body.replaceChildren(); });
+afterEach(async () => {
+  // A send still on its way belongs to its room, not to the composer: don't leave one for the next test.
+  await runtime.act(async () => { for (const request of requests) request.resolve(new Response("{}", { status: 500 })); });
+  await runtime.act(async () => root.unmount()); document.body.replaceChildren(); });
 after(async () => {
   URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke;
   for (const channel of channels) { channel.port1.close(); channel.port2.close(); }
@@ -364,6 +367,39 @@ test("a late room receipt only clears the submitted text and files, even after a
   const persisted = runtime.readRoomDraft("room-1");
   assert.equal(persisted.text, "Next message");
   assert.deepEqual(persisted.attachments.map(item => item.name), ["second.png"]);
+});
+
+test("leaving a room mid-send and coming back can't send the message twice", async () => {
+  await mount(); await type("Ship it"); await choose("first.png"); await finishUpload();
+  await click(send());
+  await runtime.act(async () => root.render(null));
+  await mount();
+  assert.equal(textarea().value, "Ship it", "the draft stays until the send is confirmed");
+  assert.equal(send().disabled, true);
+  await click(send());
+  assert.equal(requests.length, 1);
+  await runtime.act(async () => requests[0].resolve(Response.json({ turn: { id: "sent" } })));
+  assert.equal(textarea().value, "");
+  assert.equal(pending().length, 0);
+  assert.equal(runtime.readRoomDraft("room-1").text, "");
+});
+
+test("a send that lands after coming back keeps what was typed since, and a failed one can be retried", async () => {
+  await mount(); await type("First");
+  await click(send());
+  await runtime.act(async () => root.render(null));
+  await mount(); await type("Second");
+  await runtime.act(async () => requests[0].resolve(Response.json({ turn: { id: "sent" } })));
+  assert.equal(textarea().value, "Second");
+  assert.equal(send().disabled, false);
+
+  await click(send());
+  await runtime.act(async () => root.render(null));
+  await mount();
+  await runtime.act(async () => requests[1].resolve(new Response("{}", { status: 500 })));
+  assert.equal(textarea().value, "Second");
+  assert.equal(send().disabled, false);
+  assert.ok(host.querySelector('[role="alert"]'), "the failure is shown to whoever came back");
 });
 
 test("a mixed room subscribes on each member's machine and renders the remote reply once", async (t) => {

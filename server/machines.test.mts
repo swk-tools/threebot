@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createMachines, machineStatus, pairedRoutesFile, safeOrigin, type PeerLink } from "./machines.mts";
 import { createEnvironmentRouter } from "./environment-routes.mts";
 import { PeerRequestError } from "./peer-network.mts";
+import { createMachineRoutes } from "./routes/machines.mts";
 
 const LOCAL = { environmentId: "this-mac", label: "Air M5", serverVersion: "0.1.9", platform: { machine: "laptop" }, capabilities: { peerLinks: true } };
 const link = (environmentId: string, label: string, status: PeerLink["status"], urls = [`https://${environmentId}.ts.net`]): PeerLink =>
@@ -1141,4 +1144,27 @@ test("probeThreebot attaches structured diagnostics to unreachable gateways and 
   assert.equal(recovered.threebotStatus, "detected");
   assert.equal(recovered.threebotError, undefined);
   assert.equal(recovered.threebotDiagnostic, undefined);
+});
+
+test("leaving a linked thread while its stream is still opening ends the stream", async (t) => {
+  let opening!: () => void, open!: () => void, cancelled!: () => void;
+  const asked = new Promise<void>((resolve) => { opening = resolve; });
+  const ready = new Promise<void>((resolve) => { open = resolve; });
+  const ended = new Promise<string>((resolve) => { cancelled = () => resolve("cancelled"); });
+  const routes = createMachineRoutes({
+    machineFor: async () => ({ route: "linked", status: "online", label: "NAS" }),
+    streamLinkedThread: async () => { opening(); await ready; return { done: new Promise(() => {}), cancel: () => cancelled() }; },
+  } as unknown as Parameters<typeof createMachineRoutes>[0]);
+  let closed!: () => void;
+  const gone = new Promise<void>((resolve) => { closed = resolve; });
+  const server = http.createServer((req, res) => { res.on("close", closed); void routes.handle(req, res, new URL(req.url!, "http://x")); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const request = http.get({ port: (server.address() as AddressInfo).port, path: "/api/machines/nas/threads/thread/stream" });
+  request.on("error", () => {});
+  await asked;
+  request.destroy();
+  await gone;
+  open();
+  assert.equal(await Promise.race([ended, delay(1_000, "still open")]), "cancelled");
 });

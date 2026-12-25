@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { remarkGfm } from "../lib/remarkSyntax";
 import { Code2, Eye, Maximize2 } from "lucide-react";
 import { type HtmlRenderThemeTokens } from "../lib/htmlRenderProtocol";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";

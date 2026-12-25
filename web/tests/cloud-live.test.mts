@@ -325,3 +325,35 @@ test("socket closing or aborting settles startLiveDictation immediately even if 
     }
   }
 });
+
+test("stopping on a connection that died silently still ends the dictation", async (t) => {
+  let socket!: FakeWebSocket;
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 1;
+    sent: unknown[] = [];
+    onclose: ((event: { code: number }) => void) | null = null;
+    constructor() { socket = this; }
+    send(message: unknown) { this.sent.push(message); }
+    close() { /* A dead connection never reports its close. */ }
+  }
+  const node = () => ({ connect() {}, disconnect() {}, onaudioprocess: null });
+  class FakeAudioContext { state = "running"; destination = {}; createMediaStreamSource = node; createScriptProcessor = node; async close() {} }
+  const globals = {
+    navigator: { mediaDevices: { async getUserMedia() { return { getTracks: () => [{ stop() {} }] }; } } },
+    window: { AudioContext: FakeAudioContext }, location: { protocol: "http:", host: "gateway.invalid" }, WebSocket: FakeWebSocket,
+  };
+  const originals = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  t.after(() => { for (const [key, descriptor] of originals) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let ends = 0;
+  const dictation = await startLiveDictation({ lang: "en-US", onText() {}, onError: assert.fail, onLimit() {}, onEnd() { ends++; } });
+  dictation.stop();
+  assert.deepEqual(socket.sent, ['{"type":"stop"}']);
+  t.mock.timers.tick(9_000);
+  assert.equal(ends, 0, "the gateway may take 8 s to finish the last phrase");
+  t.mock.timers.tick(60_000);
+  assert.equal(ends, 1);
+});

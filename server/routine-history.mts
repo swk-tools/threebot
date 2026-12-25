@@ -103,9 +103,14 @@ export function consecutiveObservedFailures(rows: readonly RoutineHistoryRow[]):
   return Math.min(count, FAILURE_LIMIT);
 }
 
+const sameRow = (a: RoutineHistoryRow | undefined, b: RoutineHistoryRow) => a === b || (!!a && a.taskId === b.taskId && a.at === b.at
+  && a.status === b.status && a.trigger === b.trigger && a.threadId === b.threadId && a.runId === b.runId && a.source === b.source);
+
 export function createRoutineHistory({ file, now = () => new Date().toISOString(), limit = 200, db }: { file: string; now?: () => string; limit?: number; db?: ThreebotDb }) {
   // Every reader goes through serial(), which loads it first.
   let state!: RoutineHistoryState; let queue: Promise<unknown> = Promise.resolve(); const previous = new Map<string, { lastRunAt: string | null; status: string | null | undefined; count: number | undefined }>();
+  /** The rows SQLite holds, by id, so a save writes only what differs. A failed save leaves this as it was, and the next one tries again. */
+  let saved = new Map<string, RoutineHistoryRow>();
   const load = async (): Promise<void> => {
     if (state) return;
     if (db) {
@@ -119,6 +124,7 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
         threadId: row.thread_id, runId: row.run_id, source: row.source,
       }));
       state = { version: 1, observingSince, rows };
+      saved = new Map(rows.map((row) => [row.id, row]));
       return;
     }
     try { state = JSON.parse(await fs.readFile(file, 'utf8')); if (state.version !== 1 || !Array.isArray(state.rows) || !stamp(state.observingSince)) throw new Error('Invalid routine history file'); }
@@ -126,14 +132,17 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
   };
   const persist = async () => {
     if (db) {
+      const next = new Map(state.rows.map((row) => [row.id, row]));
+      const changed = state.rows.filter((row) => !sameRow(saved.get(row.id), row));
+      const removed = [...saved.keys()].filter((rowId) => !next.has(rowId));
+      if (!changed.length && !removed.length) return;
       db.transaction(() => {
-        db.setMeta('routine_history:observing_since', state.observingSince);
-        db.raw.prepare('DELETE FROM routine_history').run();
-        const insert = db.raw.prepare('INSERT INTO routine_history (id, task_id, at, status, trigger_type, thread_id, run_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-        for (const row of state.rows) {
-          insert.run(row.id, row.taskId, row.at, row.status, row.trigger, row.threadId, row.runId, row.source);
-        }
+        const drop = db.raw.prepare('DELETE FROM routine_history WHERE id = ?');
+        for (const rowId of removed) drop.run(rowId);
+        const put = db.raw.prepare('INSERT OR REPLACE INTO routine_history (id, task_id, at, status, trigger_type, thread_id, run_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        for (const row of changed) put.run(row.id, row.taskId, row.at, row.status, row.trigger, row.threadId, row.runId, row.source);
       });
+      saved = next;
       return;
     }
     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -144,6 +153,7 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
   const isTerminalExecution = (row: RoutineHistoryRow | undefined) =>
     row?.source === 'execution' && (TERMINAL.has(row.status) || row.status === 'passed');
   const merge = (rows: RoutineHistoryRow[]) => {
+    if (!rows.length) return;
     const all = new Map(state.rows.map((row) => [row.id, row]));
     for (const row of rows) {
       const prior = all.get(row.id);

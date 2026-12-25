@@ -14,8 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math-extended";
+import { remarkGfm, remarkMath } from "../lib/remarkSyntax";
 import type Katex from "katex";
 import { remarkBotLinks } from "../lib/remarkBotLinks";
 import { remarkProse } from "../lib/remarkProse";

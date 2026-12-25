@@ -237,6 +237,27 @@ test('earlier messages that arrive after switching chats leave the new chat at i
   assert.equal(host.querySelectorAll('[data-chat-entry]').length, 20);
 });
 
+test('a page loaded by scrolling one chat does not move the chat opened meanwhile', async () => {
+  const rows = (from, to) => Object.fromEntries(Array.from({ length: to - from }, (_, index) => [`row-${from + index}`, message(`row-${from + index}`, from + index)]));
+  const long = { ...projection(alpha.mainThreadId), items: rows(0, 30) };
+  const frames = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  await act(async () => useApp.setState({ threadData: { ...data, [alpha.mainThreadId]: long, [childId]: { ...long, items: rows(100, 110), hasMoreHistory: true, historyCursor: 'page-1' } } }));
+  let answer;
+  globalThis.fetch = (url) => new Promise<Response>((resolve) => { if (String(url).includes('/history')) answer = resolve; });
+  height = 9000; viewportHeight = 800;
+  await render(alpha, childId);
+  await scroll(scroller(), 3000); await scroll(scroller(), 500);
+  await frames();
+  assert.ok(answer, 'scrolling up asked for the earlier page');
+  height = 5000;
+  await render(alpha);
+  await frames();
+  assert.equal(scroller().scrollTop, 4200, 'the other chat opens at its latest message');
+  await act(async () => { answer(new Response(JSON.stringify({ items: Object.values(rows(90, 100)).map((item) => ({ item })), hasMoreHistory: false }))); });
+  await frames();
+  assert.equal(scroller().scrollTop, 4200);
+});
+
 test('a long chat shows the day of its latest messages before earlier ones are loaded', async () => {
   const items = Object.fromEntries(Array.from({ length: 30 }, (_, index) => {
     const value = { ...message(`day-${index}`, index), text: `Message ${index}` };

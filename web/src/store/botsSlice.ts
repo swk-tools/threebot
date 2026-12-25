@@ -23,7 +23,11 @@ export async function refreshRoutineAlerts(): Promise<void> {
   if (routineAlerts) set({ routineAlerts });
 }
 
+// Answers can arrive out of order: one asked before the list on screen must not replace it.
+let botsAsked = 0;
+let botsShown = 0;
 export async function refreshBots() {
+  const asked = ++botsAsked;
   const revision = storeShared.botsRevision;
   const [bots, historical] = await Promise.all([api.bots(deadline(GATEWAY_PATIENCE_MS)).catch(() => null), api.botIdentities(deadline(GATEWAY_PATIENCE_MS)).catch(() => null)]);
   if (!bots) {
@@ -32,6 +36,8 @@ export async function refreshBots() {
     return;
   }
   if (revision !== storeShared.botsRevision || storeShared.pendingBotMutations) return;
+  if (asked < botsShown) return;
+  botsShown = asked;
   set({ bots: Object.fromEntries(bots.map((b) => [b.slug, b])) });
   if (historical) set({ historicalBots: Object.fromEntries(historical.map((b) => [`archived:${b.mainThreadId}`, b])) });
   keepBoot({ botsRoot: get().botsRoot, executorUrl: get().executorUrl, settings: get().settings, bots, historical: historical ?? Object.values(get().historicalBots) });

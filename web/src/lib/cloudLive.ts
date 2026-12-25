@@ -53,6 +53,9 @@ export function liveTranscript() {
 
 export type LiveDictation = { stop: () => void; cancel: () => void; readonly active?: boolean };
 
+/** Longer than the 8 s the gateway gives the last phrase (cloud-transcription.mts): past it, the connection is dead. */
+const FINISH_WAIT_MS = 12_000;
+
 export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd, signal }: {
   lang: string;
   onText: (text: string) => void;
@@ -81,6 +84,7 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
   let stopped = false;
   let cancelled = false;
   let failed = false;
+  let finishing: ReturnType<typeof setTimeout> | undefined;
   let settleStartup!: () => void;
   const startupSettled = new Promise<void>((resolve) => { settleStartup = resolve; });
 
@@ -98,6 +102,7 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
     ended = true;
     cleanupAbort();
     clearTimeout(limit);
+    clearTimeout(finishing);
     releaseAudio();
     settleStartup();
     onEnd();
@@ -109,6 +114,7 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
     early.length = 0;
     cleanupAbort();
     clearTimeout(limit);
+    clearTimeout(finishing);
     socket.onopen = null;
     socket.onmessage = null;
     socket.onclose = null;
@@ -124,6 +130,7 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
     early.length = 0;
     cleanupAbort();
     clearTimeout(limit);
+    clearTimeout(finishing);
     socket.onopen = null;
     socket.onmessage = null;
     socket.onclose = null;
@@ -131,12 +138,21 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
     try { socket.close(); } catch { /* already closed */ }
     settleStartup();
   };
+  const askToFinish = () => {
+    if (ended || cancelled || signal?.aborted) return;
+    socket.send(JSON.stringify({ type: "stop" }));
+    waitForClose();
+  };
+  const waitForClose = () => {
+    clearTimeout(finishing);
+    finishing = setTimeout(cancel, FINISH_WAIT_MS);
+  };
   const stop = () => {
     if (stopped) return;
     stopped = true;
     releaseAudio();
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
-    else if (socket.readyState === WebSocket.CONNECTING) socket.addEventListener("open", () => { if (!cancelled && !signal?.aborted) socket.send(JSON.stringify({ type: "stop" })); }, { once: true });
+    if (socket.readyState === WebSocket.OPEN) askToFinish();
+    else if (socket.readyState === WebSocket.CONNECTING) { waitForClose(); socket.addEventListener("open", askToFinish, { once: true }); }
     else end();
   };
 

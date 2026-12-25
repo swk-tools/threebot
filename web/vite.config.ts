@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { katexWoff2 } from "./plugins/katexWoff2.ts";
 import { pwaPrecache } from "./plugins/pwaPrecache.ts";
 import { retryDynamicImport } from "./plugins/retryDynamicImport.ts";
 
@@ -9,7 +10,26 @@ const gateway = process.env.BOT_GATEWAY ?? "http://127.0.0.1:3780";
 const devCookie = process.env.BOT_SESSION ? { cookie: `bot_session=${process.env.BOT_SESSION}` } : undefined;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), retryDynamicImport(), pwaPrecache()],
+  plugins: [react(), tailwindcss(), katexWoff2(), retryDynamicImport(), pwaPrecache()],
+  build: {
+    rolldownOptions: {
+      output: {
+        // A file that keeps its name is not downloaded again on an update (src/sw.ts). Without these
+        // groups the entry holds everything, and lazy chunks import from it, so any change to the app
+        // renames almost every file. What rarely changes gets its own chunk.
+        codeSplitting: {
+          groups: [
+            { name: "runtime", test: /rolldown[\\/]runtime|vite[\\/]preload-helper/, priority: 30 },
+            { name: "react", test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|zustand|clsx)[\\/]/, priority: 20 },
+            { name: "vendor", tags: ["$initial"], test: /[\\/]node_modules[\\/]/, priority: 10 },
+            { name: "en", test: /[\\/]shared[\\/]i18n[\\/]en\.mts$/, priority: 10 },
+            // Groups switch off the automatic merging of shared startup code, which would leave 40 small files.
+            { name: "app", tags: ["$initial"] },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5180,
     proxy: {

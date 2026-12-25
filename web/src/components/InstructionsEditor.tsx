@@ -75,6 +75,7 @@ export function InstructionsEditor({
             aria-describedby="instructions-editor-hint"
             className="instructions-editor-textarea"
             value={draft}
+            readOnly={saving}
             autoFocus
             spellCheck
             placeholder="Say what this Bot is for, what it owns, and how it should work."

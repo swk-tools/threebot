@@ -108,7 +108,9 @@ function viewKey(bot: unknown, room: unknown, thread: unknown): string | null | 
 }
 
 type VapidDetails = { subject: string; publicKey: string; privateKey: string };
-type Sender = (subscription: PushSubscription, payload: string, options?: { TTL?: number; urgency?: string; vapidDetails?: VapidDetails; topic?: string }) => Promise<unknown>;
+/** web-push waits forever by default, and one silent push service would hold up every device after it. */
+const WEB_PUSH_TIMEOUT_MS = 10_000;
+type Sender = (subscription: PushSubscription, payload: string, options?: { TTL?: number; timeout?: number; urgency?: string; vapidDetails?: VapidDetails; topic?: string }) => Promise<unknown>;
 
 function record(value: unknown): PushSubscriptionRecord | null {
   if (!value || typeof value !== "object") return null;
@@ -629,7 +631,7 @@ export function createPushStore({
       }
       try {
         // The same topic as the "waiting" push it answers: a device that was offline gets only this one.
-        await sender(subscription as unknown as PushSubscription, JSON.stringify(payload.kind === "resolved" && mustShow(subscription.endpoint) ? { ...payload, show: true } : payload), { TTL: 3_600, urgency: payload.kind === "resolved" ? "normal" : "high", vapidDetails, topic: webPushTopic(payload.tag) });
+        await sender(subscription as unknown as PushSubscription, JSON.stringify(payload.kind === "resolved" && mustShow(subscription.endpoint) ? { ...payload, show: true } : payload), { TTL: 3_600, timeout: WEB_PUSH_TIMEOUT_MS, urgency: payload.kind === "resolved" ? "normal" : "high", vapidDetails, topic: webPushTopic(payload.tag) });
         sent += 1;
       } catch (failure) {
         const status = failure instanceof WebPushError ? failure.statusCode : 0;
@@ -1188,22 +1190,32 @@ export function createPushNotifier({
   /**
    * When the shell cleared its primary request while still reporting a positive `pendingRequestCount`,
    * verify via projection preview whether any user-facing request remains before emitting `resolved`.
+   * Returns whether nothing is waiting any more.
    */
-  async function reconcilePendingOrResolve(thread: ShellThread) {
+  async function reconcilePendingOrResolve(thread: ShellThread): Promise<boolean> {
+    const tracked = !!announcedPending.get(thread.id)?.size;
     const value = preview ? await preview(thread.id, thread.updatedAt ?? null).catch(() => null) : null;
     const latest = previous.get(thread.id);
     if (!latest) {
       announcedPending.delete(thread.id);
       await resolve(thread);
-      return;
+      return false;
     }
     if (latest.archivedAt) {
       announcedPending.delete(thread.id);
       await resolve(latest);
-      return;
+      return false;
     }
-    if (hasPendingRequest(latest)) return;
+    if (hasPendingRequest(latest)) return false;
     const latestCount = typeof latest.pendingRequestCount === "number" ? latest.pendingRequestCount : 0;
+    if (latest !== thread && latestCount === 0) {
+      // Everything was answered during the read, so what it found is out of date. The update that said
+      // so queued its own `resolved` if it knew of a request to close.
+      if (tracked && !announcedPending.get(thread.id)?.size) return true;
+      announcedPending.delete(thread.id);
+      await resolve(latest);
+      return true;
+    }
     if (Array.isArray(value?.pendingRequestIds)) {
       const previewIds = value.pendingRequestIds.filter((id): id is string => typeof id === "string" && id.length > 0);
       if (previewIds.length > 0) {
@@ -1215,17 +1227,18 @@ export function createPushNotifier({
         if (unseen.length > 0 && !(latest.snoozedUntil && Date.parse(latest.snoozedUntil) > now().getTime())) {
           await notify(latest, "waiting", { requestId: unseen.at(-1)!, renotify: true });
         }
-        return;
+        return false;
       }
       // Authoritative empty projection set: safe to resolve.
       announcedPending.delete(thread.id);
       await resolve(latest);
-      return;
+      return true;
     }
     // Preview read failed/unavailable while a positive count still indicates a possible wait: keep waiting instead of falsely resolving.
-    if (latestCount > 0) return;
+    if (latestCount > 0) return false;
     announcedPending.delete(thread.id);
     await resolve(latest);
+    return true;
   }
 
   /** A routine run ended in a provider failure; only an explicit per-routine choice speaks up. */
@@ -1421,12 +1434,21 @@ export function createPushNotifier({
     // only when no earlier request can still be waiting behind a multi-request count.
     const catchUpReplaced = catchUp && hadPending && hasPending && !anyBeforeStillPending && !morePendingThanShellIds && newIds.length > 0;
     const nowStatus = next.activityRunStatus ?? next.status;
+    const snoozed = !!next.snoozedUntil && Date.parse(next.snoozedUntil) > now().getTime();
+    const ranAgain = catchUp && !!next.latestRunStartedAt && next.latestRunStartedAt !== before.latestRunStartedAt;
+    const wasActive = ACTIVE.has(before.activityRunStatus ?? before.status) || ranAgain;
 
     // Before the archive and snooze guards: an answered (or archived) request's notice is stale either way.
     if (hadPending && (!hasPending || archived || catchUpReplaced)) {
       if (!hasPending && !archived && nextCount !== null && nextCount > 0) {
         if (preview) {
-          inOrder(next.id, () => reconcilePendingOrResolve(next));
+          inOrder(next.id, async () => {
+            // The run may have ended in this same update. That is news only once nothing is waiting.
+            if (!(await reconcilePendingOrResolve(next)) || !wasActive || snoozed) return;
+            // Queued, not awaited: a `resolved` queued during the read must go first, or it would close this notice.
+            if (nowStatus === "completed") inOrder(next.id, () => notify(next, "finished"));
+            else if (nowStatus === "failed" && !sideChat(next)) inOrder(next.id, () => notifyFailed(next));
+          });
           queued += 1;
           return queued;
         }
@@ -1450,9 +1472,7 @@ export function createPushNotifier({
       }
       boundPendingSet(seen, new Set(nextIds));
     }
-    if (next.snoozedUntil && Date.parse(next.snoozedUntil) > now().getTime()) return queued;
-    const ranAgain = catchUp && !!next.latestRunStartedAt && next.latestRunStartedAt !== before.latestRunStartedAt;
-    const wasActive = ACTIVE.has(before.activityRunStatus ?? before.status) || ranAgain;
+    if (snoozed) return queued;
     const hasUnseen = nextIds.length > 0 ? newIds.length > 0 : !hadPending;
     if (hasPending && (hasUnseen || catchUpReplaced)) {
       const targetRequestId = newIds.at(-1) ?? nextIds.at(-1) ?? pendingRequestId(next);

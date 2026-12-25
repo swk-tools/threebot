@@ -230,6 +230,30 @@ test("an edit the Bot made meanwhile is never overwritten without asking", async
   assert.equal(disk.bot, "# Alpha memory\n\n- Bot edit\n- Mine\n");
 });
 
+test("a draft can't change or be dropped while it is saving", async () => {
+  const served = globalThis.fetch;
+  let finish = () => {};
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") await new Promise<void>((resolve) => { finish = resolve; });
+    return served(url, init);
+  }) as typeof fetch;
+  await act(async () => root.render(h(MemoryTab, { bot })));
+  await settle();
+  const mine = section("Alpha")!;
+  await click(button("Edit", mine));
+  const editor = mine.querySelector("textarea") as HTMLTextAreaElement;
+  await type(editor, "- First\n");
+  assert.equal(editor.readOnly, false);
+  await click(button("Save", mine));
+  // A successful save closes the editor, so anything typed or reopened meanwhile would vanish.
+  assert.equal(editor.readOnly, true);
+  assert.equal(button("Cancel", mine)?.disabled, true);
+  finish();
+  await settle();
+  assert.equal(mine.querySelector("textarea"), null);
+  assert.equal(disk.bot, "- First\n");
+});
+
 test("only one file is open in the editor at a time, so a draft is never dropped", async () => {
   await act(async () => root.render(h(MemoryTab, { bot })));
   await settle();

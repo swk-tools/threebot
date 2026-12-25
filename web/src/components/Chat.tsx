@@ -541,6 +541,7 @@ export function Chat({ bot, threadId = botMainThreadKey(bot), onBack, embedded =
   const hasEarlier = hiddenCount > 0 || (!!data?.hasMoreHistory && !offline && !data.stale);
   useHistoryPrefetch({
     container: scroller,
+    view: threadId,
     hasMore: hiddenCount === 0 && !!data?.hasMoreHistory && !offline && !data.stale && stuckThread !== threadId,
     loadOlder: loadOlderPage,
     enabled: showJump && !offline && data?.stale !== true,

@@ -97,6 +97,28 @@ test("the Instructions tab shows the owner's part and saves an edit", async () =
   assert.match(host.textContent ?? "", /Reproduce the bug first/u);
 });
 
+test("the text can't change while it is saving", async () => {
+  const served = globalThis.fetch;
+  let finish = () => {};
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") await new Promise<void>((resolve) => { finish = resolve; });
+    return served(url, init);
+  }) as typeof fetch;
+  await act(async () => root.render(h(InstructionsTab, { bot })));
+  await settle();
+  await click(button("Edit"));
+  const editor = dialog()!.querySelector("textarea") as HTMLTextAreaElement;
+  await type(editor, "- First\n");
+  assert.equal(editor.readOnly, false);
+  await click(button("Save", dialog()!));
+  // A successful save closes the editor, so anything typed meanwhile would vanish.
+  assert.equal(editor.readOnly, true);
+  finish();
+  await settle();
+  assert.equal(dialog(), null);
+  assert.equal(disk.text, "- First\n");
+});
+
 test("a Codex truncation warning doesn't prevent saving the owner's rules", async () => {
   disk.total = 34_000;
   disk.projectDocWarning = { file: "AGENTS.override.md", bytes: disk.total, limitBytes: 32_768 };
