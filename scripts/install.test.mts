@@ -208,19 +208,22 @@ test("a wrong Node checksum stops the install before anything is unpacked", { ti
 test("a new enough Node is used as is, and CI, --no-up or no terminal skip `up`", { timeout: 120_000 }, async () => {
   const systemNode = path.dirname(process.execPath);
   requests.length = 0;
-  const ci = await install({ path: [systemNode], env: { ...quiet, CI: "true", THREEBOT_UP: "1" } });
+  // Each install has its own home, so they run side by side (one takes 20 s on a Windows runner).
+  const [ci, flag, scripted] = await Promise.all([
+    install({ path: [systemNode], env: { ...quiet, CI: "true", THREEBOT_UP: "1" } }),
+    install({ path: [systemNode], env: { ...quiet, THREEBOT_UP: "1" }, args: [windows ? "-NoUp" : "--no-up"] }),
+    // The tests have no terminal: like a Dockerfile's `RUN curl … | sh`, that installs only.
+    install({ path: [systemNode], env: quiet }),
+  ]);
   assert.equal(ci.code, 0, ci.out);
   assert.equal(nodeRequests().length, 0, "no Node download");
   assert.ok(!launcher(ci).includes(path.join("runtime", "node")), "the system Node runs threebot");
   assert.deepEqual(upLog(ci), [], "CI skips up");
   assert.match(ci.out, /Next: run `threebot up`/);
 
-  const flag = await install({ path: [systemNode], env: { ...quiet, THREEBOT_UP: "1" }, args: [windows ? "-NoUp" : "--no-up"] });
   assert.equal(flag.code, 0, flag.out);
   assert.deepEqual(upLog(flag), []);
 
-  // The tests have no terminal: like a Dockerfile's `RUN curl … | sh`, that installs only.
-  const scripted = await install({ path: [systemNode], env: quiet });
   assert.equal(scripted.code, 0, scripted.out);
   assert.deepEqual(upLog(scripted), []);
   if (!windows) assert.match(readFileSync(rcFile(scripted), "utf8"), /# Added by the Threebot installer\nexport PATH="[^"]+\/\.local\/bin:\$PATH"/);

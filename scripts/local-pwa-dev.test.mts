@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { T3Client } from '../server/t3rpc.mts';
-import { parseLocalPwaOptions, startLocalPwaDev } from './local-pwa-dev.mts';
+import { defaultPort, parseLocalPwaOptions, startLocalPwaDev } from './local-pwa-dev.mts';
 
 test('CLI rejects ambiguous origins and attempts to select a live backend', () => {
   assert.throws(() => parseLocalPwaOptions(['--pwa-port', '5180', '--hmr-port', '5180']), /must differ/);
@@ -83,6 +83,16 @@ test('occupied HMR port fails without stopping its owner', { timeout: 30000 }, a
     await assert.rejects(startLocalPwaDev({ pwaPort: 0, hmrPort }), /already in use/);
     assert.equal(await (await fetch(`http://127.0.0.1:${hmrPort}`)).text(), 'existing owner');
   } finally { await new Promise((resolve) => owner.close(resolve)); }
+});
+
+test('a default port another checkout is using gives way to a free one', async () => {
+  const owner = http.createServer();
+  owner.listen(0, '127.0.0.1');
+  await once(owner, 'listening');
+  const { port } = owner.address() as AddressInfo;
+  assert.equal(await defaultPort(port), 0);
+  await new Promise((resolve) => owner.close(resolve));
+  assert.equal(await defaultPort(port), port);
 });
 
 test('inherited backend and frontend environment values do not change fixture isolation', { timeout: 30000 }, async () => {

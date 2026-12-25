@@ -5,7 +5,7 @@
   "version": "0.1.64",
   "scripts": {
     "dev": "vite",
-    "test": "node --test --test-concurrency=1 --test-timeout=120000 tests/*.test.mts",
+    "test": "node --test --test-concurrency=4 --test-timeout=120000 tests/*.test.mts",
     "build": "npm run typecheck && npm run build:ball && vite build",
     "build:ball": "rolldown src/landing/ball.ts --file public/welcome/img/ball.js --format iife --minify",
     "typecheck": "tsrs -b --noEmit && tsrs -p tsconfig.sw.json && tsrs -p tsconfig.node.json",

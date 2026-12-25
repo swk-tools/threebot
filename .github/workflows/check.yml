@@ -5,6 +5,11 @@ on:
   pull_request:
 permissions:
   contents: read
+# A new push to a pull request stops the run it replaces, which otherwise holds 18 of the
+# organization's 20 job slots. Every commit on main still gets its full run.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   check:
     name: check (${{ matrix.env.os }}, ${{ matrix.env.node }}, ${{ matrix.part }})

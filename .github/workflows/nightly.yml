@@ -20,8 +20,8 @@ concurrency:
 permissions: {}
 
 jobs:
-  # Check for new commits, compute the version stamp, and run the full test suite in an
-  # unprivileged read-only job before any write-scoped job starts.
+  # Check for new commits and compute the version stamp. This job and `test` are unprivileged and
+  # read-only, and both must pass before any write-scoped job starts.
   verify:
     if: (github.event_name == 'schedule' && vars.ENABLE_NIGHTLY_RELEASES == 'true') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
@@ -41,10 +41,6 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            web/package-lock.json
-            server/package-lock.json
 
       - name: Check for new commits on main since last nightly
         id: changes
@@ -132,18 +128,37 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\n`);
           EOF
 
-      - name: Install dependencies and build web app
-        if: steps.changes.outputs.has_changes == 'true'
-        run: npm run setup
-
-      - name: Run full verification suite
-        if: steps.changes.outputs.has_changes == 'true'
-        run: npm run check
+  # The full `npm run check`, in the same parallel parts as check.yml, on the commit being released.
+  test:
+    name: test (${{ matrix.part }})
+    needs: verify
+    if: needs.verify.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        part: ["web-tests:1/4", "web-tests:2/4", "web-tests:3/4", "web-tests:4/4", "fixture", "rest"]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ needs.verify.outputs.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            server/package-lock.json
+      - run: npm run setup
+      - run: node scripts/check.mts ${{ matrix.part }}
 
   # Build and stage the Linux/macOS tarball into a draft prerelease from a clean checkout (no tests,
   # no shared npm cache), so all platform assets upload before `publish` seals the prerelease.
   nightly:
-    needs: verify
+    needs: [verify, test]
     if: ((github.event_name == 'schedule' && vars.ENABLE_NIGHTLY_RELEASES == 'true') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && needs.verify.outputs.has_changes == 'true'
     runs-on: ubuntu-latest
     environment: nightly
@@ -287,8 +302,8 @@ jobs:
         run: gh release edit "$NIGHTLY_TAG" --draft=false
 
   prune:
-    needs: [verify, nightly, publish]
-    if: always() && !cancelled() && ((github.event_name == 'schedule' && vars.ENABLE_NIGHTLY_RELEASES == 'true') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && needs.verify.result == 'success' && (needs.publish.result == 'success' || (needs.nightly.result == 'skipped' && needs.publish.result == 'skipped'))
+    needs: [verify, test, nightly, publish]
+    if: always() && !cancelled() && ((github.event_name == 'schedule' && vars.ENABLE_NIGHTLY_RELEASES == 'true') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && needs.verify.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') && (needs.publish.result == 'success' || (needs.nightly.result == 'skipped' && needs.publish.result == 'skipped'))
     runs-on: ubuntu-latest
     environment: nightly
     permissions:

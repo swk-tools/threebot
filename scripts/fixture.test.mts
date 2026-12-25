@@ -7,7 +7,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ADOPT_REPO, createFixture, gatewayInvocation, smokeFixture } from './fixture.mts';
@@ -20,6 +20,9 @@ import { EXECUTOR_FIXTURE_IDS, EXECUTOR_FIXTURE_TOKEN } from './fixture-executor
 // Projections, inspection bodies, bundles and RPC results are untyped JSON from the fixture
 // servers and the real gateway; the assertions below check their shape.
 type Json = any;
+
+// Each test has its own gateway, ports and temp folder, and mostly waits on them.
+describe('fixture', { concurrency: 4 }, () => {
 
 test('real built frontend and gateway persist selection/settings, proxy fixture RPC, reset and clean up', { timeout: 30000 }, async () => {
   const fixture = await createFixture();
@@ -1678,4 +1681,6 @@ test('topics scenario: Alpha lists its own conversations and nothing else from i
     const beta = (await fixture.request('/api/bots')).body.bots.find((bot: Json) => bot.slug === 'beta');
     assert.deepEqual(botTopics(beta, { threads: shells, tasks, rooms: {}, origins: {} }).topics, [], 'Beta has none');
   } finally { rpc.close(); await fixture.close(); }
+});
+
 });

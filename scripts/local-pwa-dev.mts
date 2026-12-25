@@ -2,6 +2,7 @@
 // Two local frontend origins over the existing disposable gateway/runtime fixture.
 import { spawn } from 'node:child_process';
 import type { Server } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,8 +14,8 @@ const repo = fileURLToPath(new URL('../', import.meta.url));
 const web = path.join(repo, 'web');
 const webRequire = createRequire(new URL('../web/package.json', import.meta.url));
 const HELP = `Usage: node scripts/local-pwa-dev.mts [options]
-  --pwa-port PORT     Built PWA + disposable gateway (default 43780; 0 chooses a free port)
-  --hmr-port PORT     Vite frontend + proxied disposable gateway (default 5180; 0 chooses a free port)
+  --pwa-port PORT     Built PWA + disposable gateway (default 43780, or a free port if that is taken; 0 always chooses a free port)
+  --hmr-port PORT     Vite frontend + proxied disposable gateway (default 5180, or a free port if that is taken; 0 always chooses a free port)
   --scenario NAME     interactions (default), basic, executor, library, latest-t3, or activity
   --build             Run the web production build before starting
   --help              Show this help
@@ -35,7 +36,7 @@ function port(value: number, label: string) {
 }
 
 export function parseLocalPwaOptions(args: string[]) {
-  const options = { pwaPort: 43780, hmrPort: 5180, scenario: 'interactions', build: false, help: false };
+  const options: { pwaPort?: number; hmrPort?: number; scenario: string; build: boolean; help: boolean } = { scenario: 'interactions', build: false, help: false };
   for (let index = 0; index < args.length; index++) {
     const flag = args[index];
     if (flag === '--help' || flag === '-h') options.help = true;
@@ -48,10 +49,19 @@ export function parseLocalPwaOptions(args: string[]) {
     } else throw new Error(`Unknown option: ${flag}. Live mode is deliberately unavailable; see docs/parity/local-development.md.`);
   }
   validateScenario(options.scenario);
-  port(options.pwaPort, 'PWA port');
-  port(options.hmrPort, 'HMR port');
+  if (options.pwaPort !== undefined) port(options.pwaPort, 'PWA port');
+  if (options.hmrPort !== undefined) port(options.hmrPort, 'HMR port');
   if (options.pwaPort && options.pwaPort === options.hmrPort) throw new Error('PWA and HMR ports must differ so service workers cannot cache HMR modules.');
   return options;
+}
+
+/** The default port, or 0 (any free one) while another checkout's loop has it. */
+export function defaultPort(value: number) {
+  const probe = createTcpServer();
+  return new Promise<number>((resolve) => {
+    probe.once('error', () => resolve(0));
+    probe.listen(value, '127.0.0.1', () => probe.close(() => resolve(value)));
+  });
 }
 
 async function buildFrontend(signal?: AbortSignal) {
@@ -131,7 +141,11 @@ async function main() {
     process.removeListener('SIGTERM', onSignal);
   };
   let loop: Awaited<ReturnType<typeof startLocalPwaDev>>;
-  try { loop = await startLocalPwaDev({ ...options, signal: controller.signal }); }
+  try {
+    // Several checkouts can each run a loop. Only a port asked for by number has to be free.
+    const pwaPort = options.pwaPort ?? await defaultPort(43780), hmrPort = options.hmrPort ?? await defaultPort(5180);
+    loop = await startLocalPwaDev({ ...options, pwaPort, hmrPort, signal: controller.signal });
+  }
   catch (error) {
     removeSignals();
     if (controller.signal.aborted) { console.log('Local PWA startup stopped; its servers were cleaned up.'); return; }
