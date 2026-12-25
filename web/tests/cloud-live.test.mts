@@ -326,13 +326,18 @@ test("socket closing or aborting settles startLiveDictation immediately even if 
   }
 });
 
-test("stopping on a connection that died silently still ends the dictation", async (t) => {
+async function stopRig(t: import("node:test").TestContext) {
   let socket!: FakeWebSocket;
   class FakeWebSocket {
     static OPEN = 1;
     static CONNECTING = 0;
     readyState = 1;
+    bufferedAmount = 0;
     sent: unknown[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    listeners: Array<() => void> = [];
+    addEventListener(_type: string, listener: () => void) { this.listeners.push(listener); }
     onclose: ((event: { code: number }) => void) | null = null;
     constructor() { socket = this; }
     send(message: unknown) { this.sent.push(message); }
@@ -348,12 +353,48 @@ test("stopping on a connection that died silently still ends the dictation", asy
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
   t.after(() => { for (const [key, descriptor] of originals) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  let ends = 0;
-  const dictation = await startLiveDictation({ lang: "en-US", onText() {}, onError: assert.fail, onLimit() {}, onEnd() { ends++; } });
+  const seen = { ends: 0, texts: [] as string[], errors: [] as string[] };
+  const dictation = await startLiveDictation({ lang: "en-US", onText: (text: string) => seen.texts.push(text), onError: (message: string) => seen.errors.push(message), onLimit() {}, onEnd() { seen.ends++; } });
+  return { socket, seen, dictation, pass: (seconds: number) => t.mock.timers.tick(seconds * 1_000) };
+}
+
+test("stopping on a connection that died silently still ends the dictation, and says so", async (t) => {
+  const { socket, seen, dictation, pass } = await stopRig(t);
+  socket.bufferedAmount = 50_000; // Never drains.
   dictation.stop();
   assert.deepEqual(socket.sent, ['{"type":"stop"}']);
-  t.mock.timers.tick(9_000);
-  assert.equal(ends, 0, "the gateway may take 8 s to finish the last phrase");
-  t.mock.timers.tick(60_000);
-  assert.equal(ends, 1);
+  pass(9);
+  assert.equal(seen.ends, 0, "the gateway may take 8 s to finish the last phrase");
+  pass(60);
+  assert.equal(seen.ends, 1);
+  assert.equal(seen.errors.length, 1);
+});
+
+test("a slow connection still sending its audio, or opening late, keeps the last phrase", async (t) => {
+  const { socket, seen, dictation, pass } = await stopRig(t);
+  socket.bufferedAmount = 900_000;
+  dictation.stop();
+  for (let i = 0; i < 90; i++) { pass(1); socket.bufferedAmount -= 10_000; }
+  assert.equal(seen.ends, 0, "audio is still going out after 90 s");
+  pass(9); // The gateway's own wait starts only now.
+  socket.onmessage!({ data: JSON.stringify({ type: "done", item: "a", text: "Last phrase." }) });
+  socket.onclose!({ code: 1000 });
+  assert.deepEqual([seen.texts.at(-1), seen.ends, seen.errors], ["Last phrase.", 1, []]);
+  pass(120);
+  assert.equal(seen.ends, 1);
+});
+
+test("a connection that opens long after Stop still gets its stop and its phrase", async (t) => {
+  const { socket, seen, dictation, pass } = await stopRig(t);
+  socket.readyState = 0;
+  dictation.stop();
+  pass(20);
+  assert.equal(seen.ends, 0);
+  socket.readyState = 1;
+  for (const listener of socket.listeners) listener();
+  assert.deepEqual(socket.sent, ['{"type":"stop"}']);
+  pass(20);
+  assert.equal(seen.ends, 0);
+  socket.onclose!({ code: 1000 });
+  assert.deepEqual([seen.ends, seen.errors], [1, []]);
 });

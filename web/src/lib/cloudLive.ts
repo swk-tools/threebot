@@ -53,8 +53,11 @@ export function liveTranscript() {
 
 export type LiveDictation = { stop: () => void; cancel: () => void; readonly active?: boolean };
 
-/** Longer than the 8 s the gateway gives the last phrase (cloud-transcription.mts): past it, the connection is dead. */
-const FINISH_WAIT_MS = 12_000;
+/**
+ * After Stop, a connection that sends and receives nothing for this long is dead. It covers the 8 s the
+ * gateway gives the last phrase (cloud-transcription.mts) and audio the system still holds on a slow uplink.
+ */
+const FINISH_WAIT_MS = 30_000;
 
 export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd, signal }: {
   lang: string;
@@ -145,7 +148,13 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
   };
   const waitForClose = () => {
     clearTimeout(finishing);
-    finishing = setTimeout(cancel, FINISH_WAIT_MS);
+    if (ended) return;
+    const queued = socket.bufferedAmount;
+    finishing = setTimeout(() => {
+      if (socket.bufferedAmount < queued) { waitForClose(); return; } // Recorded audio is still going out.
+      if (!failed) onError("The connection dropped before the last words arrived.");
+      cancel();
+    }, FINISH_WAIT_MS);
   };
   const stop = () => {
     if (stopped) return;
@@ -178,6 +187,7 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
   };
   socket.onmessage = (message) => {
     if (cancelled || signal?.aborted) return;
+    if (stopped) waitForClose();
     let event: { type?: string; item?: string; previous?: string | null; text?: string; message?: string };
     try { event = JSON.parse(String(message.data)); } catch { return; }
     if (event.type === "committed" && event.item) {
