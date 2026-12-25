@@ -101,6 +101,8 @@ function indexedBackend(): Backend {
       request.onsuccess = () => {
         // iOS closes the connection of an app it keeps in the background.
         request.result.onclose = () => drop(attempt);
+        // Another tab wants a newer version of the store: let go, or its upgrade waits for this one.
+        request.result.onversionchange = () => { request.result.close(); drop(attempt); };
         resolve(request.result);
       };
       request.onerror = () => reject(request.error);
@@ -176,11 +178,21 @@ function serial<T>(work: () => Promise<T>): Promise<T> {
  */
 const GENERATION = "generation";
 let generation: Promise<string> | null = null;
+/** When this page first asked for the generation; 0 before that. */
+let firstAsked = 0;
+/** A generation starts with the time it was made. */
+const madeAt = (value: string) => parseInt(value.split("-", 1)[0] ?? "", 36);
 const newGeneration = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 function tabGeneration(): Promise<string> {
   if (generation) return generation;
+  const retry = firstAsked > 0;
+  if (!retry) firstAsked = Date.now();
+  const since = firstAsked;
   const attempt = storage().transact("readwrite", async (store) => {
     const stored = await store.get(GENERATION);
+    // Asked again after a failed open: a generation made meanwhile may be a sign-out's, and what this page
+    // holds may belong to the account that left.
+    if (typeof stored === "string" && retry && !(madeAt(stored) < since)) throw new Error("The cache changed hands");
     if (typeof stored === "string") return stored;
     const fresh = newGeneration();
     await store.put(GENERATION, fresh);
@@ -210,6 +222,7 @@ function storage(): Backend {
 export function resetCacheForTest() {
   backend = null;
   generation = null;
+  firstAsked = 0;
   stopped = false;
   writes = Promise.resolve();
 }
@@ -228,6 +241,7 @@ export async function clearCache(): Promise<void> {
   })).catch(() => {});
   backend = null;
   generation = null;
+  firstAsked = 0;
 }
 
 const bytesOf = (value: unknown) => {

@@ -18,6 +18,17 @@ export function acceptsPeer(req: Pick<IncomingMessage, "socket" | "headers">, ho
     && (!headers.origin || headers.origin === `https://${host}`) && headers["sec-fetch-site"] !== "cross-site";
 }
 
+/** Hands a WebSocket upgrade that `allow` accepts to the gateway's own server. */
+export function forwardUpgrades(listener: Pick<Server, "on">, allow: (req: IncomingMessage) => Promise<boolean>, server: Pick<Server, "emit">) {
+  listener.on("upgrade", async (req, socket, head) => {
+    // Node takes its own error listener off an upgraded socket: a phone that resets it during the check would stop the gateway.
+    socket.on("error", () => socket.destroy());
+    const allowed = await allow(req).catch(() => false);
+    if (allowed && !socket.destroyed) server.emit("upgrade", req, socket, head);
+    else socket.destroy();
+  });
+}
+
 function identity(home: string, name: string) {
   const dir = join(home, "mac-wifi");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -90,10 +101,7 @@ export function macHostControl(server: Server, home: string, passwordRequired: (
       if (await allow(req)) server.emit("request", req, res);
       else res.writeHead(403).end();
     });
-    https.on("upgrade", async (req, socket, head) => {
-      if (await allow(req)) server.emit("upgrade", req, socket, head);
-      else socket.destroy();
-    });
+    forwardUpgrades(https, allow, server);
     await new Promise<void>((resolve, reject) => {
       https.once("error", reject);
       https.listen(3788, address, resolve);

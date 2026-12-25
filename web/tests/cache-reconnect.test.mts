@@ -4,7 +4,9 @@ import { buildOnce, entryChunk } from "./support.mts";
 import { fileURLToPath } from "node:url";
 
 const bundle = await buildOnce({ configFile: false, logLevel: "silent", ssr: { noExternal: true }, build: { ssr: fileURLToPath(new URL("../src/lib/threadCache.ts", import.meta.url)), write: false } });
-const { clearCache, readRooms, resetCacheForTest, writeRooms } = await import(`data:text/javascript;base64,${Buffer.from(entryChunk(bundle).code).toString("base64")}`);
+/** Each `tab` is its own copy of the module, as each browser tab has. */
+const openTab = (tab: string) => import(`data:text/javascript;base64,${Buffer.from(`${entryChunk(bundle).code}\n// ${tab}`).toString("base64")}`);
+const { clearCache, readRooms, resetCacheForTest, writeRooms } = await openTab("first");
 
 const room = { id: "r1", name: "Launch" };
 
@@ -94,4 +96,26 @@ test("signing out after the browser dropped the connection still erases what thi
   await clearCache();
   resetCacheForTest();
   assert.equal(await readRooms(), null);
+});
+
+test("a tab that couldn't open the cache before a sign-out elsewhere never saves the old account's data after it", async () => {
+  const fake = install();
+  await writeRooms([room]);
+  const slow = await openTab("slow launch");
+  fake.failNextOpen();
+  assert.equal(await slow.readRooms(), null);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await clearCache();
+  // The first tab's lists arrive only now, and the database opens again.
+  await slow.writeRooms([{ ...room, name: "Old account" }]);
+  assert.equal(await (await openTab("next sign-in")).readRooms(), null);
+});
+
+test("a tab whose first open failed still reads what this sign-in had kept", async () => {
+  const fake = install();
+  await writeRooms([room]);
+  const slow = await openTab("slow launch, same sign-in");
+  fake.failNextOpen();
+  await slow.readRooms();
+  assert.deepEqual(await slow.readRooms(), [room]);
 });

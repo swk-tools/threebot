@@ -5,6 +5,7 @@ import http from "node:http";
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { isAvatarColor } from "../shared/avatar-color.mts";
 import { normalizeIosStatusBarStyle } from "../shared/ios-status-bar.mts";
@@ -1154,7 +1155,7 @@ const server = http.createServer(async (req, res) => {
 });
 auth.attachServer(server);
 
-server.on("upgrade", async (req, socket, head) => {
+async function handleUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer) {
   // Node takes its own error listener off an upgraded socket. Without one, a phone that drops its connection while
   // the checks below are awaited would stop the gateway.
   socket.on("error", () => socket.destroy());
@@ -1178,6 +1179,10 @@ server.on("upgrade", async (req, socket, head) => {
   }
   if (url.pathname === "/api/voice/cloud/live") return voiceRoutes.liveDictationUpgrade(req, socket, head, url);
   return upgradeT3(req, socket, head, url, { authed: auth.authed, resolveEnvironment });
+}
+// Nothing awaits an event listener: a rejection that got out of here would stop the gateway.
+server.on("upgrade", (req, socket, head) => {
+  handleUpgrade(req, socket, head).catch((error) => { console.error("WebSocket upgrade failed", error); socket.destroy(); });
 });
 
 // ---------- startup & shutdown ----------

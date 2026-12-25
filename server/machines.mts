@@ -1141,7 +1141,7 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
       await mkdir(path.dirname(routesFile), { recursive: true, mode: 0o700 });
       const token = issued.access_token;
       await withFileLock(routesFile, async () => {
-        await writeFile(tokenFile, token + "\n", { mode: 0o600 });
+        await writeTextAtomic(tokenFile, token + "\n", 0o600);
         const routes = await readRoutes(routesFile).catch((): Routes => ({}));
         routes[environmentId] = { baseUrl: origin, tokenFile };
         await saveRoutes(routes);

@@ -94,7 +94,7 @@ Full page: https://threebot.dev/vs/openclaw/
 
 Standalone GUI: https://threebot.dev/hermes/ · Migration guide: https://threebot.dev/docs/migrate-from-hermes/
 
-**Standalone Hermes GUI (zero T3 Code required):** Tracked in #316 (`feat/hermes-client`), Threebot connects to 1..N existing `hermes gateway` instances (including multiplexed `/p/<profile>` profiles) with zero T3 Code dependencies: live streaming, interactive approval & clarify cards, fallback cards, model picker, phone PWA + push, and local read-only discovery (`~/.hermes` / `~/.hermes/profiles/*`, never opening `state.db`).
+**Standalone Hermes GUI (zero T3 Code required):** Tracked in #316 (`feat/hermes-client`; set a password and leave Tailscale off there: that branch lacks the December 17 security fixes), Threebot connects to 1..N existing `hermes gateway` instances (including multiplexed `/p/<profile>` profiles) with zero T3 Code dependencies: live streaming, interactive approval & clarify cards, fallback cards, model picker, phone PWA + push, and local read-only discovery (`~/.hermes` / `~/.hermes/profiles/*`, never opening `state.db`).
 
 **Migrating into T3 Code-backed Threebot:** Prefer migrating instead? Threebot's Import from existing agents dialog has a Hermes tab. Point it at `~/.hermes` and it previews your default Hermes agent and every `~/.hermes/profiles/<name>` profile as Bots: `SOUL.md` becomes the Bot's instructions, `memories/MEMORY.md` and `USER.md` come over as memory, and `skills/` (including Hermes' category folders) come over as skills. `.env`, `auth.json`, `config.yaml` and `state.db` are never read; add the keys you still need to the Vault. Cron jobs become Routines and `mcp_servers` go to Settings → Apps (the agent guide has the exact steps).
 
@@ -1805,7 +1805,7 @@ For an HTTPS server T3 shows no icon for, the gateway looks one up from the prod
 
 #### Built-in `bot` MCP server & `threebot_docs`
 
-Every Bot automatically receives Threebot's own local `bot` MCP server (`POST /mcp/bot`, Streamable HTTP, loopback-only, forwarding headers refused). Since v0.2, each Bot authenticates with a scoped, revocable bearer token (`server/mcp-token-broker.mts` / per-Bot HMAC bearer) instead of sharing a single master secret — see [SANDBOX.md](SANDBOX.md).
+Every Bot automatically receives Threebot's own local `bot` MCP server (`POST /mcp/bot`, Streamable HTTP, loopback-only, forwarding headers refused). Since v0.2, each Bot authenticates with a scoped, revocable bearer token (a per-Bot HMAC of the shared secret, `server/bot-token.mts`) instead of sharing a single master secret — see [SANDBOX.md](SANDBOX.md).
 
 The `bot` server exposes:
 

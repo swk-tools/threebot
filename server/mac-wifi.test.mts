@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer, type IncomingMessage } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
-import { acceptsPeer, macHostControl, privateIPv4 } from "./mac-wifi.mts";
+import { acceptsPeer, forwardUpgrades, macHostControl, privateIPv4 } from "./mac-wifi.mts";
 
 test("Wi-Fi sharing accepts the advertised host and same-site private network clients only", () => {
   const host = "studio.local:3788";
@@ -47,4 +48,38 @@ test("repeat pairing rechecks password status and replaces a stale Wi-Fi address
     commands.destroy();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("a phone that resets its WebSocket while Wi-Fi sharing checks it doesn't stop the gateway", async () => {
+  const listener = createServer(), main = createServer();
+  let checking!: () => void;
+  const checked = new Promise<void>((resolve) => { checking = resolve; });
+  let answer!: (allowed: boolean) => void;
+  let forwarded = 0;
+  main.on("upgrade", () => { forwarded++; });
+  forwardUpgrades(listener, () => new Promise<boolean>((resolve) => { answer = resolve; checking(); }), main);
+  const closed = new Promise<void>((resolve) => listener.on("connection", (socket) => socket.once("close", () => resolve())));
+  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  const phone = connect((listener.address() as AddressInfo).port, "127.0.0.1");
+  phone.on("error", () => {});
+  phone.write("GET /t3/ws HTTP/1.1\r\nHost: studio.local:3788\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+  await checked;
+  phone.resetAndDestroy();
+  // Without a listener for its error, the reset socket throws here and ends the process.
+  await closed;
+  answer(true);
+  await setImmediate();
+  assert.equal(forwarded, 0, "a connection that is gone is not handed on");
+  listener.close();
+});
+
+test("a failed Wi-Fi sharing check refuses the WebSocket instead of stopping the gateway", async () => {
+  const listener = createServer(), main = createServer();
+  forwardUpgrades(listener, async () => { throw new Error("access.json can't be read"); }, main);
+  await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+  const phone = connect((listener.address() as AddressInfo).port, "127.0.0.1");
+  phone.on("error", () => {});
+  phone.write("GET /t3/ws HTTP/1.1\r\nHost: studio.local:3788\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+  await new Promise<void>((resolve) => phone.once("close", () => resolve()));
+  listener.close();
 });

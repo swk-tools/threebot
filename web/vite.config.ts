@@ -26,7 +26,9 @@ function chatChunk(id: string, context: { getModuleInfo(id: string): { importedI
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), katexWoff2(), retryDynamicImport(), pwaPrecache()],
+  plugins: [react(), tailwindcss(), katexWoff2(), retryDynamicImport(), pwaPrecache(),
+    // A watching build works out the chat's modules again each time.
+    { name: "chat-modules", buildStart() { chatModules = undefined; } }],
   build: {
     rolldownOptions: {
       output: {

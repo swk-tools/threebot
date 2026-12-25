@@ -111,7 +111,7 @@ For an HTTPS server T3 shows no icon for, the gateway looks one up from the prod
 
 ## Built-in `bot` MCP server & `threebot_docs`
 
-Every Bot automatically receives Threebot's own local `bot` MCP server (`POST /mcp/bot`, Streamable HTTP, loopback-only, forwarding headers refused). Since v0.2, each Bot authenticates with a scoped, revocable bearer token (`server/mcp-token-broker.mts` / per-Bot HMAC bearer) instead of sharing a single master secret — see [SANDBOX.md](SANDBOX.md).
+Every Bot automatically receives Threebot's own local `bot` MCP server (`POST /mcp/bot`, Streamable HTTP, loopback-only, forwarding headers refused). Since v0.2, each Bot authenticates with a scoped, revocable bearer token (a per-Bot HMAC of the shared secret, `server/bot-token.mts`) instead of sharing a single master secret — see [SANDBOX.md](SANDBOX.md).
 
 The `bot` server exposes:
 
