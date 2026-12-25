@@ -9,7 +9,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -31,10 +31,9 @@ const tar = (args: string[], cwd: string) => {
   assert.equal(result.status, 0, result.stderr);
 };
 
-/** Files the mirror serves, by URL path under /<install number>/. */
+/** Files the mirror serves, by URL path, and every path asked for. */
 const files = new Map<string, string>();
-/** How often each install fetched a Node archive from the good mirror. */
-const nodeDownloads: number[] = [];
+const requests: string[] = [];
 let server: Server;
 let origin = "";
 
@@ -106,9 +105,9 @@ before(async () => {
   buildRelease();
   buildNode();
   server = createServer((req, res) => {
-    const [, id, pathname] = /^\/(\d+)(\/.*)$/.exec(new URL(req.url ?? "/", "http://mirror").pathname) ?? [];
-    const file = files.get(pathname);
-    if (pathname?.startsWith("/node/") && !pathname.endsWith("SHASUMS256.txt")) nodeDownloads[Number(id)]++;
+    const url = new URL(req.url ?? "/", "http://mirror");
+    requests.push(url.pathname);
+    const file = files.get(url.pathname);
     if (!file) { res.writeHead(404).end(); return; }
     res.writeHead(200, { "content-type": "application/octet-stream" }).end(readFileSync(file));
   });
@@ -120,19 +119,18 @@ after(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-type Run = { code: number | null; out: string; home: string; bin: string; userHome: string; nodeDownloads: number };
+type Run = { code: number | null; out: string; home: string; bin: string; userHome: string };
+let runs = 0;
 /** Runs an installer the way the one-liner does (the script on stdin for sh), in a fresh home or again in <again>'s. */
-function install({ env = {}, args = [], path: pathDirs = [], again, nodeMirror = "node" }: { env?: Record<string, string>; args?: string[]; path?: string[]; again?: Run; nodeMirror?: string } = {}): Promise<Run> {
-  const id = nodeDownloads.push(0) - 1;
-  const mirror = `${origin}/${id}`;
-  const userHome = again?.userHome ?? path.join(work, `home-${id}`);
+function install({ env = {}, args = [], path: pathDirs = [], again }: { env?: Record<string, string>; args?: string[]; path?: string[]; again?: Run } = {}): Promise<Run> {
+  const userHome = again?.userHome ?? path.join(work, `home-${++runs}`);
   const home = path.join(userHome, ".threebot");
   const bin = path.join(userHome, ".local", "bin");
   mkdirSync(userHome, { recursive: true });
   const base: NodeJS.ProcessEnv = {
     HOME: userHome, USERPROFILE: userHome, THREEBOT_HOME: home, THREEBOT_INSTALL_BIN_DIR: bin,
-    THREEBOT_RELEASES_URL: `${mirror}/releases/latest`, THREEBOT_RELEASE_BASE_URL: `${mirror}/dl`,
-    THREEBOT_NODE_BASE_URL: `${mirror}/${nodeMirror}`, THREEBOT_NODE_VERSION: NODE_VERSION,
+    THREEBOT_RELEASES_URL: `${origin}/releases/latest`, THREEBOT_RELEASE_BASE_URL: `${origin}/dl`,
+    THREEBOT_NODE_BASE_URL: `${origin}/node`, THREEBOT_NODE_VERSION: NODE_VERSION,
     SHELL: "/bin/bash", npm_config_cache: path.join(work, "npm-cache"),
   };
   for (const key of ["SystemRoot", "SystemDrive", "TEMP", "TMP", "PATHEXT", "ComSpec", "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432", "windir"]) {
@@ -150,20 +148,19 @@ function install({ env = {}, args = [], path: pathDirs = [], again, nodeMirror =
   let out = "";
   child.stdout!.on("data", (chunk) => { out += chunk; });
   child.stderr!.on("data", (chunk) => { out += chunk; });
-  return new Promise((resolve) => child.on("close", (code) => resolve({ code, out, home, bin, userHome, nodeDownloads: nodeDownloads[id] })));
+  return new Promise((resolve) => child.on("close", (code) => resolve({ code, out, home, bin, userHome })));
 }
 const upLog = (run: Run) => existsSync(path.join(run.home, "up.log")) ? readFileSync(path.join(run.home, "up.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
 const launcher = (run: Run) => readFileSync(path.join(run.bin, windows ? "threebot.cmd" : "threebot"), "utf8");
 const rcFile = (run: Run) => path.join(run.userHome, process.platform === "darwin" ? ".bash_profile" : ".bashrc");
+const nodeRequests = () => requests.filter((p) => p.startsWith("/node/") && !p.endsWith("SHASUMS256.txt"));
 const quiet = { CI: "", THREEBOT_NO_PATH: windows ? "1" : "" };
 
-// Each install has its own home and mirror path, so they run side by side: one takes 20 s on a Windows runner.
-describe("installer", { concurrency: true }, () => {
-
 test("an old Node gets a private, checksummed Node; threebot lands on PATH; `up` runs without eating the piped script", { timeout: 120_000 }, async () => {
+  requests.length = 0;
   const run = await install({ path: [oldNodeDir()], env: { ...quiet, THREEBOT_UP: "1" } });
   assert.equal(run.code, 0, run.out);
-  assert.equal(run.nodeDownloads, 1, "Node was downloaded once");
+  assert.equal(nodeRequests().length, 1, "Node was downloaded once");
   const privateNode = path.join(run.home, "runtime", "node", `v${NODE_VERSION}`);
   assert.ok(existsSync(path.join(privateNode, windows ? "node.exe" : "bin/node")));
   assert.ok(launcher(run).includes(privateNode), "the threebot command runs the private Node");
@@ -174,9 +171,10 @@ test("an old Node gets a private, checksummed Node; threebot lands on PATH; `up`
     const rc = readFileSync(rcFile(run), "utf8");
     assert.equal(rc.split(run.bin).length - 1, 1, "one PATH line");
     // Again: the private Node is reused, the PATH line isn't repeated.
+    requests.length = 0;
     const again = await install({ again: run, path: [oldNodeDir()], env: quiet, args: ["--no-up"] });
     assert.equal(again.code, 0, again.out);
-    assert.equal(again.nodeDownloads, 0, "no second Node download");
+    assert.equal(nodeRequests().length, 0, "no second Node download");
     assert.equal(readFileSync(rcFile(run), "utf8"), rc, "the startup file is unchanged");
   } else {
     // Again on Windows: the runtime\current junction is replaced without a prompt and without
@@ -188,9 +186,10 @@ test("an old Node gets a private, checksummed Node; threebot lands on PATH; `up`
     rmSync(path.join(run.home, "runtime", "current"), { force: true });
     symlinkSync(stale, path.join(run.home, "runtime", "current"), "junction");
     symlinkSync(stale, path.join(run.home, "runtime", "previous"), "junction");
+    requests.length = 0;
     const again = await install({ again: run, path: [oldNodeDir()], env: quiet, args: ["-NoUp"] });
     assert.equal(again.code, 0, again.out);
-    assert.equal(again.nodeDownloads, 0, "no second Node download");
+    assert.equal(nodeRequests().length, 0, "no second Node download");
     assert.equal(realpathSync(path.join(run.home, "runtime", "current")), realpathSync(versionDir));
     assert.equal(realpathSync(path.join(run.home, "runtime", "previous")), realpathSync(stale));
     assert.ok(existsSync(path.join(versionDir, ".install-complete")), "the version folder survived");
@@ -199,7 +198,7 @@ test("an old Node gets a private, checksummed Node; threebot lands on PATH; `up`
 });
 
 test("a wrong Node checksum stops the install before anything is unpacked", { timeout: 60_000 }, async () => {
-  const run = await install({ path: [oldNodeDir()], env: quiet, nodeMirror: "badnode" });
+  const run = await install({ path: [oldNodeDir()], env: { ...quiet, THREEBOT_NODE_BASE_URL: `${origin}/badnode` } });
   assert.notEqual(run.code, 0);
   assert.match(run.out, /checksum mismatch for node-v24\.22\.3-/);
   assert.ok(!existsSync(path.join(run.home, "runtime", "node", `v${NODE_VERSION}`)));
@@ -208,6 +207,8 @@ test("a wrong Node checksum stops the install before anything is unpacked", { ti
 
 test("a new enough Node is used as is, and CI, --no-up or no terminal skip `up`", { timeout: 120_000 }, async () => {
   const systemNode = path.dirname(process.execPath);
+  requests.length = 0;
+  // Each install has its own home, so they run side by side (one takes 20 s on a Windows runner).
   const [ci, flag, scripted] = await Promise.all([
     install({ path: [systemNode], env: { ...quiet, CI: "true", THREEBOT_UP: "1" } }),
     install({ path: [systemNode], env: { ...quiet, THREEBOT_UP: "1" }, args: [windows ? "-NoUp" : "--no-up"] }),
@@ -215,7 +216,7 @@ test("a new enough Node is used as is, and CI, --no-up or no terminal skip `up`"
     install({ path: [systemNode], env: quiet }),
   ]);
   assert.equal(ci.code, 0, ci.out);
-  assert.equal(ci.nodeDownloads, 0, "no Node download");
+  assert.equal(nodeRequests().length, 0, "no Node download");
   assert.ok(!launcher(ci).includes(path.join("runtime", "node")), "the system Node runs threebot");
   assert.deepEqual(upLog(ci), [], "CI skips up");
   assert.match(ci.out, /Next: run `threebot up`/);
@@ -233,6 +234,4 @@ test("a new enough Node is used as is, and CI, --no-up or no terminal skip `up`"
     assert.ok(!existsSync(rcFile(noPath)), "THREEBOT_NO_PATH leaves startup files alone");
     assert.match(noPath.out, /Add .*\.local\/bin to your PATH/);
   }
-});
-
 });

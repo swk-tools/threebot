@@ -19,8 +19,6 @@ const windows = process.platform === 'win32';
 // Most web tests bundle the app first, on every core and with up to 1 GB. Four at a time keep a CI
 // runner busy without filling a small machine's memory.
 const WEB_TEST_CONCURRENCY = `--test-concurrency=${Math.min(4, availableParallelism())}`;
-// The server tests mostly wait on sockets and timers, so four fit on a small machine too.
-const SERVER_TEST_CONCURRENCY = `--test-concurrency=${Math.max(4, availableParallelism() - 1)}`;
 // A test whose code loops while allocating (say, a render loop under a test DOM) grows until the host
 // runs out of memory, long before the timeout above. Cap each Node heap so it fails fast instead
 // (2026-12-07: one such run took a NAS to a 17 GB OOM). Keeps any NODE_OPTIONS already set.
@@ -53,15 +51,14 @@ if (runs('rest')) {
   run('npm', ['run', 'build'], path.join(root, 'web'));
   run('npm', ['run', 'typecheck:tests'], path.join(root, 'web'));
   run('npm', ['run', 'typecheck'], path.join(root, 'server'));
-  run('node', ['--test', SERVER_TEST_CONCURRENCY, TEST_TIMEOUT, ...readdirSync(path.join(root, 'server')).filter((name) => name.endsWith('.test.mts'))], path.join(root, 'server'));
+  run('node', ['--test', TEST_TIMEOUT, ...readdirSync(path.join(root, 'server')).filter((name) => name.endsWith('.test.mts'))], path.join(root, 'server'));
 }
-if (runs('fixture')) run('node', ['--test', TEST_TIMEOUT, 'scripts/fixture.test.mts']);
+// The script tests run beside the fixture's: on Windows the installer test takes two minutes, and `rest` is the longest job.
+if (runs('fixture')) run('node', ['--test', TEST_TIMEOUT, ...['fixture', 'verify-assets', 'release-notes', 'release-files', 'install'].map((name) => `scripts/${name}.test.mts`)]);
 if (runs('rest')) {
   // The usage-stats collector (telemetry/), a Cloudflare Worker: its type check and tests. The npm
   // shim for tsrs is a shell script on Windows, so run the entry file with this same Node instead.
   run('node', [path.join(root, 'server', 'node_modules', 'tsrs', 'bin', 'tsrs'), '-p', 'telemetry/tsconfig.json']);
   run('node', ['--test', TEST_TIMEOUT, 'telemetry/test/worker.test.ts']);
 }
-// Not in `rest`, the longest job on Windows, where the installer test takes a minute.
-if (runs('fixture')) run('node', ['--test', TEST_TIMEOUT, 'scripts/verify-assets.test.mts', 'scripts/release-notes.test.mts', 'scripts/release-files.test.mts', 'scripts/install.test.mts']);
 console.log(part === 'all' ? 'All checks passed.' : `Checks passed: ${process.argv[2]}.`);

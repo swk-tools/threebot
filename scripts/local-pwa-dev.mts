@@ -2,7 +2,6 @@
 // Two local frontend origins over the existing disposable gateway/runtime fixture.
 import { spawn } from 'node:child_process';
 import type { Server } from 'node:http';
-import { createServer as createTcpServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -53,15 +52,6 @@ export function parseLocalPwaOptions(args: string[]) {
   if (options.hmrPort !== undefined) port(options.hmrPort, 'HMR port');
   if (options.pwaPort && options.pwaPort === options.hmrPort) throw new Error('PWA and HMR ports must differ so service workers cannot cache HMR modules.');
   return options;
-}
-
-/** The default port, or 0 (any free one) while another checkout's loop has it. */
-export function defaultPort(value: number) {
-  const probe = createTcpServer();
-  return new Promise<number>((resolve) => {
-    probe.once('error', () => resolve(0));
-    probe.listen(value, '127.0.0.1', () => probe.close(() => resolve(value)));
-  });
 }
 
 async function buildFrontend(signal?: AbortSignal) {
@@ -121,6 +111,15 @@ export async function startLocalPwaDev({ pwaPort = 43780, hmrPort = 5180, scenar
   }
 }
 
+/** Several checkouts can each run a loop: a default port that is taken gives way to a free one. One asked for by number fails. */
+export async function startWithDefaultPorts(options: Parameters<typeof startLocalPwaDev>[0] & {}) {
+  try { return await startLocalPwaDev(options); }
+  catch (error) {
+    if (!/EADDRINUSE|already in use/.test((error as Error).message)) throw error;
+    return startLocalPwaDev({ ...options, build: false, pwaPort: options.pwaPort ?? 0, hmrPort: options.hmrPort ?? 0 });
+  }
+}
+
 function deviceUrl(origin: string) {
   const url = new URL(origin);
   url.hostname = 'localhost';
@@ -141,11 +140,7 @@ async function main() {
     process.removeListener('SIGTERM', onSignal);
   };
   let loop: Awaited<ReturnType<typeof startLocalPwaDev>>;
-  try {
-    // Several checkouts can each run a loop. Only a port asked for by number has to be free.
-    const pwaPort = options.pwaPort ?? await defaultPort(43780), hmrPort = options.hmrPort ?? await defaultPort(5180);
-    loop = await startLocalPwaDev({ ...options, pwaPort, hmrPort, signal: controller.signal });
-  }
+  try { loop = await startWithDefaultPorts({ ...options, signal: controller.signal }); }
   catch (error) {
     removeSignals();
     if (controller.signal.aborted) { console.log('Local PWA startup stopped; its servers were cleaned up.'); return; }
