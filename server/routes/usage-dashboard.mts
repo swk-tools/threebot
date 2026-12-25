@@ -5,13 +5,12 @@
 // (and optional `server.getConfig()` provider metadata) plus `server.getUsageSummary` account
 // totals, caching T3 reads briefly and degrading cleanly when limits or T3 RPCs are unavailable.
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
-import { accountsFromBuckets, type AccountUsage, type UsageRow } from "../bot-usage.mts";
+import { accountsFromBuckets, usageDays, type AccountUsage, type UsageRow } from "../bot-usage.mts";
 import { t3AuthorizationError } from "../t3-transient.mts";
 import { withTimeout } from "../timeout.mts";
 import {
   buildUsageDashboard,
   parseLabFilter,
-  rollingCalendarDays,
   type UsageBotMeta,
   type UsageDashboardResponse,
 } from "../usage-dashboard.mts";
@@ -237,7 +236,7 @@ export function createUsageDashboardRoutes(deps: UsageDashboardRoutesDeps) {
     // Request 30 days from the in-memory ledger so a 7-day provider reset window (e.g. 8 inclusive
     // calendar dates Dec 8 – Dec 15) never clips its opening day before `buildUsageDashboard` slices it.
     const ledgerDays = requestedDays <= 30 ? 30 : requestedDays;
-    const rolling = rollingCalendarDays(requestedDays, timeZone, now());
+    const rolling = usageDays(requestedDays, timeZone, now());
 
     const [usageSnapshot, bots, providerUsageLimits, providerConfig, accountsResult] = await Promise.all([
       deps.readUsageRows({ days: ledgerDays, timeZone }),

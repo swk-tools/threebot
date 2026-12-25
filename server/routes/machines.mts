@@ -1,7 +1,7 @@
 // Machine, remote thread, T3 ThreadHandoff, Bot failover, and Threebot cluster routes:
 // /api/machines*, /api/thread-link, /api/handoff/*, /api/bots/:slug/(failover|snapshot), /api/cluster/*.
 import { randomUUID } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { createRouter, type SendFn } from "./router.mts";
 import type { EventStream } from "./events.mts";
 import type { EnvironmentTarget } from "../environment-routes.mts";

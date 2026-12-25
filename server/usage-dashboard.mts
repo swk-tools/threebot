@@ -15,7 +15,6 @@ import {
   parseLabFilter,
   parseProviderUsageLimits,
   SOURCE_META,
-  totalInputTokens,
   totalUsageTokens,
   USAGE_LAB_ORDER,
   USAGE_LABS,
@@ -113,41 +112,6 @@ const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
 const nonNegNumber = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 
-/** Total tokens for a single usage ledger row (uncached input + cached reads + cache writes + output). */
-export function rowTotalTokens(row: Pick<UsageRow, "input" | "cached" | "cacheWrite" | "output">): number {
-  return totalUsageTokens(row);
-}
-
-/** Input tokens including cache reads and cache creation tokens. */
-export function rowInputTokens(row: Pick<UsageRow, "input" | "cached" | "cacheWrite">): number {
-  return totalInputTokens(row);
-}
-
-/** Shift a `YYYY-MM-DD` calendar date by `deltaDays` (UTC calendar arithmetic, immune to DST). */
-export function addCalendarDays(ymd: string, deltaDays: number): string {
-  const [y, m, d] = ymd.split("-").map(Number);
-  const t = new Date(Date.UTC(y!, m! - 1, d! + deltaDays));
-  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}-${String(t.getUTCDate()).padStart(2, "0")}`;
-}
-
-/** Inclusive list of `YYYY-MM-DD` calendar dates from `since` through `until` (capped at 90 days). */
-export function calendarDaysBetween(since: string, until: string): string[] {
-  if (since > until) return [until];
-  const out: string[] = [];
-  let cursor = since;
-  for (let i = 0; i < 90; i++) {
-    out.push(cursor);
-    if (cursor >= until) break;
-    cursor = addCalendarDays(cursor, 1);
-  }
-  return out;
-}
-
-/** Rolling `days` calendar days ending today in `timeZone` (oldest first). */
-export function rollingCalendarDays(days: number, timeZone: string | undefined, now = Date.now()): { since: string; until: string; days: string[] } {
-  return usageDays(days, timeZone, now);
-}
-
 /**
  * Bot usage is strictly tokens/cost over a rolling window (7/30 days). Provider quota resets
  * never anchor it and no limit percentage is scaled onto it: live quotas ship separately in
@@ -163,7 +127,7 @@ function resolveDateWindow({
   timeZone: string | undefined;
   now: number;
 }): { since: string; until: string; days: string[]; windowMode: "rolling"; resetsAt: string | null } {
-  const rolling = rollingCalendarDays(requestedDays, timeZone, now);
+  const rolling = usageDays(requestedDays, timeZone, now);
   return { ...rolling, windowMode: "rolling", resetsAt: null };
 }
 
@@ -545,7 +509,7 @@ function buildSingleLabView({
     if (dayIndex === undefined) continue;
     const rowLab = classifyModelLab(row.model);
     if (lab !== "all" && rowLab !== lab) continue;
-    const tokens = rowTotalTokens(row);
+    const tokens = totalUsageTokens(row);
     filteredRows.push({ row, lab: rowLab, dayIndex, tokens });
   }
 
@@ -681,7 +645,7 @@ function buildAccountsSummary({
   let botTokens = 0;
   for (const row of rows) {
     if (row.day >= since && row.day <= until) {
-      botTokens += rowTotalTokens(row);
+      botTokens += totalUsageTokens(row);
     }
   }
   const totalTokens = sortedAccounts.reduce((sum, acct) => sum + totalUsageTokens(acct), 0);
@@ -722,13 +686,13 @@ export function buildUsageDashboard(input: BuildUsageDashboardInput): UsageDashb
     : parsedLimits;
   const costRates = buildLabCostRates(input.accounts);
   const botsBySlug = normalizeBotMap(input.bots);
-  const rolling = rollingCalendarDays(requestedDays, resolvedTimeZone, now);
+  const rolling = usageDays(requestedDays, resolvedTimeZone, now);
 
   // Bot usage tabs are model families discovered from the ledger rows only. A provider that
   // merely reports limits never creates a tab (its limits still ship in `response.providers`).
   const candidateLabs = new Set<UsageLabId>();
   for (const row of input.rows) {
-    if (rowTotalTokens(row) > 0 || nonNegNumber(row.turns) > 0) {
+    if (totalUsageTokens(row) > 0 || nonNegNumber(row.turns) > 0) {
       candidateLabs.add(classifyModelLab(row.model));
     }
   }

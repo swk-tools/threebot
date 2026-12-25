@@ -51,7 +51,6 @@ export function createEventStream({ heartbeatMs = 25_000 }: { heartbeatMs?: numb
     handle,
     emit,
     closeAll,
-    clientCount: () => streams.size,
   };
 }
 

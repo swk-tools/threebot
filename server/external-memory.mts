@@ -462,8 +462,6 @@ export function createExternalMemoryWorker({
     /** For tests and diagnostics: the ids already sent, and the bot that would own a thread. */
     hasRetained: (turnId: string) => retained.has(turnId),
     retainedIds: () => [...retained],
-    /** The conflict a Bot's namespace would create, if any. */
-    namespaceOwner: async (slug: string, namespace: string) => namespaceConflict(await listBots(), slug, namespace),
     settings, tokenFor,
   };
 }

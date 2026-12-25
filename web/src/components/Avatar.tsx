@@ -12,7 +12,7 @@ import { PetdexAvatar, useReducedMotion } from "./PetdexAvatar";
 import { playsAnimation } from "../../../shared/avatar-animation.mts";
 import "./petdex-avatar.css";
 
-export { SHAPE_NAMES, COLORS, COLOR_NAMES, botColor } from "../lib/character";
+export { SHAPE_NAMES, COLORS, botColor } from "../lib/character";
 export type { AppAvatarState, AvatarState } from "../lib/character";
 
 // The canvas/material object renderer loads on first object avatar; the body silhouette fills in until then.

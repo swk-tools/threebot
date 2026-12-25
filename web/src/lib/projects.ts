@@ -16,12 +16,6 @@ export const STATUSES: Record<Kind, string[]> = {
   link: [],
 };
 export const KIND_LABEL: Record<Kind, string> = { project: "Project", task: "To-do", machine: "Machine", service: "Service", repo: "Repo", note: "Note", link: "Link" };
-export const STATUS_LABEL: Record<string, string> = {
-  active: "Active", paused: "Paused", idea: "Idea", done: "Done",
-  todo: "To do", doing: "Doing", waiting: "Waiting",
-  online: "Online", offline: "Offline", unknown: "Unknown",
-  running: "Running", stopped: "Stopped", failing: "Failing", archived: "Archived",
-};
 export const PRIORITIES = ["high", "normal", "low"] as const;
 
 /** Translated counterparts of KIND_LABEL, for the callers that pass a translator. */

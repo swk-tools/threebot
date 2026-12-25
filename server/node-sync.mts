@@ -510,10 +510,6 @@ function mergeIncomingBotJsonDetailed(
   return { bytes: Buffer.from(JSON.stringify(merged, null, 2) + "\n"), preservedActiveHostBinding };
 }
 
-function mergeIncomingBotJson(localRawBytes: Buffer | null, incomingRawBytes: Buffer): Buffer {
-  return mergeIncomingBotJsonDetailed(localRawBytes, incomingRawBytes).bytes;
-}
-
 /** Smallest representable IEEE-754 float64 strictly greater than `ms` (~244ns at epoch ms), used as sub-ms CAS for legacy peers. */
 function nextAfterMtimeMs(ms: number): number {
   if (!Number.isFinite(ms) || ms <= 0) return 1;

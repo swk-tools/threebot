@@ -11,7 +11,7 @@ import { hasLocalDraft } from "../lib/chatDrafts";
 import { canStartSideChat, isArchivedBot, isDrawingJob, isSideChat, sideChatsOf, sideChatTitle } from "../lib/sideChats";
 import {
   dispatchThread, environmentHttp, environmentPrefix, environmentT3, t3, t3http, threadClient, threadKey,
-  threadTarget, uuid, type StreamHandle, type ThreadTarget,
+  threadTarget, uuid, type StreamHandle,
 } from "../lib/t3";
 import { threadGroupsSetting } from "../lib/threadGroups";
 import { createStreamHub } from "../lib/streamHub";
@@ -775,13 +775,8 @@ export async function forceStopThread(threadId: string, runId: string) {
   else if (result?.outcome === "shared") toast("Stopped. The agent process kept running because other threads share it.");
 }
 
-export function selectEnvironmentThread(bot: Bot, target: ThreadTarget) { selectThread(bot, threadKey(target)); }
 export async function setThreadDone(threadId: string, done: boolean) {
   await dispatchThread({ type: done ? "thread.settle" : "thread.unsettle", threadId, ...(!done ? { reason: "user" } : {}) });
-  await reconcileThread(threadId);
-}
-export async function setThreadAutoSettle(threadId: string, enabled: boolean) {
-  await dispatchThread({ type: "thread.auto-settle.set", threadId, enabled });
   await reconcileThread(threadId);
 }
 export async function snoozeThread(threadId: string, snoozedUntil: string | null) {

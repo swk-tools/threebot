@@ -70,10 +70,6 @@ export const DOT_BACKGROUNDS: Readonly<Record<"light" | "dark" | "graphite", rea
   graphite: ["#0e0e0e", "#1a1a1a", "#212121"],
 };
 
-export function paletteLabel(id: string | undefined) {
-  return PALETTES.find((palette) => palette.id === id)?.label ?? PALETTES[0].label;
-}
-
 /** Whether the document should use dark tokens for this mode and OS preference. */
 export function isDarkMode(theme: Settings["theme"], systemDark: boolean) {
   return theme === "dark" || (theme === "system" && systemDark);

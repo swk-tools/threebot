@@ -16,7 +16,6 @@ import { useT } from "../i18n";
 import { HelpTip } from "./HelpTip";
 
 export type { RoutineAdvanced } from "../../../shared/routine-advanced.mts";
-export const EMPTY_ROUTINE_ADVANCED: RoutineAdvanced = { fallbackModels: [], gateScript: null };
 
 /** The calm one-line verdict of a gate test: whether a scheduled run would wake the Bot. */
 export function gateTestVerdict(result: GateTestResult): string {

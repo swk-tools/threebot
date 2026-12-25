@@ -95,22 +95,6 @@
     flex-shrink: 0;
   }
 
-  .chat-composer .composer-model {
-    max-inline-size: 45%;
-  }
-
-  .chat-composer .composer-model > button {
-    min-inline-size: 0;
-    flex-shrink: 1;
-    overflow: hidden;
-  }
-
-  .chat-composer .composer-model > button > span {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
   .chat-pending-attachment > button {
     display: grid;
   }

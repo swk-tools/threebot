@@ -2,7 +2,7 @@
 // subscriptions and iPhone device tokens live in one JSON file, and the gateway watches T3's thread
 // shell for finished or waiting Bots. A push only says which Bot and a short preview; the actual
 // conversation stays in T3.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
@@ -1204,7 +1204,6 @@ export function createPushNotifier({
     }
     if (hasPendingRequest(latest)) return;
     const latestCount = typeof latest.pendingRequestCount === "number" ? latest.pendingRequestCount : 0;
-    const latestStatus = latest.activityRunStatus ?? latest.status;
     if (Array.isArray(value?.pendingRequestIds)) {
       const previewIds = value.pendingRequestIds.filter((id): id is string => typeof id === "string" && id.length > 0);
       if (previewIds.length > 0) {

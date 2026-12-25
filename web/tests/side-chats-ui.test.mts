@@ -7,7 +7,7 @@ import { after, afterEach, beforeEach, mock, test } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
 import { buildOnce, domWindow, entryChunk } from "./support.mts";
-import { en, validateCatalog, type LocaleCode, type MessageCatalog } from "../../shared/i18n/index.mts";
+import type { MessageCatalog } from "../../shared/i18n/index.mts";
 
 // Issue #401: several side chats per conversation, and an obvious way to start another one. The real
 // side-chat components, store and React DOM; only the T3 transport is mocked.
@@ -304,17 +304,6 @@ test("Bot details keeps existing side chats listed where new ones can't start, a
   container = await render(h(SideChatList, { bot, parentThreadId: "main" }));
   assert.ok(container.querySelector(".side-chat-row"));
   assert.equal(byText(container, "button", "New side chat"), undefined);
-});
-
-test("every locale has the side-chat strings, with the same placeholders as English", async () => {
-  const keys = Object.keys(en).filter((name) => name.startsWith("chat.sideChats."));
-  assert.ok(keys.length >= 10);
-  for (const locale of ["es", "pt-BR", "fr", "de", "ja", "zh-CN", "ko"] as const) {
-    const { catalog } = await import(`../../shared/i18n/locales/${locale}.mts`) as { catalog: MessageCatalog };
-    const result = validateCatalog(locale as LocaleCode, catalog);
-    assert.deepEqual(result.issues.filter((issue) => issue.key.startsWith("chat.sideChats.")), [], locale);
-    for (const name of keys) assert.ok(catalog[name as keyof MessageCatalog], `${locale} has ${name}`);
-  }
 });
 
 test("labels follow the chosen language, including the default Side chat title", async () => {

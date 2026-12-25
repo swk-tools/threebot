@@ -32,7 +32,7 @@ import { withFileLock } from "./file-lock.mts";
 import { writeInside } from "./fs-safe.mts";
 import { createGatewayAuth, isHttps } from "./gateway-auth.mts";
 import { createGatewayCluster, createGatewayNodeSync } from "./gateway-cluster.mts";
-import { createStaticServer, errorBody, readBody, readIfExists, readRaw, requireJson, send, sendBotImage, sendRequestError, writeJson } from "./gateway-http.mts";
+import { createStaticServer, readBody, readIfExists, readRaw, requireJson, send, sendBotImage, sendRequestError, writeJson } from "./gateway-http.mts";
 import { createGatewayMcpServices, createGatewayMonitors } from "./gateway-services.mts";
 import { createFeedbackService, createFeedbackTools } from "./github-feedback.mts";
 import { createShippedIssuesSource } from "./shipped-issues.mts";

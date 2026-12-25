@@ -96,8 +96,6 @@
   .composer-controls textarea { min-height: 34px; padding: 6px; line-height: 22px; }
   .composer-controls > button, .composer-controls button[aria-label="Composer actions"] { width: 34px; height: 34px; flex-shrink: 0; }
   .composer-controls > button[title="Start voice input"][aria-pressed="false"] { background: var(--bg-hover); color: var(--fg-muted); }
-  .composer-settings-model { flex-wrap: wrap; gap: 8px; }
-  .composer-settings-model > button { min-height: 40px; }
   .chat-pending-attachment .composer-remove-attachment { width: 32px; height: 32px; }
   .chat-composer textarea { font-size: 17px !important; }
   .bot-details { width: 100%; max-width: 100%; border: 0; }
@@ -130,8 +128,6 @@
   .settings-modal .settings-nav { display: none; }
   .settings-content { padding: 76px 16px 24px; }
   .settings-home { padding-top: 18px; }
-  .settings-close { top: 16px; left: 18px; right: auto; width: 42px; height: 42px; border: 1px solid var(--border-strong); }
-  .settings-back { display: grid; left: auto; right: 18px; }
   .settings-home > div { margin-bottom: 26px; }
   .settings-content h2 { text-align: center; font-size: 20px; }
 }
@@ -166,7 +162,7 @@
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) { .bot-details { width: 100% !important; } }
 
-@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) { .usage-legend { grid-template-columns: minmax(0, 1fr); } .usage-prov { grid-template-columns: 26px minmax(0, 1fr) 44px; } .usage-prov .usage-bar { grid-column: 2 / 4; grid-row: 2; } .usage-prov .usage-name { flex-wrap: wrap; overflow-wrap: anywhere; } .usage-prov .usage-name-text { overflow-wrap: anywhere; } .usage-prov .usage-reset { overflow-wrap: anywhere; } .usage-provider-accounts { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) { .usage-provider-accounts { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
   /* The search and Refresh share one row: the field takes what is left, both stay 44px tall. */

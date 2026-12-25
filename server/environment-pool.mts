@@ -12,11 +12,6 @@ type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
 const LOCAL_KEY = "local";
 
-/** Normalize an environment identifier: undefined, empty, "local", or the local id all map to "local". */
-export function isLocalEnv(environmentId: string | null | undefined, localId?: string | null): boolean {
-  return !environmentId || environmentId === LOCAL_KEY || (Boolean(localId) && environmentId === localId);
-}
-
 export function createEnvironmentPool({
   localConnect,
   localDescriptor,

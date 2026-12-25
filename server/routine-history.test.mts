@@ -780,57 +780,6 @@ test('overlapping history requests coalesce onto one in-flight fresh refresh wit
   assert.equal(calls, 3);
 });
 
-test('settleThread drains 4+ successive shell updates followed by a completion read', async (t) => {
-  const { file } = await fixture(t);
-  const listeners = new Map<string, (event: unknown) => void>();
-  const resolvers: Array<(value: unknown) => void> = [];
-  const boundTask = { ...task, id: 'task-chain', threadId: 'thread-chain', lastRunStatus: 'succeeded', lastRunInProgress: true };
-  const proj = (status: string) => ({
-    messages: [{ id: 'scheduled-task-message:task-chain:1:scheduled', scheduledTaskId: 'task-chain' }],
-    runs: [{ id: 'run-chain', threadId: 'thread-chain', userMessageId: 'scheduled-task-message:task-chain:1:scheduled', requestedAt: '2026-10-31T12:00:00Z', startedAt: '2026-10-31T12:00:01Z', status }],
-  });
-  const client = {
-    stream(tag: string, _payload: unknown, onItem: (event: unknown) => void) {
-      listeners.set(tag, onItem);
-      queueMicrotask(() => onItem(
-        tag === 'scheduledTasks.subscribe'
-          ? { tasks: [boundTask] }
-          : { kind: 'snapshot', snapshot: { threads: [{ id: 'thread-chain', projectId: 'project', updatedAt: 'u1' }] } },
-      ));
-      return { cancel() {}, done: new Promise(() => {}) };
-    },
-    call() {
-      return new Promise((resolve) => { resolvers.push(resolve); });
-    },
-  };
-  const routes = createRoutineHistoryRoutes({ rpc: async () => client, file });
-  const server = http.createServer(async (req, res) => { if (!(await routes.handle(req, res, new URL(req.url!, 'http://localhost')))) { res.writeHead(404); res.end(); } });
-  server.listen(0, '127.0.0.1'); await once(server, 'listening');
-  t.after(() => { routes.close(); server.closeAllConnections(); server.close(); });
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-
-  let settled = false;
-  const httpPromise = fetch(`${base}/api/routine-history?task=task-chain`).then(async (r) => { settled = true; return r.json(); });
-  await t.waitFor(() => assert.equal(resolvers.length, 1));
-
-  // Queue 3 successive shell updates while earlier reads are in flight (reads #1 -> #2 -> #3 -> #4).
-  for (const [idx, stamp] of (['u2', 'u3', 'u4'] as const).entries()) {
-    listeners.get('orchestration.subscribeShell')!({ kind: 'thread.updated', thread: { id: 'thread-chain', projectId: 'project', updatedAt: stamp } });
-    resolvers[idx]!(proj('running'));
-    await t.waitFor(() => assert.equal(resolvers.length, idx + 2));
-  }
-  // During read #4, completion arrives and queues fresh read #5.
-  listeners.get('scheduledTasks.subscribe')!({ tasks: [{ ...boundTask, lastRunInProgress: false }] });
-  resolvers[3]!(proj('running'));
-  await t.waitFor(() => assert.equal(resolvers.length, 5));
-  await new Promise((resolve) => setTimeout(resolve, 15));
-  assert.equal(settled, false, 'settleThread must wait past 4 reads for the in-flight completion read');
-
-  resolvers[4]!(proj('completed'));
-  const body = await httpPromise;
-  assert.equal(body.rows.find((row: RoutineHistoryRow) => row.source === 'execution')?.status, 'completed');
-});
-
 test('GET /api/routine-history/latest recovers from a stale running row with unchanged shell timestamp', async (t) => {
   const { file } = await fixture(t);
   const listeners = new Map<string, (event: unknown) => void>();

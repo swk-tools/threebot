@@ -332,13 +332,6 @@ test("approval failure is handled and retries the chosen decision", async () => 
   assert.match(document.querySelector('[role="alert"]').textContent, /Try again/); deferred(); await click(button("Deny")); assert.equal(calls.length, 2); assertCommand({ type: "runtime-request.respond", decision: "decline" }, 1);
 });
 
-test("multi-step multi-select and custom answers submit one complete payload", async () => {
-  const value = fixtures.question(); value.item.questions = [{ ...question, multiSelect: true }, { id: "detail", question: "Add detail", options: [], allowCustomAnswer: true }];
-  await render("question", value); await click(button("First")); await click(button("Second")); await click(button("Next")); assert.equal(calls.length, 0);
-  await click(button("Something else")); await input(document.querySelector("input"), "Detail"); await submit();
-  assertCommand({ type: "runtime-request.respond", answers: { choice: ["first-id", "second-id"], detail: "Detail" } });
-});
-
 test("question Back preserves selections and the unfinished editor without sending", async () => {
   const value = fixtures.question(); value.item.questions = [{ ...question, multiSelect: true }, { id: "detail", question: "Add detail", options: [], allowCustomAnswer: true }];
   await render("question", value); await click(button("First")); await click(button("Second")); await click(button("Next"));

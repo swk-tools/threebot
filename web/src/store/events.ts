@@ -136,17 +136,3 @@ export function resumeGatewayEvents() {
   backoffMs = 1_000;
   connect();
 }
-
-export function stopGatewayEvents() {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
-  if (source) {
-    source.close();
-    source = null;
-  }
-  connect = null;
-  hadConnection = false;
-  backoffMs = 1_000;
-}

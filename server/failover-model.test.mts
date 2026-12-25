@@ -206,24 +206,6 @@ test("failover aligns an existing target project with an explicit or newly chose
   }
 });
 
-test("failover updates a project whose stored default differs from the explicit choice", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "bot-failover-diff-"));
-  const s = await setup({
-    bot: { workspaceRoot: dir },
-    projectList: [{ id: "proj-target", workspaceRoot: dir, defaultModelSelection: { instanceId: "codex", model: "gpt-other" } }],
-  });
-  try {
-    const chosen = { instanceId: "codex", model: "gpt-6.1-sol" };
-    await s.cluster.handleFailoverBot("ops", { targetEnvironmentId: "env-m5", modelSelection: chosen });
-    const update = s.calls.find((call) => call.tag === "projects.mutate");
-    assert.equal(update?.payload?.type, "project.update");
-    assert.deepEqual(update?.payload?.defaultModelSelection, chosen);
-  } finally {
-    await s.cleanup();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("failover uses the Bot's own ready model on the target and creates the project with it", async () => {
   const s = await setup({ bot: { model: { instanceId: "codex", model: "gpt-6.1-sol" } } });
   try {

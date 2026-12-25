@@ -224,8 +224,6 @@ input.settings-input { height: 34px; }
 
 /* Settings → Usage (docs/designs/bot-usage.md): limits cards and the Bot usage card. */
 .usage-page { max-width: 760px; }
-.usage-label { color: var(--fg-muted); font-size: 14px; margin: 22px 2px 10px; }
-.usage-panel .usage-label:first-child { margin-top: 0; }
 .usage-section-title { font-size: 17px; font-weight: 600; margin: 22px 2px 4px; }
 .usage-panel .usage-section-title:first-child { margin-top: 0; }
 .usage-section-sub { color: var(--fg-muted); font-size: 13px; margin: 0 2px 10px; }
@@ -249,17 +247,11 @@ input.settings-input { height: 34px; }
 .usage-prov-row { padding: 9px 0; }
 .usage-prov-row + .usage-prov-row { border-top: 1px solid var(--border); }
 .usage-line-window-name { overflow-wrap: anywhere; }
-.usage-prov { display: grid; grid-template-columns: 26px minmax(0, 1.2fr) minmax(0, 1fr) 44px; gap: 12px; align-items: center; padding: 9px 0; }
-.usage-prov + .usage-prov { border-top: 1px solid var(--border); }
 .usage-tile { width: 26px; height: 26px; flex: none; border-radius: 7px; background: var(--bg-active); display: grid; place-items: center; color: var(--fg); }
-.usage-who { min-width: 0; }
 .usage-name { font-size: 14px; overflow-wrap: anywhere; }
-.usage-pct { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
 .usage-bar { height: 4px; background: var(--bg-active); border-radius: 2px; overflow: hidden; }
 .usage-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .usage-bar-warn i { background: var(--usage-warn); }
-.usage-reset { color: var(--fg-muted); font-size: 12px; overflow-wrap: anywhere; }
-.usage-name-text { min-width: 0; overflow-wrap: anywhere; }
 /* Settings → Models quota rows: the account and window wrap instead of truncating, and the usage details take their own line above the meter when they don't fit beside them. */
 .usage-line-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; row-gap: 2px; font-size: 13px; line-height: 18px; }
 .usage-line-who { display: flex; flex: 1 1 auto; align-items: baseline; gap: 6px; min-width: 0; font-weight: 500; }
@@ -269,28 +261,6 @@ input.settings-input { height: 34px; }
 .usage-line-stats { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 12px; min-width: 0; max-width: 100%; margin-inline-start: auto; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
 .usage-line-stats > span { overflow-wrap: anywhere; }
 [data-provider-limits] [data-reset-credit] { height: auto; min-height: 2rem; max-width: 100%; white-space: normal; overflow-wrap: anywhere; padding-block: 0.375rem; }
-.usage-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
-.usage-big { font-size: 26px; font-weight: 400; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.1; }
-.usage-sub { color: var(--fg-muted); margin-top: 4px; font-size: 13.5px; }
-.usage-segs { display: flex; gap: 8px; flex-wrap: wrap; }
-.usage-seg { display: inline-flex; background: var(--pill-soft); border-radius: 999px; padding: 4px; }
-.usage-seg button { border: 0; background: transparent; color: var(--fg-muted); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px; cursor: pointer; }
-.usage-seg button[aria-pressed="true"] { background: var(--bg-active); color: var(--fg); }
-.usage-stack { display: flex; gap: 2px; height: 8px; margin: 20px 0 16px; }
-.usage-stack i { display: block; height: 100%; border-radius: 4px; }
-.usage-legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
-.usage-legend > div { display: grid; grid-template-columns: 12px 1fr; column-gap: 10px; }
-.usage-sq { width: 10px; height: 10px; border-radius: 2px; margin-top: 5px; }
-.usage-legend .usage-name { color: var(--fg-muted); }
-.usage-legend .usage-vals { grid-column: 2; font-size: 13.5px; font-variant-numeric: tabular-nums; }
-.usage-chart { position: relative; margin-top: 24px; }
-.usage-chart svg { display: block; width: 100%; height: 200px; overflow: visible; }
-.usage-chart text { fill: var(--fg-muted); font-size: 12px; }
-.usage-chart .usage-grid { stroke: var(--border); }
-.usage-tip { position: absolute; pointer-events: none; background: var(--bg-card-inner); border: 1px solid var(--border); box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); color: var(--fg); font-size: 12.5px; border-radius: 10px; padding: 8px 10px; white-space: nowrap; transform: translateX(-50%); z-index: 1; }
-.usage-tiprow { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-.usage-tiprow span:first-child { display: inline-flex; gap: 6px; align-items: center; color: var(--fg-muted); }
-.usage-tip .usage-sq { width: 8px; height: 8px; margin-top: 0; }
 .usage-empty { color: var(--fg-muted); font-size: 13.5px; }
 .usage-accounts { color: var(--fg-muted); font-size: 12.5px; margin: 16px 0 0; border-top: 1px solid var(--border); padding-top: 12px; }
 .usage-notes { margin: 10px 2px 0; color: var(--fg-muted); font-size: 12.5px; line-height: 18px; }

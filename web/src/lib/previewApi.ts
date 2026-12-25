@@ -173,10 +173,3 @@ export async function openBrowser(threadKey: string, profileId?: string) {
 export async function closeBrowser(threadKey: string, tabId: string) {
   await threadClient(threadKey).call("preview.close", { threadId: threadTarget(threadKey).threadId, tabId });
 }
-export function profileLabel(profileId: string | null) {
-  return profileId === null ? "Profile not reported" : profileId === "default" ? "Default profile" : profileId === "incognito" ? "Incognito" : `Profile: ${profileId}`;
-}
-
-// v0.1.5 has no UI RPC or stream message for recording. Do not guess an RPC,
-// impersonate an agent MCP session, or build a second recording backend.
-export const BROWSER_TEACH_LIMITATION = "Browser demonstrations require a Bot running with T3’s recording tools. Recording from this view is not available on this runtime. A recording is a demonstration; creating a reusable skill is a separate step.";

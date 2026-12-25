@@ -522,5 +522,3 @@ function describeCause(cause: RpcValue, depth = 0): string {
   if (Array.isArray(cause.failures)) return cause.failures.map((item: RpcValue) => describeCause(item, depth + 1)).join("; ");
   return safeJson(cause);
 }
-
-export { randomUUID };

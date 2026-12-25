@@ -283,13 +283,3 @@ export async function validateBotArchive(bytes: Buffer): Promise<{ preview: Arch
   return { preview: { name: bot.name.trim(), label: bot.label, shape: appearance.shape as string, color: appearance.color, ...(bot.material !== undefined ? { material: avatarMaterial(bot.material) } : {}), avatarDefinition: appearance.avatarDefinition, avatarImage, ...(avatarAnimation ? { avatarAnimation } : {}), instructions, memory, skills, report }, files };
 }
 
-/** Retry transient Windows sharing violations when installing an imported file. */
-export async function archiveRename(from: string, to: string) {
-  for (let attempt = 0; ; attempt++) {
-    try { await fs.rename(from, to); return; }
-    catch (e) {
-      if (process.platform !== "win32" || attempt >= 5 || !["EPERM", "EACCES", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
-    }
-  }
-}

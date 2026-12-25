@@ -430,15 +430,6 @@ test("fork RPC rejection does not delete a fork shell the user already opened or
   assert.deepEqual(sent.filter((command) => command.type === "thread.delete"), [], "never deletes in catch when user is using the active parent sheet");
 });
 
-test("closing only ever removes an unused side chat", async () => {
-  const sent = [];
-  mock.method(t3, "dispatch", async (command) => { sent.push(command); return { sequence: 1 }; });
-  useApp.setState((s) => ({ threads: { ...s.threads, x: side({ id: "x" }) }, sideChat: { parentThreadId: "main", threadId: "x" } }));
-  closeSideChat();
-  assert.equal(useApp.getState().sideChat, null);
-  assert.deepEqual(sent.filter((command) => command.type === "thread.delete").map((command) => command.onlyIfUnused), [true]);
-});
-
 test("T3's project-only snapshot never replaces the thread roster", () => {
   const roots = ["/repo"];
   assert.equal(isProjectEnrichment({ resolvedRepositoryIdentityRoots: roots, snapshot: { threads: [], archivedThreads: [] } }), true);

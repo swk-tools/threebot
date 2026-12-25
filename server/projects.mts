@@ -99,7 +99,6 @@ const MAX_ITEMS = 5000;
 const MAX_BATCH = 100;
 const MAX_ACTIVITY = 300;
 const ID_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
-const ID_PATTERN = /^[a-z0-9]{4,24}$/;
 const REF_PATTERN = /^ref:([\w-]{1,40})$/;
 
 const invalid = (message: string): ProjectsError => Object.assign(new Error(message), { status: 400, expose: true });

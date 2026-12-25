@@ -122,8 +122,6 @@ export const PROJECT_TOOLS: ProjectTool[] = [
   },
 ];
 
-export const PROJECT_TOOL_NAMES = new Set(PROJECT_TOOLS.map((tool) => tool.name));
-
 const toolJson = (value: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 const toolError = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 

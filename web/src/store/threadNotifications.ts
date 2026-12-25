@@ -7,6 +7,7 @@ import { isSideChat } from "../lib/sideChats";
 import { threadTarget } from "../lib/t3";
 import { pendingCardFor, shellWithCard, withPendingCard } from "../lib/t3Cards";
 import type { Bot, RuntimeRequest, ScheduledTask, ThreadPreview, ThreadShell } from "../lib/types";
+import { shellPendingRequestIds } from "../lib/workOverview";
 import { get, set } from "./context";
 import { isSnoozed, previewForThread, refreshPreviews } from "./botsSlice";
 import { openAppLink } from "./authSlice";
@@ -57,27 +58,9 @@ function isUserFacingPendingRequest(request: RuntimeRequest | null | undefined):
   return !!request && request.status === "pending" && isUserFacingPendingRuntimeRequest(request);
 }
 
-function shellPendingIds(thread: ThreadShell | undefined): string[] {
-  if (!thread || thread.archivedAt) return [];
-  const ids: string[] = [];
-  const add = (id: unknown) => {
-    if (typeof id === "string" && id && !ids.includes(id)) ids.push(id);
-  };
-  if (isUserFacingPendingRuntimeRequest(thread.pendingRuntimeRequest)) add(thread.pendingRuntimeRequest?.id);
-  if (Array.isArray(thread.pendingRuntimeRequests)) {
-    for (const req of thread.pendingRuntimeRequests) {
-      if (isUserFacingPendingRuntimeRequest(req)) add(req?.id);
-    }
-  }
-  if (Array.isArray(thread.pendingQuestionRequestIds)) {
-    for (const id of thread.pendingQuestionRequestIds) add(id);
-  }
-  return ids;
-}
-
 function hasPendingShellRequest(thread: ThreadShell | undefined): boolean {
   if (!thread || thread.archivedAt) return false;
-  return isUserFacingPendingRuntimeRequest(thread.pendingRuntimeRequest) || shellPendingIds(thread).length > 0;
+  return isUserFacingPendingRuntimeRequest(thread.pendingRuntimeRequest) || shellPendingRequestIds(thread).length > 0;
 }
 
 function hasLiveProjection(state: ReturnType<typeof get>, threadId: string): boolean {
@@ -114,7 +97,7 @@ export function seedShellPendingRequests(threads: readonly ThreadShell[]) {
   const present = new Set<string>();
   for (const thread of threads) {
     present.add(thread.id);
-    const ids = shellPendingIds(thread);
+    const ids = shellPendingRequestIds(thread);
     const live = livePendingRequestIds(state, thread.id);
     if (ids.length || live.length) {
       const seen = seenPendingRequests.get(thread.id) ?? new Set<string>();
@@ -143,7 +126,7 @@ export function seedThreadPendingRequests(threadId: string, requests: readonly R
   const state = get();
   const thread = state.threads[threadId];
   const pending = (requests ?? []).filter(isUserFacingPendingRequest).map((request) => request.id).filter(Boolean);
-  const shellIds = shellPendingIds(thread);
+  const shellIds = shellPendingRequestIds(thread);
   const authoritativeActive = new Set([...shellIds, ...pending]);
   unidentifiedAlertedCounts.delete(threadId);
   if (authoritativeActive.size === 0 && !hasPendingShellRequest(thread)) {
@@ -249,7 +232,7 @@ export function notifyRuntimeRequestUpdated(threadId: string, request: RuntimeRe
   const state = get();
   const thread = state.threads[threadId];
   if (isUserFacingPendingRequest(request)) {
-    const shellIds = shellPendingIds(thread);
+    const shellIds = shellPendingRequestIds(thread);
     let seen = seenPendingRequests.get(threadId);
     const wasAlreadyWaiting = (seen?.size ?? 0) > 0 || shellIds.length > 0 || hasPendingShellRequest(thread);
     if (!seen) {
@@ -273,7 +256,7 @@ export function notifyRuntimeRequestUpdated(threadId: string, request: RuntimeRe
     return;
   }
   // Prune resolved ID once the shell no longer names it so long waits stay bounded.
-  const shellIds = shellPendingIds(thread);
+  const shellIds = shellPendingRequestIds(thread);
   if (!shellIds.includes(requestId)) seenPendingRequests.get(threadId)?.delete(requestId);
   if (!threadHasPending(state, threadId)) {
     seenPendingRequests.delete(threadId);
@@ -285,13 +268,13 @@ export function notifyRuntimeRequestUpdated(threadId: string, request: RuntimeRe
 
 export function notifyIfNeeded(prev: ThreadShell | undefined, next: ThreadShell) {
   if (!prev) {
-    const ids = shellPendingIds(next);
+    const ids = shellPendingRequestIds(next);
     if (ids.length) seenPendingRequests.set(next.id, new Set(ids));
     return;
   }
   const state = get();
-  const beforeIds = shellPendingIds(prev);
-  const nextIds = shellPendingIds(next);
+  const beforeIds = shellPendingRequestIds(prev);
+  const nextIds = shellPendingRequestIds(next);
   const hadPending = hasPendingShellRequest(prev) || hasNonRunningPendingCount(prev) || (seenPendingRequests.get(next.id)?.size ?? 0) > 0;
   const hasPending = hasPendingShellRequest(next);
   const liveProjection = hasLiveProjection(state, next.id);
@@ -397,7 +380,7 @@ async function waitingNotification(thread: ThreadShell, options: { requestId?: s
   const preview = boundPlace === "chat" || newThreadInterest || explicitWaiting ? await previewForThread(thread) : undefined;
   if (waitingNoticeVersions.get(thread.id) !== version) return;
   const routine = previewRoutine(preview, bots, thread.projectId);
-  const requestId = options.requestId ?? shellPendingIds(thread)[0] ?? thread.pendingRuntimeRequest?.id;
+  const requestId = options.requestId ?? shellPendingRequestIds(thread)[0] ?? thread.pendingRuntimeRequest?.id;
   if (routine) {
     if (routine.bot.notifications === false) return;
     const alerts = effectiveAlerts(get().routineAlerts[routine.task.id], routinePlace(routine.task, routine.bot));

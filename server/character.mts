@@ -53,7 +53,6 @@ const SILHOUETTES: Record<string, Silhouette> = {
   heart,
   dome: (a) => (Math.sin(a) < 0 ? 0.98 : superellipse(5, 0.98, 0.84)(a)),
 };
-export const SILHOUETTE_NAMES = Object.keys(SILHOUETTES);
 const silhouette = (name: string) => SILHOUETTES[name] ?? SILHOUETTES.ball;
 
 // A face is two soft bars. gap and y place them, length and width size them, tilt leans
@@ -397,6 +396,3 @@ export class Character {
   }
 }
 
-export function createEngine(svg: SVGSVGElement, options?: CharacterOptions) {
-  return new Character(svg, options);
-}

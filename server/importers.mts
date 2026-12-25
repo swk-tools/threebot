@@ -23,7 +23,6 @@ import { constants, type Dirent } from "node:fs";
 import { lstat, open, readdir, realpath, type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { parseSkillFrontmatter } from "./bot-skills.mts";
 import { SYNC_MAX_DEPTH, SYNC_MAX_FILES_PER_SKILL, SYNC_MAX_SKILL_BYTES } from "./bot-skills-sync.mts";
 import { validServerName, type McpServerInput, type McpValueInput } from "./mcp-servers.mts";
 import type { AgentMcpServerImport } from "./t3-extended-rpc.mts";

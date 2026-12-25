@@ -913,9 +913,6 @@ export function formatRawToolItem(source: unknown, limit = RAW_LOG_LIMIT): strin
   return text;
 }
 
-/** Alias for `formatRawToolItem`. */
-export const rawToolLog = formatRawToolItem;
-
 // ---------- images ----------
 
 const IMAGE_LIMIT = 8;

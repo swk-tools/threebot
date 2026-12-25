@@ -73,14 +73,6 @@ export function projectionItemsWithRetained(projection: {
   return { items, offWindowItemIds };
 }
 
-export function projectionItems(projection: {
-  visibleTurnItems?: { item: TurnItem }[];
-  turnItems?: TurnItem[];
-  runtimeRequests?: RuntimeRequest[];
-}): Record<string, TurnItem> {
-  return projectionItemsWithRetained(projection).items;
-}
-
 export function taskMode(task: ScheduledTask): string {
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
