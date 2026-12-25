@@ -187,6 +187,10 @@ const side = (id: string, extra: Record<string, unknown> = {}) =>
 
 let roots: { unmount: () => void }[] = [];
 const settle = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve)); });
+/** Waits for what a timer brings, however busy the machine is; the assertion after it says what was missing. */
+async function until(done: () => boolean) {
+  for (const end = Date.now() + 5_000; !done() && Date.now() < end;) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+}
 async function render(node: unknown) {
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
@@ -757,7 +761,7 @@ test("emitted dynamic chunk retries with a fresh ?retry=N URL to recover from a 
 test("slow or stalled tool-activity download shows messages promptly with in-place tool-group slots that hydrate without inserting rows", async () => {
   const stalled = deferred();
   gates.toolActivity = { next: () => stalled.promise };
-  (globalThis as { __toolActivityWaitMs?: number }).__toolActivityWaitMs = 30;
+  (globalThis as { __toolActivityWaitMs?: number }).__toolActivityWaitMs = 600; // Longer than a busy machine takes to render, so the check before it is safe.
   useApp.setState({
     settings: { showToolActivity: true },
     threadData: {
@@ -779,7 +783,7 @@ test("slow or stalled tool-activity download shows messages promptly with in-pla
   assert.equal(container.querySelectorAll(".chat-entry").length, 0, "initially waits within the brief paint window");
 
   // Once the brief wait expires, messages paint with an in-place tool-group slot so no rows are inserted later.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+  await until(() => container.querySelectorAll(".chat-entry").length > 0);
   await settle();
   const pendingIds = Array.from(container.querySelectorAll<HTMLElement>(".chat-entry")).map((el) => el.dataset.chatEntry);
   assert.equal(pendingIds.length, 4, "renders date, messages, and reserved tool-group slot");
@@ -1364,7 +1368,7 @@ test("transient tool-activity asset failure while browser stays online retries o
   document.body.innerHTML = "";
   __resetToolActivity();
   calls = 0;
-  (globalThis as { __toolActivityRetryMs?: number }).__toolActivityRetryMs = 40;
+  (globalThis as { __toolActivityRetryMs?: number }).__toolActivityRetryMs = 600; // Longer than a busy machine takes to render, so the checks before it are safe.
   gates.toolActivity = {
     next: () => (++calls === 1 ? Promise.reject(new Error("503 Service Unavailable")) : Promise.resolve()),
   };
@@ -1374,7 +1378,7 @@ test("transient tool-activity asset failure while browser stays online retries o
   assert.equal(calls, 1);
   assert.equal(container2.querySelector('[data-tool-group="tool-group-c-1"]'), null);
 
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+  await until(() => calls > 1);
   await settle();
   assert.equal(calls, 2, "bounded backoff timer retried transient asset failure automatically");
   assert.ok(container2.querySelector('[data-tool-group="tool-group-c-1"]'), "tool group rendered after backoff retry");
@@ -1767,7 +1771,7 @@ test("revisited grown transcript holds paint for a tool group inside the expande
   // 2) Reopen with tool activity enabled and a tool call sitting right at row 21 from the bottom.
   const delayed = deferred();
   gates.toolActivity = { next: () => delayed.promise };
-  (globalThis as { __toolActivityWaitMs?: number }).__toolActivityWaitMs = 40;
+  (globalThis as { __toolActivityWaitMs?: number }).__toolActivityWaitMs = 600;
   const withTool: Record<string, any> = {};
   for (let i = 0; i < 20; i++) withTool[`m-${i}`] = items[`m-${i}`];
   withTool["c-21"] = { id: "c-21", type: "command_execution", ordinal: 21, runId: "r-21", command: "npm test", status: "completed", exitCode: 0, stdout: "ok", startedAt: at, updatedAt: at };
@@ -1780,11 +1784,11 @@ test("revisited grown transcript holds paint for a tool group inside the expande
   });
 
   const container = await render(h(Chat, { bot, threadId: "revisit-thread" }));
-  // Inside the 40ms hold window, row 21 IS inside the expanded visible window (21 entries), so paint holds!
+  // Inside the hold window, row 21 IS inside the expanded visible window (21 entries), so paint holds!
   assert.equal(container.querySelectorAll(".chat-entry").length, 0, "revisited expanded window holds paint for tool group at row 21");
 
-  // Wait past 40ms so placeholder paints, then hydrate and verify no opacity-0 fade-up class flashes.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 70)); });
+  // Wait past it so the placeholder paints, then hydrate and verify no opacity-0 fade-up class flashes.
+  await until(() => container.querySelectorAll(".chat-entry").length > 0);
   await settle();
   assert.ok(container.querySelector('[data-tool-group-pending="true"]'), "placeholder painted at row 21 after hold expires");
 
