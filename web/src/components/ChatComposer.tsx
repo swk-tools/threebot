@@ -520,6 +520,7 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
     let endReason: DictationEndReason = "user-stop";
     const startedAt = Date.now();
     let session: LiveDictation | null = null;
+    let unwatchDraft: (() => void) | undefined;
     const handle = {
       // The second tap stops the microphone; the last phrase still arrives, so wait for it.
       stop: () => { endReason = "user-stop"; setTranscribing(true); session?.stop(); },
@@ -546,6 +547,7 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
         onLimit: () => { if (isSessionCurrent(sessionToken)) toast("Dictation stopped after 5 minutes."); },
         onEnd: () => {
           sessionEnded = true;
+          unwatchDraft?.();
           logDictation("end", { engine, lang: currentLang, reason: endReason, durationMs: Math.max(0, Date.now() - startedAt), restartCount: 0, hadText });
           if (activeRec.current === handle) activeRec.current = null;
           if (mounted.current) { setListening(false); setTranscribing(false); }
@@ -559,6 +561,9 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
     }
     if (!isSessionCurrent(sessionToken)) { endReason = "unmount"; session.cancel(); return; }
     if (sessionEnded || session.active === false) return;
+    unwatchDraft = target.subscribe(() => {
+      if (target.getSnapshot().text !== written) { endReason = "draft-changed"; session?.cancel(); }
+    });
     logDictation("start", { engine, lang: currentLang });
     activeRec.current = handle;
     setListening(true);

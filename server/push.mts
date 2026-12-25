@@ -922,6 +922,19 @@ export function createPushNotifier({
   const announcedPending = new Map<string, Set<string>>();
   /** Threads whose last notice was a sent `resolved`: closing them again is a no-op until they wait again. */
   const closedNotices = new Set<string>();
+  /** Threads whose last notice was a sent question (not a card, which the shell never reports). */
+  const openQuestions = new Set<string>();
+  const noteWaiting = (threadId: string, card: boolean) => {
+    closedNotices.delete(threadId);
+    if (card) openQuestions.delete(threadId);
+    else openQuestions.add(threadId);
+  };
+  /** A thread that is gone keeps its notice state until the work already queued for it has used it. */
+  const forgetNotice = (threadId: string) => inOrder(threadId, async () => {
+    if (previous.has(threadId)) return;
+    closedNotices.delete(threadId);
+    openQuestions.delete(threadId);
+  });
   /** Tasks from T3's own subscription; empty until it answers, so no routine is invented. */
   let routineTasks: RoutineTask[] = [];
   /** The last routine notice per conversation, so an answer can close it after the wait is gone. */
@@ -1013,7 +1026,7 @@ export function createPushNotifier({
     return safe.slice(0, 140);
   }
 
-  async function sendRoutine(routine: RoutineMatch, thread: ShellThread, kind: "finished" | "waiting" | "failed", value?: PushPreview | null, options: { requestId?: string | null; renotify?: boolean } = {}): Promise<void> {
+  async function sendRoutine(routine: RoutineMatch, thread: ShellThread, kind: "finished" | "waiting" | "failed", value?: PushPreview | null, options: { requestId?: string | null; renotify?: boolean; card?: boolean } = {}): Promise<void> {
     if (routine.bot.notifications === false) return;
     const loc = await resolveLocale();
     const waiting = kind === "waiting";
@@ -1027,7 +1040,7 @@ export function createPushNotifier({
     // Presence names a conversation. A run in the Bot's chat is the Bot's own view, not a thread key.
     const threadView = thread.id === routine.bot.mainThreadId ? undefined : thread.id;
     const targetRequestId = waiting ? (options.requestId ?? pendingRequestId(thread) ?? pendingRequestIds(thread)[0] ?? null) : null;
-    if (waiting) closedNotices.delete(thread.id);
+    if (waiting) noteWaiting(thread.id, !!options.card);
     await send({
       // The Bot and the routine, so a lock-screen notice says which one needs the user.
       title: tr(loc, "push.routine.title", { bot: routine.bot.name, routine: routine.task.title }),
@@ -1121,7 +1134,7 @@ export function createPushNotifier({
         log(`push: silent pass ${routine.bot.slug} ${routine.task.id}`);
         return;
       }
-      return sendRoutine(routine, thread, kind, value, options);
+      return sendRoutine(routine, thread, kind, value, { ...options, card: !!card });
     }
     if (!owner) return;
     const loc = await resolveLocale();
@@ -1130,7 +1143,7 @@ export function createPushNotifier({
       : sideChat(thread) ? tr(loc, "push.bot.sideChatWaiting") : tr(loc, "push.bot.waiting");
     const waiting = kind === "waiting";
     const targetRequestId = waiting ? (options.requestId ?? pendingRequestId(thread) ?? pendingRequestIds(thread)[0] ?? null) : null;
-    if (waiting) closedNotices.delete(thread.id);
+    if (waiting) noteWaiting(thread.id, !!card);
     await send({
       title: owner.name,
       body,
@@ -1247,12 +1260,7 @@ export function createPushNotifier({
       return true;
     }
     // Preview read failed/unavailable while a positive count still indicates a possible wait: keep waiting instead of falsely resolving.
-    if (latestCount > 0) {
-      // An older read may have untracked a request announced since. While its notice may be open, the
-      // update that ends the wait must still know to close it.
-      if (!closedNotices.has(thread.id) && !announcedPending.get(thread.id)?.size) announcedPending.set(thread.id, new Set(["unknown"]));
-      return false;
-    }
+    if (latestCount > 0) return false;
     announcedPending.delete(thread.id);
     await resolve(latest);
     return true;
@@ -1317,6 +1325,7 @@ export function createPushNotifier({
       kind: "resolved",
     });
     closedNotices.add(thread.id);
+    openQuestions.delete(thread.id);
     log(`push: resolved ${owner.slug}`);
   }
 
@@ -1394,7 +1403,7 @@ export function createPushNotifier({
       previous.clear();
       for (const thread of event.snapshot?.threads ?? []) if (typeof thread?.id === "string") previous.set(thread.id, thread);
       for (const id of [...announcedPending.keys()]) if (!previous.has(id)) announcedPending.delete(id);
-      for (const id of closedNotices) if (!previous.has(id)) closedNotices.delete(id);
+      for (const id of [...closedNotices, ...openQuestions]) if (!previous.has(id)) forgetNotice(id);
       for (const thread of startupPreviewSeeds) inOrder(thread.id, () => seedPendingFromPreview(thread));
       if (since !== null) gap = { ms: now().getTime() - since, notices: caughtUp };
       return;
@@ -1407,8 +1416,7 @@ export function createPushNotifier({
       if (before && !before.archivedAt && (hasPendingRequest(before) || hadTracked)) {
         inOrder(before.id, () => resolve(before));
       }
-      const removed = event.threadId;
-      inOrder(removed, async () => { if (!previous.has(removed)) closedNotices.delete(removed); });
+      forgetNotice(event.threadId);
       return;
     }
     if (event.kind !== "thread.updated" || !event.thread || typeof event.thread.id !== "string") return;
@@ -1471,7 +1479,7 @@ export function createPushNotifier({
             inOrder(next.id, async () => {
               // What happened to the thread since matters more than the run that ended.
               const latest = previous.get(next.id);
-              if (!latest || latest.archivedAt || hasPendingRequest(latest)) return;
+              if (!latest || latest.archivedAt || hasPendingRequest(latest) || announcedPending.get(next.id)?.size || openQuestions.has(next.id)) return;
               if (latest.snoozedUntil && Date.parse(latest.snoozedUntil) > now().getTime()) return;
               if (nowStatus === "completed") await notify(next, "finished");
               else if (nowStatus === "failed" && !sideChat(next)) await notifyFailed(next);
@@ -1486,6 +1494,14 @@ export function createPushNotifier({
       else announcedPending.set(next.id, new Set(nextIds));
       inOrder(next.id, () => resolve(next));
       queued += 1;
+    }
+    else if (!hasPending && !(nextCount ?? 0) && (openQuestions.has(next.id) || queues.has(next.id))) {
+      // Nothing is waiting, though no request is tracked: an older read may have untracked a question whose
+      // notice was still on its way. Whatever question notice is open by then is out of date.
+      inOrder(next.id, async () => {
+        const latest = previous.get(next.id);
+        if (openQuestions.has(next.id) && !(latest && hasPendingRequest(latest)) && !announcedPending.get(next.id)?.size) await resolve(next);
+      });
     }
     if (archived) return queued;
     // Only a full `pendingRuntimeRequests` array matching `pendingRequestCount` is complete for all request types;

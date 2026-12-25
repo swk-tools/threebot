@@ -285,7 +285,6 @@ test("editing the draft while live dictation runs ends it at once, without an er
     Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "My own words");
     textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
-  if (!socket.closed) await say("more");
   assert.equal(textarea.value, "My own words");
   assert.equal(mic().getAttribute("aria-pressed"), "false");
   assert.equal(socket.closed, true);

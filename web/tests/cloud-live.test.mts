@@ -426,3 +426,11 @@ test("aborting after Stop leaves nothing to fire later", async (t) => {
   pass(120);
   assert.deepEqual(seen.errors, []);
 });
+
+test("a five-minute notice from the gateway that crosses Stop on the way is ignored", async (t) => {
+  const { socket, seen, dictation } = await stopRig(t);
+  dictation.stop();
+  socket.onmessage!({ data: '{"type":"limit"}' });
+  socket.onclose!({ code: 1000 });
+  assert.deepEqual([seen.limits, seen.ends, seen.errors], [0, 1, []]);
+});

@@ -1517,7 +1517,65 @@ test("a question still closes when an older read untracked it and its own read f
   await push.settle();
   push.update({ ...completed, pendingRequestCount: 0 });
   await push.settle();
-  assert.deepEqual(push.sent.filter((kind) => kind !== "finished"), ["resolved", "waiting", "resolved"]);
+  assert.deepEqual(push.sent, ["resolved", "waiting", "resolved", "finished"], "and the run is announced only once its question is closed");
+  // Nothing of that lingers: a later question T3 gives no id for is still announced.
+  push.update({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { kind: "user_input" }, pendingRequestCount: 1 });
+  await push.settle();
+  assert.equal(push.sent.at(-1), "waiting");
+});
+
+test("a question without an id is announced after an earlier one's read failed", async (t) => {
+  const push = await pushRig(t, async () => null);
+  const waiting = { status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { kind: "user_input" }, pendingRequestCount: 1 };
+  push.open({});
+  push.update(waiting);
+  push.update({ pendingRequestCount: 1 });
+  await push.settle();
+  push.update(waiting);
+  await push.settle();
+  assert.deepEqual(push.sent, ["waiting", "waiting"]);
+});
+
+test("a finished run is not announced over a question only its thread's read showed", async (t) => {
+  const reads: Array<(value: PushPreview | null) => void> = [];
+  const push = await pushRig(t, () => reads.length < 2 ? new Promise((resolve) => { reads.push(resolve); }) : Promise.resolve(projected(["q-2"])));
+  const completed = { status: "completed", activityRunStatus: "completed", pendingRequestCount: 1 };
+  push.open({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-1", kind: "user_input" }, pendingRequestCount: 2 });
+  push.update(completed);
+  push.update(completed);
+  await until(() => reads.length === 1);
+  reads[0](projected([]));
+  await until(() => reads.length === 2);
+  reads[1](projected(["q-2"]));
+  await push.settle();
+  assert.deepEqual(push.sent, ["resolved", "waiting"]);
+});
+
+test("a thread missing from a reconnect snapshot is not closed twice", async (t) => {
+  const reads: Array<(value: PushPreview | null) => void> = [];
+  const push = await pushRig(t, () => new Promise((resolve) => { reads.push(resolve); }));
+  push.open({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-1", kind: "user_input" }, pendingRequestCount: 2 });
+  push.update({ pendingRequestCount: 1 });
+  push.update({ pendingRequestCount: 1 });
+  await until(() => reads.length === 1);
+  reads[0](projected([]));
+  await until(() => reads.length === 2);
+  push.open({ id: "thread-2" });
+  reads[1](projected([]));
+  await push.settle();
+  assert.deepEqual(push.sent, ["resolved"]);
+});
+
+test("an update that changes nothing leaves the card a run ended on open", async (t) => {
+  const push = await pushRig(t, async () => ({ ...projected([]), pendingCard: { id: "card-1", type: "feedback" } } as PushPreview));
+  const completed = { status: "completed", activityRunStatus: "completed" };
+  push.open({});
+  push.update(completed);
+  push.update(completed);
+  await push.settle();
+  push.update(completed);
+  await push.settle();
+  assert.deepEqual(push.sent, ["waiting"]);
 });
 
 test("a push service that ignores even the socket timeout is given up on", async (t) => {

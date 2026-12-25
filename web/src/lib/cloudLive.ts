@@ -204,10 +204,12 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
     }
     else if (event.type === "delta" && event.item) { transcript.delta(event.item, event.text ?? ""); onText(transcript.toString()); }
     else if (event.type === "done" && event.item) { transcript.done(event.item, event.text ?? ""); onText(transcript.toString()); }
-    else if (event.type === "limit") onLimit();
+    else if (event.type === "limit") { if (!stopped) onLimit(); }
     else if (event.type === "error") { failed = true; onError(event.message ?? "Live dictation failed."); }
   };
   socket.onclose = (event) => {
+    clearTimeout(limit);
+    clearTimeout(finishing);
     if (cancelled || signal?.aborted) return;
     if (!failed && event.code !== 1000) onError(stopped ? LOST_ENDING : event.code === 1006 ? "Couldn't start live dictation. Check Settings › Beta." : `Live dictation stopped (${event.code}).`);
     end();
