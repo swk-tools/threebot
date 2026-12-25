@@ -10,6 +10,8 @@ import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
 import type { Pinned } from "./external-fetch.mts";
+import { withFileLock } from "./file-lock.mts";
+import { writeTextAtomic } from "./memory.mts";
 import type { T3PairClientResult } from "./t3-adapter.mts";
 import { TAILSCALE_SERVE_HTTPS_PORTS, tailnetUrl, type TailscalePeer } from "./remote-access.mts";
 import {
@@ -227,6 +229,8 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
 }) {
   const cacheFile = path.join(appDir, "machines", "cache.json");
   const routesFile = pairedRoutesFile(appDir);
+  /** Call it under the routes file's lock: several machines can pair at once, and the gateway reads this file while it starts. */
+  const saveRoutes = (routes: Routes) => writeTextAtomic(routesFile, JSON.stringify(routes, null, 2) + "\n", 0o600);
   let cache: Record<string, Cached> | null = null;
   let last: { at: number; pending: boolean; refreshHealth: boolean; value: ReturnType<typeof discover> } | null = null;
 
@@ -1135,10 +1139,13 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
       }
       const tokenFile = path.join(path.dirname(routesFile), `${environmentId}.token`);
       await mkdir(path.dirname(routesFile), { recursive: true, mode: 0o700 });
-      await writeFile(tokenFile, issued.access_token + "\n", { mode: 0o600 });
-      const routes = await readRoutes(routesFile).catch((): Routes => ({}));
-      routes[environmentId] = { baseUrl: origin, tokenFile };
-      await writeFile(routesFile, JSON.stringify(routes, null, 2) + "\n", { mode: 0o600 });
+      const token = issued.access_token;
+      await withFileLock(routesFile, async () => {
+        await writeFile(tokenFile, token + "\n", { mode: 0o600 });
+        const routes = await readRoutes(routesFile).catch((): Routes => ({}));
+        routes[environmentId] = { baseUrl: origin, tokenFile };
+        await saveRoutes(routes);
+      });
       last = null;
       onRoutesChanged?.(environmentId);
       return { environmentId, baseUrl: origin };
@@ -1181,12 +1188,15 @@ export function createMachines({ appDir, t3Url, version, localDescriptor, listLi
 
   async function unpair(environmentId: string) {
     if (!ID.test(environmentId)) throw failure("Invalid machine");
-    const routes = await readRoutes(routesFile).catch((): Routes => ({}));
-    const route = routes[environmentId];
-    if (!route) return { environmentId, paired: false };
-    delete routes[environmentId];
-    await writeFile(routesFile, JSON.stringify(routes, null, 2) + "\n", { mode: 0o600 });
-    await rm(path.join(path.dirname(routesFile), `${environmentId}.token`), { force: true });
+    const removed = await withFileLock(routesFile, async () => {
+      const routes = await readRoutes(routesFile).catch((): Routes => ({}));
+      if (!routes[environmentId]) return false;
+      delete routes[environmentId];
+      await saveRoutes(routes);
+      await rm(path.join(path.dirname(routesFile), `${environmentId}.token`), { force: true });
+      return true;
+    });
+    if (!removed) return { environmentId, paired: false };
     last = null;
     onRoutesChanged?.(environmentId);
     return { environmentId, paired: false };

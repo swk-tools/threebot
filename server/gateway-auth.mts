@@ -29,7 +29,10 @@ export function cookies(req: IncomingMessage): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const [k, ...rest] = part.trim().split("=");
-    if (k) out[k] = decodeURIComponent(rest.join("="));
+    if (!k) continue;
+    const value = rest.join("=");
+    // Cookies are shared by every port of a host, so another app's `100%` arrives here too. Keep it as it is.
+    try { out[k] = decodeURIComponent(value); } catch { out[k] = value; }
   }
   return out;
 }

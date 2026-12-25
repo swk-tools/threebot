@@ -1092,7 +1092,9 @@ const authenticatedHandlers = [
 ];
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url!, "http://x");
+  // Not `new URL`: it throws on a path such as `//`, and a rejection here would stop the gateway for everyone.
+  const url = URL.parse(req.url!, "http://x");
+  if (!url) return send(res, 400, "bad request");
   const p = url.pathname;
   try {
     if (secondaryProfile && !isLocalProfileRequest(req, profileId, cfg.port, { allowLoopbackHost: p === "/mcp/bot" || p === "/mcp/browser" || p === "/mcp/executor" })) {
@@ -1153,20 +1155,27 @@ const server = http.createServer(async (req, res) => {
 auth.attachServer(server);
 
 server.on("upgrade", async (req, socket, head) => {
+  // Node takes its own error listener off an upgraded socket. Without one, a phone that drops its connection while
+  // the checks below are awaited would stop the gateway.
+  socket.on("error", () => socket.destroy());
   auth.upgraded.add(socket as Socket);
   socket.once("close", () => auth.upgraded.delete(socket as Socket));
   if (auth.publicPortClosed(req) || (secondaryProfile && !isLocalProfileRequest(req, profileId, cfg.port))) {
     socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
     return socket.destroy();
   }
+  const url = URL.parse(req.url!, "http://x");
+  if (!url) {
+    socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    return socket.destroy();
+  }
   // Ahead of the same-origin check: the extension's origin is never this app's, and it carries its own token.
-  if (URL.parse(req.url!, "http://x")?.pathname === BROWSER_WS_PATH) return browserBridgeRoutes.upgrade(req, socket, head);
+  if (url.pathname === BROWSER_WS_PATH) return browserBridgeRoutes.upgrade(req, socket, head);
   if (!checkOrigin(req)) {
     console.warn(`refused cross-site WebSocket from ${String(req.headers.origin ?? "unknown").slice(0, 120)}`);
     socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     return socket.destroy();
   }
-  const url = new URL(req.url!, "http://x");
   if (url.pathname === "/api/voice/cloud/live") return voiceRoutes.liveDictationUpgrade(req, socket, head, url);
   return upgradeT3(req, socket, head, url, { authed: auth.authed, resolveEnvironment });
 });

@@ -52,8 +52,8 @@ export function createEnvironmentPool({
     const target = await resolveEnvironment(key);
     const res = await fetcher(target.baseUrl + "/.well-known/t3/environment", { redirect: "error", signal: AbortSignal.timeout(8_000) }).catch(() => null);
     const value = res?.ok ? (await res.json().catch(() => null)) as T3Descriptor | null : null;
+    // An existing slot keeps the target its socket was opened with: connect() compares it to notice a new pairing.
     const slot = slots.get(key) ?? { target, client: null, connecting: null, descriptorCache: null };
-    slot.target = target;
     slot.descriptorCache = { at: Date.now(), value };
     slots.set(key, slot);
     return value;
@@ -81,6 +81,11 @@ export function createEnvironmentPool({
       const promise = (async () => {
         const client = createClient(current.target);
         await client.connect();
+        // Unpaired or paired again while the socket was opening: nothing would ever close it, and it is signed in with the old token.
+        if (slots.get(key) !== current) {
+          client.close();
+          throw new Error("The machine's connection changed while connecting. Try again.");
+        }
         client.ws?.addEventListener("close", () => {
           coalescer.clear(client);
           if (current.client === client) current.client = null;

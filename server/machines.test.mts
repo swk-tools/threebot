@@ -105,6 +105,20 @@ test("pairing swaps a one-time code for a private direct route the environment r
   } finally { await rm(root, { recursive: true }); }
 });
 
+test("machines paired or unpaired at the same time all keep their own route", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "machines-"));
+  try {
+    const ids = ["nas", "m4", "m5", "win", "vps", "pi"];
+    const net = network(Object.fromEntries([...ids, "old"].map((id) => [`https://${id}.ts.net`, { environmentId: id }])));
+    const machines = createMachines({ appDir: root, t3Url: "x", version: "0.1.7", fetcher: net.fetcher, localDescriptor: async () => LOCAL,
+      listLinks: async () => [...ids, "old"].map((id) => link(id, id, "reachable", [`https://${id}.ts.net`])), routeFiles: async () => ({}) });
+    await machines.pair("old", "GOODCODE");
+    // The background upgrade pairs every linked machine while the user pairs one and removes another by hand.
+    await Promise.all([...ids.map((id) => machines.pair(id, "GOODCODE")), machines.unpair("old")]);
+    assert.deepEqual(Object.keys(JSON.parse(await readFile(pairedRoutesFile(root), "utf8"))).sort(), [...ids].sort());
+  } finally { await rm(root, { recursive: true }); }
+});
+
 test("status words and credential-safe addresses", () => {
   assert.equal(machineStatus({ status: "unreachable" }, false), "unreachable");
   assert.equal(machineStatus({ status: "unreachable" }, true), "asleep");
