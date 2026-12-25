@@ -1,5 +1,6 @@
 // A voice call over the ordinary conversation: speech becomes a normal message
 // and the Bot's finished reply is read aloud, then the microphone reopens.
+import { paragraphsOf, utterancesOf } from "./readAloud.ts";
 import {
   browserRecognition,
   defaultVoiceLang,
@@ -63,15 +64,12 @@ export function speakableText(markdown: string) {
     .slice(0, 2000);
 }
 
-/** Browsers stop long utterances, so speech is queued a sentence at a time. */
-export function speechChunks(text: string, limit = 180) {
-  const chunks: string[] = [];
-  for (const sentence of text.match(/[^.!?]+[.!?]*\s*/g) ?? []) {
-    const last = chunks.at(-1);
-    if (last !== undefined && last.length + sentence.length <= limit) chunks[chunks.length - 1] = last + sentence;
-    else chunks.push(sentence);
-  }
-  return chunks.flatMap((chunk) => chunk.length <= limit ? [chunk.trim()] : chunk.match(new RegExp(`.{1,${limit}}(\\s|$)`, "g"))?.map((part) => part.trim()) ?? []).filter(Boolean);
+/**
+ * Browsers stop long utterances, so speech is queued a few sentences at a time. Read aloud's own splitter:
+ * it also cuts text without spaces (Chinese, Japanese) and never leaves a part out.
+ */
+export function speechChunks(text: string, rate = 1) {
+  return paragraphsOf(text).flatMap((paragraph) => utterancesOf(paragraph, rate)).map((piece) => piece.text.trim()).filter(Boolean);
 }
 
 export class VoiceSession {
@@ -224,7 +222,7 @@ export class VoiceSession {
 
 export function browserSpeak(settings: () => VoiceSettings, text: string, done: () => void) {
   const synth = window.speechSynthesis;
-  const chunks = speechChunks(text);
+  const chunks = speechChunks(text, settings().rate);
   let cancelled = false;
   const next = () => {
     if (cancelled) return;
