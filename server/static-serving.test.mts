@@ -80,6 +80,11 @@ describe("static responses are compressed for clients that ask", () => {
     assert.deepEqual(res.body, gateway.bundle);
   });
 
+  test("q=0 is a refusal, not an acceptance", async () => {
+    const res = await request(gateway.port, "/assets/big.js", { "accept-encoding": "br;q=0, gzip" });
+    assert.equal(res.headers["content-encoding"], "gzip");
+  });
+
   test("explicit identity preference is honored and forbidden representations return 406", async () => {
     const identity = await request(gateway.port, "/assets/big.js", { "accept-encoding": "br;q=0.4, identity;q=0.9" });
     assert.equal(identity.status, 200);

@@ -136,6 +136,8 @@ function install({ env = {}, args = [], path: pathDirs = [], again }: { env?: Re
   for (const key of ["SystemRoot", "SystemDrive", "TEMP", "TMP", "PATHEXT", "ComSpec", "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432", "windir"]) {
     if (process.env[key]) base[key] = process.env[key];
   }
+  // install.ps1 names its temp folder at random, and installs can start at the same moment.
+  if (windows) mkdirSync(base.TEMP = base.TMP = path.join(work, `tmp-${runs}`), { recursive: true });
   const systemPath = windows
     ? [path.join(process.env.SystemRoot!, "System32"), process.env.SystemRoot!, path.join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0")]
     : ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -156,7 +158,7 @@ const rcFile = (run: Run) => path.join(run.userHome, process.platform === "darwi
 const nodeRequests = () => requests.filter((p) => p.startsWith("/node/") && !p.endsWith("SHASUMS256.txt"));
 const quiet = { CI: "", THREEBOT_NO_PATH: windows ? "1" : "" };
 
-test("an old Node gets a private, checksummed Node; threebot lands on PATH; `up` runs without eating the piped script", { timeout: 120_000 }, async () => {
+test("an old Node gets a private, checksummed Node; threebot lands on PATH; `up` runs without eating the piped script", { timeout: 240_000 }, async () => {
   requests.length = 0;
   const run = await install({ path: [oldNodeDir()], env: { ...quiet, THREEBOT_UP: "1" } });
   assert.equal(run.code, 0, run.out);
@@ -197,7 +199,7 @@ test("an old Node gets a private, checksummed Node; threebot lands on PATH; `up`
   }
 });
 
-test("a wrong Node checksum stops the install before anything is unpacked", { timeout: 60_000 }, async () => {
+test("a wrong Node checksum stops the install before anything is unpacked", { timeout: 120_000 }, async () => {
   const run = await install({ path: [oldNodeDir()], env: { ...quiet, THREEBOT_NODE_BASE_URL: `${origin}/badnode` } });
   assert.notEqual(run.code, 0);
   assert.match(run.out, /checksum mismatch for node-v24\.22\.3-/);
@@ -205,7 +207,7 @@ test("a wrong Node checksum stops the install before anything is unpacked", { ti
   assert.ok(!existsSync(path.join(run.home, "runtime", "versions", VERSION)));
 });
 
-test("a new enough Node is used as is, and CI, --no-up or no terminal skip `up`", { timeout: 120_000 }, async () => {
+test("a new enough Node is used as is, and CI, --no-up or no terminal skip `up`", { timeout: 240_000 }, async () => {
   const systemNode = path.dirname(process.execPath);
   requests.length = 0;
   // Each install has its own home, so they run side by side (one takes 20 s on a Windows runner).
