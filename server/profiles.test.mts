@@ -25,6 +25,9 @@ import {
   startProfileGateways,
 } from "./profiles.mts";
 
+// This file's own range of managed T3 ports: other files and checkouts run at the same time and scan too.
+process.env.THREEBOT_MANAGED_T3_FIRST_PORT ??= String(10_000 + (process.pid % 2_000) * 10);
+
 const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
 
 async function reservePort() {

@@ -19,6 +19,9 @@ import {
   terminateProvisioningChildren,
 } from "./profile-t3-manager.mts";
 
+// This file's own range of managed T3 ports: other files and checkouts run at the same time and scan too.
+process.env.THREEBOT_MANAGED_T3_FIRST_PORT ??= String(10_000 + (process.pid % 2_000) * 10);
+
 async function writeFakeT3Script(dir: string, {
   environmentId = "managed-test-env",
   token = "managed-token-123",

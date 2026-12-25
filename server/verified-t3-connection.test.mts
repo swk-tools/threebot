@@ -16,6 +16,9 @@ import { addLocalProfile, addProfile, createProfileT3Guard, editProfile, profile
 import { T3Client, environmentCheckFailure } from "./t3rpc.mts";
 import { createVerifiedT3Agent, createVerifiedT3Dispatcher, parseHttpResponse, resolveBuiltinAgentConstructor } from "./verified-t3-connection.mts";
 
+// This file's own range of managed T3 ports: other files and checkouts run at the same time and scan too.
+process.env.THREEBOT_MANAGED_T3_FIRST_PORT ??= String(10_000 + (process.pid % 2_000) * 10);
+
 type Seen = { path: string; credentialed: boolean };
 
 async function fixtureRoot(t: { after: (fn: () => Promise<void>) => void }) {

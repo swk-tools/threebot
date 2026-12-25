@@ -637,10 +637,9 @@ test("intentional close does not log a socket error when the peer drops TCP befo
 
 test("dropping a malformed message does not log a second socket error if the peer tears down TCP mid-close", async (t) => {
   const { baseUrl } = await fakeT3(t, (ws) => {
-    onRequest(ws, () => {
-      ws.send("not json");
-      setTimeout(() => ws.terminate(), 5);
-    });
+    // ws answers the client's close frame through close(): drop TCP there instead of finishing the handshake.
+    ws.close = () => ws.terminate();
+    onRequest(ws, () => ws.send("not json"));
   });
   const warnings: string[] = [];
   t.mock.method(console, "warn", (...args: unknown[]) => { warnings.push(args.join(" ")); });
