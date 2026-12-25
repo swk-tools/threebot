@@ -1363,6 +1363,44 @@ test("the finished notice comes after a resolve queued while the thread was bein
   assert.deepEqual(push.sent, ["resolved", "finished"]);
 });
 
+test("answering all requests while the waiting push is still in flight emits only one resolved push", async (t) => {
+  let emit!: (event: any) => void;
+  const client = { stream(_tag: string, _payload: unknown, onItem: (event: any) => void) { emit = onItem; return { done: new Promise<void>(() => {}), cancel() {} }; } };
+  const sent: string[] = [];
+  let releaseWaiting!: () => void;
+  const waitingInFlight = new Promise<void>((resolve) => { releaseWaiting = resolve; });
+  const bot = { slug: "alpha", name: "Alpha", projectId: "project", mainThreadId: "thread-1", notifications: true, hidden: false };
+  const notifier = createPushNotifier({
+    connect: async () => client as any,
+    bots: async () => [bot as any],
+    send: async (payload) => {
+      sent.push(payload.kind ?? "");
+      if (payload.kind === "waiting") await waitingInFlight;
+    },
+    preview: async () => projected([]),
+    retryMs: 60_000,
+    log: () => {},
+  });
+  void notifier.start();
+  t.after(() => notifier.stop());
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+  await settle();
+  let updates = 0;
+  const thread = (extra: Record<string, unknown> = {}) => ({
+    id: "thread-1", projectId: "project", status: "running", activityRunStatus: "running", pendingRuntimeRequest: null, pendingRequestCount: 0,
+    lineage: { parentThreadId: null }, latestRunStartedAt: "2026-12-25T09:59:00.000Z", updatedAt: new Date(Date.UTC(2026, 11, 25, 10, 0, updates++)).toISOString(), ...extra,
+  });
+  emit({ kind: "snapshot", snapshot: { threads: [thread()] } });
+  emit({ kind: "thread.updated", thread: thread({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-1", kind: "user_input" }, pendingRequestCount: 2 }) });
+  await until(() => sent.length === 1);
+  // Both remaining questions are answered before the HTTP waiting push finishes.
+  emit({ kind: "thread.updated", thread: thread({ pendingRequestCount: 1 }) });
+  emit({ kind: "thread.updated", thread: thread({ pendingRequestCount: 0 }) });
+  releaseWaiting();
+  await settle();
+  assert.deepEqual(sent, ["waiting", "resolved"]);
+});
+
 test("a push service that never answers doesn't hold up the next device", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "push-stalled-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

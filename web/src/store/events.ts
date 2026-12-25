@@ -68,7 +68,10 @@ export function startGatewayEvents(handlers: GatewayEventHandlers) {
 
   const open = () => {
     if (source || typeof EventSource === "undefined") return;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      missedConnection = true;
+      return;
+    }
     const es = new EventSource("/api/events");
     source = es;
 

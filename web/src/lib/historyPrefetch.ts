@@ -32,6 +32,12 @@ export function useHistoryPrefetch({ container, view, hasMore, loadOlder, enable
   eager?: boolean;
 }) {
   const loading = useRef(false);
+  const viewGen = useRef(0);
+  const lastView = useRef(view);
+  if (lastView.current !== view) {
+    lastView.current = view;
+    viewGen.current += 1;
+  }
   const latest = useRef({ view, hasMore, loadOlder, screens });
   latest.current = { view, hasMore, loadOlder, screens };
 
@@ -41,12 +47,13 @@ export function useHistoryPrefetch({ container, view, hasMore, loadOlder, enable
     let frame = 0;
     const check = () => {
       frame = 0;
-      const { view: asked, hasMore: more, loadOlder: load, screens: ahead } = latest.current;
+      const { hasMore: more, loadOlder: load, screens: ahead } = latest.current;
       if (!shouldPrefetch({ scrollTop: element.scrollTop, clientHeight: element.clientHeight, hasMore: more, loading: loading.current, screens: ahead })) return;
       loading.current = true;
+      const gen = viewGen.current;
       const before = { scrollTop: element.scrollTop, scrollHeight: element.scrollHeight };
       load().then(() => {
-        if (latest.current.view !== asked) return;
+        if (viewGen.current !== gen) return;
         // The page landed above the view: move down by what it added so the same message stays in place.
         if (element.scrollHeight !== before.scrollHeight) element.scrollTop = anchoredScrollTop({ scrollTop: element.scrollTop, scrollHeight: before.scrollHeight }, element.scrollHeight);
       }, () => { /* the next scroll retries */ }).finally(() => { loading.current = false; });

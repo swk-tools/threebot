@@ -154,6 +154,31 @@ test("an edit the Bot made meanwhile is never overwritten without asking", async
   assert.equal((modal.querySelector("textarea") as HTMLTextAreaElement).value, "## What this Bot is for\n- Bot edit\n");
 });
 
+test("Load theirs is disabled while overwriting a conflict save", async () => {
+  const served = globalThis.fetch;
+  let calls = 0;
+  let finish = () => {};
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT" && ++calls === 2) await new Promise<void>((resolve) => { finish = resolve; });
+    return served(url, init);
+  }) as typeof fetch;
+  await act(async () => root.render(h(InstructionsTab, { bot })));
+  await settle();
+  await click(button("Edit"));
+  const modal = dialog()!;
+  await type(modal.querySelector("textarea") as HTMLTextAreaElement, "- Mine\n");
+  disk.text = "## What this Bot is for\n- Bot edit\n";
+  await click(button("Save", modal));
+  const loadTheirs = button("Load theirs", modal) as HTMLButtonElement;
+  assert.equal(loadTheirs.disabled, false);
+  await click(button("Save mine over it", modal));
+  assert.equal(loadTheirs.disabled, true);
+  finish();
+  await settle();
+  assert.equal(dialog(), null);
+  assert.equal(disk.text, "- Mine\n");
+});
+
 test("an empty Instructions tab offers a written example and a way in", async () => {
   disk.text = "";
   await act(async () => root.render(h(InstructionsTab, { bot })));

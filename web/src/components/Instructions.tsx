@@ -141,7 +141,7 @@ export function InstructionsTab({ bot }: { bot: Bot }) {
   };
 
   const useTheirs = () => {
-    if (!conflict) return;
+    if (saving || !conflict) return;
     setDraft(conflict.text);
     setBase(conflict.revision);
     setConflict(null);

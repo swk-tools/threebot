@@ -1192,8 +1192,8 @@ export function createPushNotifier({
    * verify via projection preview whether any user-facing request remains before emitting `resolved`.
    * Returns whether nothing is waiting any more.
    */
-  async function reconcilePendingOrResolve(thread: ShellThread): Promise<boolean> {
-    const tracked = !!announcedPending.get(thread.id)?.size;
+  async function reconcilePendingOrResolve(thread: ShellThread, trackedAtQueue = !!announcedPending.get(thread.id)?.size): Promise<boolean> {
+    const tracked = trackedAtQueue || !!announcedPending.get(thread.id)?.size;
     const value = preview ? await preview(thread.id, thread.updatedAt ?? null).catch(() => null) : null;
     const latest = previous.get(thread.id);
     if (!latest) {
@@ -1442,9 +1442,10 @@ export function createPushNotifier({
     if (hadPending && (!hasPending || archived || catchUpReplaced)) {
       if (!hasPending && !archived && nextCount !== null && nextCount > 0) {
         if (preview) {
+          const trackedPending = !!announcedPending.get(next.id)?.size;
           inOrder(next.id, async () => {
             // The run may have ended in this same update. That is news only once nothing is waiting.
-            if (!(await reconcilePendingOrResolve(next)) || !wasActive || snoozed) return;
+            if (!(await reconcilePendingOrResolve(next, trackedPending)) || !wasActive || snoozed) return;
             // Queued, not awaited: a `resolved` queued during the read must go first, or it would close this notice.
             if (nowStatus === "completed") inOrder(next.id, () => notify(next, "finished"));
             else if (nowStatus === "failed" && !sideChat(next)) inOrder(next.id, () => notifyFailed(next));

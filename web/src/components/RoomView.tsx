@@ -524,7 +524,11 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
   const attachments = usePendingAttachments(initialDraft.attachments);
   const [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(null);
   const [focused, setFocused] = useState(false);
-  const [sending, setSending] = useState(() => roomSends.has(roomId));
+  const [adoptedSend] = useState<{ roomId: string; send: RoomSend } | null>(() => {
+    const active = roomSends.get(roomId);
+    return active ? { roomId, send: active } : null;
+  });
+  const [sending, setSending] = useState(() => adoptedSend !== null);
   const sendPending = useRef(sending);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -578,8 +582,14 @@ function RoomComposer({ roomId, members, mentionPolicy, lead, defaultResponder, 
 
   // Take over a send started before this composer was mounted, once it lands.
   useEffect(() => {
-    const send = roomSends.get(roomId);
-    if (!send) return;
+    const send = (adoptedSend?.roomId === roomId ? adoptedSend.send : undefined) ?? roomSends.get(roomId);
+    if (!send) {
+      sendPending.current = false;
+      setSending(false);
+      return;
+    }
+    sendPending.current = true;
+    setSending(true);
     let current = true;
     void send.done.then((failure) => {
       if (!current) return;

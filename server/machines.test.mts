@@ -1168,3 +1168,27 @@ test("leaving a linked thread while its stream is still opening ends the stream"
   open();
   assert.equal(await Promise.race([ended, delay(1_000, "still open")]), "cancelled");
 });
+
+test("leaving a linked thread while resolving the machine never opens or leaks the stream", async (t) => {
+  let looking!: () => void, resolved!: () => void;
+  const looked = new Promise<void>((resolve) => { looking = resolve; });
+  const ready = new Promise<void>((resolve) => { resolved = resolve; });
+  let opened = false;
+  const routes = createMachineRoutes({
+    machineFor: async () => { looking(); await ready; return { route: "linked", status: "online", label: "NAS" }; },
+    streamLinkedThread: async () => { opened = true; return { done: new Promise(() => {}), cancel: () => {} }; },
+  } as unknown as Parameters<typeof createMachineRoutes>[0]);
+  let closed!: () => void;
+  const gone = new Promise<void>((resolve) => { closed = resolve; });
+  const server = http.createServer((req, res) => { res.on("close", closed); void routes.handle(req, res, new URL(req.url!, "http://x")); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const request = http.get({ port: (server.address() as AddressInfo).port, path: "/api/machines/nas/threads/thread/stream" });
+  request.on("error", () => {});
+  await looked;
+  request.destroy();
+  await gone;
+  resolved();
+  await delay(50);
+  assert.equal(opened, false);
+});

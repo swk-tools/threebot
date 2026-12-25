@@ -402,6 +402,21 @@ test("a send that lands after coming back keeps what was typed since, and a fail
   assert.ok(host.querySelector('[role="alert"]'), "the failure is shown to whoever came back");
 });
 
+test("re-entering a room under StrictMode does not get stuck if the in-flight send finishes between mount and effect", async () => {
+  await mount(); await type("Strict race");
+  await click(send());
+  await runtime.act(async () => root.unmount());
+  host.replaceChildren();
+  root = runtime.createRoot(host);
+  await runtime.act(async () => {
+    root.render(runtime.createElement(runtime.StrictMode, null, runtime.createElement(runtime.RoomComposer, props)));
+    requests[0].resolve(Response.json({ turn: { id: "sent" } }));
+  });
+  assert.equal(textarea().value, "");
+  await type("After race");
+  assert.equal(send().disabled, false);
+});
+
 test("a mixed room subscribes on each member's machine and renders the remote reply once", async (t) => {
   const { t3, T3Client, useApp, RoomView } = runtime;
   const at = "2026-01-01T00:00:00Z";
