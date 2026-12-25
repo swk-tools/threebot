@@ -143,8 +143,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: ${{ needs.verify.outputs.head_sha }}
+          ref: main
           persist-credentials: false
+          fetch-depth: 0
+      - name: Switch to the commit being released, which must be on main
+        env:
+          TARGET_SHA: ${{ needs.verify.outputs.head_sha }}
+        run: |
+          printf '%s' "$TARGET_SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "Invalid TARGET_SHA: $TARGET_SHA"; exit 1; }
+          git merge-base --is-ancestor "$TARGET_SHA" HEAD || { echo "Commit $TARGET_SHA is not on main"; exit 1; }
+          git checkout --detach "$TARGET_SHA"
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
