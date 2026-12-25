@@ -1093,6 +1093,23 @@ test('concurrent cold /latest requests wait for initial task snapshot, archived 
   assert.ok(Date.now() - swapStart < 2_000, 'replacing RPC client must unblock settleThread immediately');
 });
 
+test('runs with the same start time keep their order after a restart, whatever was saved last', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'routine-ties-')); const file = join(root, 'history.json');
+  const db = createDatabase(join(root, 'threebot.db'));
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true, maxRetries: 5 }); });
+  const history = createRoutineHistory({ file, db });
+  const at = '2026-01-01T00:00:00.000Z';
+  const feed = (...runs: Array<[string, string]>) => history.consumeProjection({
+    messages: runs.map(([id]) => ({ id: `message-${id}`, scheduledTaskId: 'a' })),
+    runs: runs.map(([id, status]) => ({ id, threadId: 'thread', userMessageId: `message-${id}`, requestedAt: at, startedAt: at, status })),
+  } as any, new Set(['a']));
+  for (const last of ['r1', 'r2']) {
+    await feed(['r1', 'running'], ['r2', 'running']);
+    await feed([last, 'completed']);
+    assert.deepEqual((await createRoutineHistory({ file, db }).get('a')).rows, (await history.get('a')).rows);
+  }
+});
+
 test('saving to SQLite writes only what changed, and a reread equals memory after edits, trims, removal and a failed save', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'routine-writes-')); const file = join(root, 'history.json');
   const db = createDatabase(join(root, 'threebot.db'));

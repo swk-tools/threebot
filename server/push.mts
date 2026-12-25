@@ -110,6 +110,13 @@ function viewKey(bot: unknown, room: unknown, thread: unknown): string | null | 
 type VapidDetails = { subject: string; publicKey: string; privateKey: string };
 /** web-push waits forever by default, and one silent push service would hold up every device after it. */
 const WEB_PUSH_TIMEOUT_MS = 10_000;
+/** Ends a wait the socket's own timeout doesn't cover in one go, such as a stalled TLS handshake. */
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The push service did not answer in time")), ms); })]);
+  } finally { clearTimeout(timer); }
+}
 type Sender = (subscription: PushSubscription, payload: string, options?: { TTL?: number; timeout?: number; urgency?: string; vapidDetails?: VapidDetails; topic?: string }) => Promise<unknown>;
 
 function record(value: unknown): PushSubscriptionRecord | null {
@@ -357,6 +364,7 @@ export function createPushStore({
   maskText,
   locale,
   apns = null,
+  webTimeoutMs = WEB_PUSH_TIMEOUT_MS,
 }: {
   file: string;
   /** VAPID_SUBJECT. Used as given when set; otherwise the app's own address signs the push, or the project's site when that is local. */
@@ -371,6 +379,8 @@ export function createPushStore({
   locale?: () => string | null | undefined | Promise<string | null | undefined>;
   /** APNs for the native iPhone app; null (the default) when it is not configured. */
   apns?: ApnsSender | null;
+  /** The longest one browser's push service may hold up the next. */
+  webTimeoutMs?: number;
 }) {
   let state: PushState | null = null;
   let writes = Promise.resolve();
@@ -631,7 +641,7 @@ export function createPushStore({
       }
       try {
         // The same topic as the "waiting" push it answers: a device that was offline gets only this one.
-        await sender(subscription as unknown as PushSubscription, JSON.stringify(payload.kind === "resolved" && mustShow(subscription.endpoint) ? { ...payload, show: true } : payload), { TTL: 3_600, timeout: WEB_PUSH_TIMEOUT_MS, urgency: payload.kind === "resolved" ? "normal" : "high", vapidDetails, topic: webPushTopic(payload.tag) });
+        await within(webTimeoutMs, sender(subscription as unknown as PushSubscription, JSON.stringify(payload.kind === "resolved" && mustShow(subscription.endpoint) ? { ...payload, show: true } : payload), { TTL: 3_600, timeout: webTimeoutMs, urgency: payload.kind === "resolved" ? "normal" : "high", vapidDetails, topic: webPushTopic(payload.tag) }));
         sent += 1;
       } catch (failure) {
         const status = failure instanceof WebPushError ? failure.statusCode : 0;
@@ -910,6 +920,8 @@ export function createPushNotifier({
   const previous = new Map<string, ShellThread>();
   /** Pending request IDs already seen/announced per waiting thread, cleared once all resolve. */
   const announcedPending = new Map<string, Set<string>>();
+  /** Threads whose last notice was a sent `resolved`: closing them again is a no-op until they wait again. */
+  const closedNotices = new Set<string>();
   /** Tasks from T3's own subscription; empty until it answers, so no routine is invented. */
   let routineTasks: RoutineTask[] = [];
   /** The last routine notice per conversation, so an answer can close it after the wait is gone. */
@@ -1101,6 +1113,7 @@ export function createPushNotifier({
       kind = "waiting";
       thread = { ...thread, pendingRuntimeRequest: { id: card.id, kind: "user_input", blocking: false } };
     } else if (kind === "finished" && sideChat(thread)) return;
+    if (kind === "waiting") closedNotices.delete(thread.id);
     if (routine) {
       if (!routine.alerts[kind]) return;
       // A quiet pass has no body worth a notice: the routine's history keeps the run.
@@ -1177,7 +1190,8 @@ export function createPushNotifier({
       const reconciled = new Set([...currentShellIds, ...previewIds]);
       boundPendingSet(reconciled, new Set(currentShellIds));
       if (reconciled.size > 0) announcedPending.set(thread.id, reconciled);
-      else announcedPending.delete(thread.id);
+      // A wait the shell has since cleared stays tracked: the update that cleared it still has to close its notice.
+      else if (hasPendingRequest(latest)) announcedPending.delete(thread.id);
       if (!unseen.length) return;
       await notify(latest, "waiting", { requestId: unseen.at(-1)!, renotify: true });
       return;
@@ -1192,8 +1206,7 @@ export function createPushNotifier({
    * verify via projection preview whether any user-facing request remains before emitting `resolved`.
    * Returns whether nothing is waiting any more.
    */
-  async function reconcilePendingOrResolve(thread: ShellThread, trackedAtQueue = !!announcedPending.get(thread.id)?.size): Promise<boolean> {
-    const tracked = trackedAtQueue || !!announcedPending.get(thread.id)?.size;
+  async function reconcilePendingOrResolve(thread: ShellThread): Promise<boolean> {
     const value = preview ? await preview(thread.id, thread.updatedAt ?? null).catch(() => null) : null;
     const latest = previous.get(thread.id);
     if (!latest) {
@@ -1209,9 +1222,7 @@ export function createPushNotifier({
     if (hasPendingRequest(latest)) return false;
     const latestCount = typeof latest.pendingRequestCount === "number" ? latest.pendingRequestCount : 0;
     if (latest !== thread && latestCount === 0) {
-      // Everything was answered during the read, so what it found is out of date. The update that said
-      // so queued its own `resolved` if it knew of a request to close.
-      if (tracked && !announcedPending.get(thread.id)?.size) return true;
+      // Everything was answered during the read, so what it found is out of date.
       announcedPending.delete(thread.id);
       await resolve(latest);
       return true;
@@ -1263,6 +1274,7 @@ export function createPushNotifier({
 
   /** The request was answered, here or on another device: close its notification everywhere. */
   async function resolve(thread: ShellThread) {
+    if (closedNotices.has(thread.id)) return;
     const cached = routineThreads.get(thread.id);
     // A restarted process has no tag cache. The run's own message still names the routine, so one
     // focused projection read recovers the exact tag; a manual turn yields no routine and no notice.
@@ -1298,6 +1310,7 @@ export function createPushNotifier({
       sentAt: nextNoticeAt(),
       kind: "resolved",
     });
+    closedNotices.add(thread.id);
     log(`push: resolved ${owner.slug}`);
   }
 
@@ -1375,6 +1388,7 @@ export function createPushNotifier({
       previous.clear();
       for (const thread of event.snapshot?.threads ?? []) if (typeof thread?.id === "string") previous.set(thread.id, thread);
       for (const id of [...announcedPending.keys()]) if (!previous.has(id)) announcedPending.delete(id);
+      for (const id of closedNotices) if (!previous.has(id)) closedNotices.delete(id);
       for (const thread of startupPreviewSeeds) inOrder(thread.id, () => seedPendingFromPreview(thread));
       if (since !== null) gap = { ms: now().getTime() - since, notices: caughtUp };
       return;
@@ -1442,13 +1456,14 @@ export function createPushNotifier({
     if (hadPending && (!hasPending || archived || catchUpReplaced)) {
       if (!hasPending && !archived && nextCount !== null && nextCount > 0) {
         if (preview) {
-          const trackedPending = !!announcedPending.get(next.id)?.size;
           inOrder(next.id, async () => {
             // The run may have ended in this same update. That is news only once nothing is waiting.
-            if (!(await reconcilePendingOrResolve(next, trackedPending)) || !wasActive || snoozed) return;
-            // Queued, not awaited: a `resolved` queued during the read must go first, or it would close this notice.
-            if (nowStatus === "completed") inOrder(next.id, () => notify(next, "finished"));
-            else if (nowStatus === "failed" && !sideChat(next)) inOrder(next.id, () => notifyFailed(next));
+            if (!(await reconcilePendingOrResolve(next)) || !wasActive || snoozed) return;
+            // A question asked while the old notice closed matters more than the run that ended.
+            const latest = previous.get(next.id);
+            if (latest && hasPendingRequest(latest)) return;
+            if (nowStatus === "completed") await notify(next, "finished");
+            else if (nowStatus === "failed" && !sideChat(next)) await notifyFailed(next);
           });
           queued += 1;
           return queued;

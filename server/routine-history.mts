@@ -116,7 +116,7 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
     if (db) {
       const observingSince = db.getMeta('routine_history:observing_since') ?? now();
       if (!db.getMeta('routine_history:observing_since')) db.setMeta('routine_history:observing_since', observingSince);
-      const rows = (db.raw.prepare('SELECT id, task_id, at, status, trigger_type, thread_id, run_id, source FROM routine_history ORDER BY at DESC').all() as Array<{
+      const rows = (db.raw.prepare('SELECT id, task_id, at, status, trigger_type, thread_id, run_id, source FROM routine_history ORDER BY at DESC, id DESC').all() as Array<{
         id: string; task_id: string; at: string; status: string; trigger_type: RoutineHistoryRow['trigger'];
         thread_id: string | null; run_id: string | null; source: RoutineHistoryRow['source'];
       }>).map((row) => ({
@@ -168,7 +168,7 @@ export function createRoutineHistory({ file, now = () => new Date().toISOString(
       }
     }
     const counts = new Map<string, number>();
-    state.rows = [...all.values()].sort((a,b) => b.at.localeCompare(a.at)).filter((row) => { const n = (counts.get(row.taskId) ?? 0) + 1; counts.set(row.taskId, n); return n <= limit; });
+    state.rows = [...all.values()].sort((a, b) => b.at.localeCompare(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)).filter((row) => { const n = (counts.get(row.taskId) ?? 0) + 1; counts.set(row.taskId, n); return n <= limit; });
   };
   return {
     consumeTasks(tasks: RoutineTask[]) { return serial(async () => {

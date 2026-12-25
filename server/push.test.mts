@@ -1276,12 +1276,12 @@ test("gateway seeds multi-request startup waits, detects live-only questions via
 });
 
 /** A notifier on one Bot's thread. `read` answers the projection reads; `emit` is T3's shell stream. */
-async function pushRig(t: { after(fn: () => void): void }, read: () => Promise<PushPreview | null>) {
+async function pushRig(t: { after(fn: () => void): void }, read: () => Promise<PushPreview | null>, hold: (kind: string) => Promise<void> | undefined = () => undefined) {
   let emit!: (event: any) => void;
   const client = { stream(_tag: string, _payload: unknown, onItem: (event: any) => void) { emit = onItem; return { done: new Promise<void>(() => {}), cancel() {} }; } };
   const sent: string[] = [];
   const bot = { slug: "alpha", name: "Alpha", projectId: "project", mainThreadId: "thread-1", notifications: true, hidden: false };
-  const notifier = createPushNotifier({ connect: async () => client as any, bots: async () => [bot as any], send: async (payload) => { sent.push(payload.kind ?? ""); }, preview: read, retryMs: 60_000, log: () => {} });
+  const notifier = createPushNotifier({ connect: async () => client as any, bots: async () => [bot as any], send: async (payload) => { sent.push(payload.kind ?? ""); await hold(payload.kind ?? ""); }, preview: read, retryMs: 60_000, log: () => {} });
   void notifier.start();
   t.after(() => notifier.stop());
   const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
@@ -1399,6 +1399,70 @@ test("answering all requests while the waiting push is still in flight emits onl
   releaseWaiting();
   await settle();
   assert.deepEqual(sent, ["waiting", "resolved"]);
+});
+
+test("an answered question closes its notice though an earlier read had already found nothing open", async (t) => {
+  const waiting = { status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-1", kind: "user_input" }, pendingRequestCount: 1 };
+  const completed = { status: "completed", activityRunStatus: "completed" };
+  for (const second of [projected([]), null]) {
+    const reads: Array<(value: PushPreview | null) => void> = [];
+    const push = await pushRig(t, () => new Promise((resolve) => { reads.push(resolve); }));
+    push.open(waiting);
+    push.update(waiting); // still waiting: the first read starts
+    await until(() => reads.length === 1);
+    push.update({ ...completed, pendingRequestCount: 1 });
+    reads[0](projected([]));
+    await until(() => reads.length === 2);
+    if (!second) { reads[1](null); await push.settle(); }
+    push.update({ ...completed, pendingRequestCount: 0 });
+    reads[1](second);
+    await until(() => push.sent.includes("resolved"));
+    reads[2]?.(projected([]));
+    await push.settle();
+    assert.equal(push.sent.filter((kind) => kind === "resolved").length, 1);
+  }
+});
+
+test("two updates that both report the answered run close its notice once", async (t) => {
+  let finishRead!: () => void;
+  const reading = new Promise<void>((resolve) => { finishRead = resolve; });
+  const push = await pushRig(t, async () => { await reading; return projected([]); });
+  const completed = { status: "completed", activityRunStatus: "completed", pendingRequestCount: 1 };
+  push.open({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-1", kind: "user_input" }, pendingRequestCount: 2 });
+  push.update(completed);
+  push.update(completed);
+  finishRead();
+  await push.settle();
+  assert.deepEqual(push.sent, ["resolved", "finished"]);
+  // The next question is a new notice, with a close of its own.
+  push.update({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-2", kind: "user_input" }, pendingRequestCount: 1 });
+  push.update({});
+  await push.settle();
+  assert.deepEqual(push.sent, ["resolved", "finished", "waiting", "resolved"]);
+});
+
+test("a finished run is not announced over a question asked while its notice was closing", async (t) => {
+  let closed!: () => void;
+  const closing = new Promise<void>((resolve) => { closed = resolve; });
+  const push = await pushRig(t, async () => projected([]), (kind) => kind === "resolved" ? closing : undefined);
+  push.open({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-1", kind: "user_input" }, pendingRequestCount: 2 });
+  push.update({ status: "completed", activityRunStatus: "completed", pendingRequestCount: 1 });
+  await until(() => push.sent.length === 1);
+  push.update({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-2", kind: "user_input" }, pendingRequestCount: 1 });
+  closed();
+  await push.settle();
+  assert.deepEqual(push.sent, ["resolved", "waiting"]);
+});
+
+test("a push service that ignores even the socket timeout is given up on", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "push-handshake-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const webKeys = generateVAPIDKeys();
+  const store = createPushStore({ file: path.join(directory, "push.json"), generateKeys: () => webKeys, webTimeoutMs: 20, sender: (target) => target.endpoint === subscription.endpoint ? new Promise(() => {}) : Promise.resolve() });
+  await store.subscribe(subscription);
+  await store.subscribe(second);
+  const result = await Promise.race([store.send({ title: "Alpha", body: "Done", tag: "t", url: "/", kind: "finished" } as any), new Promise((resolve) => setTimeout(resolve, 1_000, "held up"))]) as { sent: number };
+  assert.equal(result.sent, 1);
 });
 
 test("a push service that never answers doesn't hold up the next device", async (t) => {
