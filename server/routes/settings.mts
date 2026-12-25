@@ -289,7 +289,6 @@ export function createSettingsRoutes({
   settingsStore,
   auth,
   botsRoot,
-  sandboxMode,
   remoteOnly,
   hasLocalToken,
   executorPublicUrl,
@@ -319,7 +318,6 @@ export function createSettingsRoutes({
   settingsStore: SettingsStore;
   auth: GatewayAuth;
   botsRoot: string;
-  sandboxMode: string;
   remoteOnly: boolean;
   hasLocalToken: () => boolean;
   executorPublicUrl: () => Promise<string | null>;
@@ -368,7 +366,8 @@ export function createSettingsRoutes({
       accessLogout: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN) && !onTailnet(req, auth.exposure),
       executorUrl: await executorPublicUrl(),
       executorConfigured,
-      sandbox: sandboxMode,
+      // Bots are never sandboxed by Threebot, whatever THREEBOT_SANDBOX_MODE says (sandbox.mts).
+      sandbox: "none",
       needsT3Setup: !remoteOnly && !hasLocalToken(),
     });
   });

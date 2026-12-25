@@ -42,7 +42,7 @@ New to using T3 Code from your phone? Start with [Use T3 Code from your phone](p
 1. Enable **Tailscale** in **Settings → Remote access** on the machine running Threebot (requires [HTTPS certificates](https://login.tailscale.com/admin/dns) enabled in your tailnet).
 2. Install the **Tailscale** app from the iOS App Store, sign in to the same tailnet, and turn the VPN toggle on.
 3. Open `https://<machine>.<tailnet>.ts.net` (or your shared failover URL `https://threebot.<tailnet>.ts.net` if you host `svc:threebot`) in Safari and add it to your Home Screen.
-4. Tailscale Serve authenticates your tailnet identity automatically — no Threebot password prompt is required.
+4. Tailscale Serve identifies you by your tailnet account. If you set a Threebot password, you also sign in with it on each device.
 
 ### Cloudflare Access (Custom Domain + Google Sign-In)
 

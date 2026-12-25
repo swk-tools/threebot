@@ -18,7 +18,7 @@ Your phone needs an HTTPS address for the computer. **Settings → Remote access
 
 | Link | Address | Sign-in | Good for |
 |---|---|---|---|
-| Tailscale (recommended) | `https://<machine>.<tailnet>.ts.net` | Your Tailscale account, no password | Daily use: private and fixed |
+| Tailscale (recommended) | `https://<machine>.<tailnet>.ts.net` | Your Tailscale account, plus your Threebot password if you set one | Daily use: private and fixed |
 | Cloudflare link | `https://<random>.trycloudflare.com` | Your Threebot password | Trying it out: no account, but the link changes on every restart |
 | Your own domain | `https://bot.example.com` | Google, through Cloudflare Access | A fixed public address that only your accounts can open |
 

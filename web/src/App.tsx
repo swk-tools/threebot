@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Avatar } from "./components/Avatar";
-import { Chat } from "./components/Chat";
+import { LazyChat, preloadChat } from "./components/LazyChat";
 import { ComputerDock } from "./components/ComputerDock";
 import { LazyDetails, preloadDetails } from "./components/LazyDetails";
 import { Sidebar } from "./components/Sidebar";
@@ -64,6 +64,9 @@ const ImportWorkspaceDialog = lazyView(() => import("./components/ImportWorkspac
 const TemplateStoreDialog = lazyView(() => import("./components/TemplateStore").then((module) => ({ default: module.TemplateStoreDialog })));
 const MainBotDialog = lazyView(() => import("./components/MainBotDialog").then((module) => ({ default: module.MainBotDialog })));
 
+// A wide window always opens a chat, so it loads while the app signs in. A phone may stop at the Bot list,
+// which paints first (Shell).
+if (typeof matchMedia === "function" && !matchMedia(MOBILE_LAYOUT_QUERY).matches) preloadChat();
 // Open at startup (the desktop default): fetch the column alongside the chat, not after it.
 if (useApp.getState().detailsOpen) preloadDetails();
 
@@ -291,6 +294,7 @@ function Shell() {
   const remoteLinked = useApp((s) => { const route = machineOf(activeThreadId, s.machines)?.route; return route === "linked" || route === "none"; });
   const narrow = useNarrow();
   useNavigationHistory(narrow);
+  useEffect(preloadChat, []);
   const shell = useEdgeNavigation(narrow);
 
   // Only once the gateway has confirmed the settings: a Projects link opened on a saved copy waits for them.
@@ -341,7 +345,7 @@ function Shell() {
             <ErrorBoundary key={bot.slug}>
               {remoteLinked && activeThreadId
                 ? <RemoteThread bot={bot} threadId={activeThreadId} onBack={narrow ? () => history.back() : undefined} />
-                : <Chat bot={bot} threadId={activeThreadId} onBack={narrow ? () => history.back() : undefined} />}
+                : <LazyChat bot={bot} threadId={activeThreadId} onBack={narrow ? () => history.back() : undefined} />}
               {!narrow && <ComputerDock bot={bot} threadId={activeThreadId} />}
               {detailsOpen && <div data-popover={narrow || undefined} className={narrow ? "absolute inset-0 z-40 flex justify-end bg-[var(--overlay)]" : "contents"} onClick={(event) => { if (narrow && event.target === event.currentTarget) setDetailsOpen(false); }}>
                 {!narrow && <ColumnDivider key="divider" column="details" />}

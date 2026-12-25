@@ -4,15 +4,15 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Bot Isolation &amp; Sandboxing (OS User, Docker) — Threebot Docs</title>
-<meta name="description" content="Keep Bots away from your files and the Vault key: in-process credential brokering by default, plus optional sandboxing as a dedicated OS user or in Docker." />
+<title>Bot Isolation &amp; Sandboxing — Threebot Docs</title>
+<meta name="description" content="What a Bot can read on your machine, why THREEBOT_SANDBOX_MODE does nothing, and what does keep Bots away from your files." />
 <meta name="theme-color" content="#0b0a12" />
 <meta name="color-scheme" content="dark" />
 <link rel="canonical" href="https://threebot.dev/docs/sandbox/" />
 <link rel="alternate" type="text/plain" title="LLM summary" href="https://threebot.dev/llms.txt" />
 <link rel="alternate" type="text/plain" title="LLM full text" href="https://threebot.dev/llms-full.txt" />
-<meta property="og:title" content="Bot Isolation &amp; Sandboxing (OS User, Docker) — Threebot Docs" />
-<meta property="og:description" content="Keep Bots away from your files and the Vault key: in-process credential brokering by default, plus optional sandboxing as a dedicated OS user or in Docker." />
+<meta property="og:title" content="Bot Isolation &amp; Sandboxing — Threebot Docs" />
+<meta property="og:description" content="What a Bot can read on your machine, why THREEBOT_SANDBOX_MODE does nothing, and what does keep Bots away from your files." />
 <meta property="og:type" content="article" />
 <meta property="og:url" content="https://threebot.dev/docs/sandbox/" />
 <meta property="og:image" content="https://threebot.dev/welcome/img/og.png?v=2" />
@@ -28,7 +28,7 @@
       "@type": "TechArticle",
       "@id": "https://threebot.dev/docs/sandbox/#article",
       "headline": "Bot Isolation & Sandboxing Guide",
-      "description": "Keep Bots away from your files and the Vault key: in-process credential brokering by default, plus optional sandboxing as a dedicated OS user or in Docker.",
+      "description": "What a Bot can read on your machine, why THREEBOT_SANDBOX_MODE does nothing, and what does keep Bots away from your files.",
       "url": "https://threebot.dev/docs/sandbox/",
       "mainEntityOfPage": "https://threebot.dev/docs/sandbox/",
       "inLanguage": "en",
@@ -222,10 +222,9 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
 <main class="wrap layout">
   <aside class="toc" aria-label="On this page">
     <div class="toc-title">On this page</div>
-    <a href="#1-in-process-credential-brokering-enabled-by-default">1. In-Process Credential Brokering (Enabled by Default)</a>
-    <a href="#2-optional-os-level-container-sandboxing">2. Optional OS-Level / Container Sandboxing</a>
-    <a class="sub" href="#option-a-dedicated-unprivileged-os-user-linux-macos">Option A: Dedicated Unprivileged OS User (Linux / macOS)</a>
-    <a class="sub" href="#option-b-docker-container-runner">Option B: Docker Container Runner</a>
+    <a href="#threebot-sandbox-mode-has-no-effect">THREEBOT_SANDBOX_MODE has no effect</a>
+    <a href="#what-limits-bots-today">What limits Bots today</a>
+    <a href="#what-does-isolate-bots">What does isolate Bots</a>
     <div class="toc-sep"></div>
     <div class="toc-title">All guides</div>
     <a href="/docs/">Documentation Hub</a>
@@ -258,7 +257,7 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
   <article id="top">
     <div class="eyebrow">Self-Hosting &amp; Security · Threebot Docs</div>
     <h1>Bot Isolation &amp; Sandboxing Guide</h1>
-    <p class="lede">By default, Threebot runs <code>t3 serve</code> and Bot workspaces under the same OS user as the gateway. A Bot with <code>full-access</code> permissions can therefore read files owned by that user (including <code>~/.threebot/.vault-key</code> and <code>~/.threebot/vault.enc</code>).</p>
+    <p class="lede"><strong>Threebot does not sandbox Bots.</strong> T3 Code starts every Bot&#39;s agent as the user it runs as, normally the same user as the gateway. A Bot with <code>full-access</code> permissions can read and change whatever that user can, including <code>~/.threebot/.vault-key</code>, <code>~/.threebot/vault.enc</code> and your home directory.</p>
     <div class="meta-links">
       <a class="btn soft" href="/docs/">All docs</a>
       <a class="btn soft" href="https://github.com/swk-tools/threebot/blob/main/docs/SANDBOX.md" rel="noopener">View Markdown</a>
@@ -279,17 +278,16 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
     </aside>
 
     <div class="guide-body">
-<h2 id="1-in-process-credential-brokering-enabled-by-default">1. In-Process Credential Brokering (Enabled by Default)</h2>
-<ul><li>Global provider files (<code>~/.claude/CLAUDE.md</code>, <code>~/.codex/AGENTS.md</code>, <code>~/.codex/config.toml</code>) are <strong>no longer mutated</strong> by default. Instructions and MCP configurations are scoped to each Bot&#39;s own workspace directory.<div class="sub-item">• Set <code>THREEBOT_ALLOW_GLOBAL_CONFIG=1</code> only if you explicitly want the legacy global-file behavior.</div></li><li>The gateway issues <strong>short-lived, revocable MCP tokens</strong> (<code>tb_mcp_...</code>) per Bot via <code>server/mcp-token-broker.mts</code>, instead of writing static master secrets.</li></ul>
-<h2 id="2-optional-os-level-container-sandboxing">2. Optional OS-Level / Container Sandboxing</h2>
-<p>To isolate <code>full-access</code> Bots from <code>~/.threebot/.vault-key</code>, <code>vault.enc</code>, and your personal home directory:</p>
-<h3 id="option-a-dedicated-unprivileged-os-user-linux-macos">Option A: Dedicated Unprivileged OS User (Linux / macOS)</h3>
-<ol><li>Create a dedicated user (e.g. <code>threebot-agent</code>) that owns only the Bot workspaces directory.</li><li>Keep <code>~/.threebot/.vault-key</code>, <code>~/.threebot/vault.enc</code>, and <code>~/.threebot/bots/.botapp/threebot.db</code> readable <strong>only</strong> by the gateway user (<code>chmod 0600</code>).</li><li>Run <code>t3 serve</code> as <code>threebot-agent</code> (or configure <code>THREEBOT_SANDBOX_MODE=user</code> and <code>THREEBOT_SANDBOX_USER=threebot-agent</code>).</li></ol>
-<h3 id="option-b-docker-container-runner">Option B: Docker Container Runner</h3>
-<p>Configure:</p>
-<pre><code class="language-sh">THREEBOT_SANDBOX_MODE=docker
-THREEBOT_SANDBOX_IMAGE=node:22-slim</code></pre>
-<p><code>server/sandbox.mts</code> builds container invocations with <code>--cap-drop=ALL</code>, <code>--security-opt=no-new-privileges</code>, and mounts only the Bot&#39;s workspace directory (<code>-v &lt;workspace&gt;:/workspace</code>), passing only scoped MCP environment variables.</p>
+<h2 id="threebot-sandbox-mode-has-no-effect"><code>THREEBOT_SANDBOX_MODE</code> has no effect</h2>
+<p>Earlier versions of this page described <code>THREEBOT_SANDBOX_MODE=docker</code> and <code>THREEBOT_SANDBOX_MODE=user</code> as a way to isolate Bots. <strong>They never did.</strong> No version of Threebot has run a Bot in a container or as another user because of <code>THREEBOT_SANDBOX_MODE</code>, <code>THREEBOT_SANDBOX_USER</code>, <code>THREEBOT_SANDBOX_IMAGE</code> or <code>THREEBOT_SANDBOX_NETWORK</code>.</p>
+<p>If one of them is set, Threebot starts without a sandbox and says so: the gateway log gets a <code>BOTS ARE NOT SANDBOXED</code> warning at every start, and <code>threebot doctor</code> shows the same warning. Remove the setting from <code>~/.threebot/.env</code>. If you relied on it, assume your Bots could read the Vault and your files, and change any secret that matters.</p>
+<p>A built-in sandbox is not available today, and no release is promised.</p>
+<h2 id="what-limits-bots-today">What limits Bots today</h2>
+<ul><li><strong>Global provider files stay mostly untouched.</strong> Bot instructions and MCP configurations live in each Bot&#39;s own workspace directory. Threebot writes to <code>~/.claude/CLAUDE.md</code> and <code>~/.codex/AGENTS.md</code> only the short marked block for <strong>Settings → Permissions → Chats can give permissions</strong> (on by default; switching it off removes the block). <code>THREEBOT_ALLOW_GLOBAL_CONFIG=1</code> also lets it mark Bot folders as trusted in Codex&#39;s global config.</li><li><strong>Bots get their own MCP tokens.</strong> Each Bot&#39;s workspace holds a token that works only for that Bot, instead of the master secret. You can revoke it, but it doesn&#39;t expire on its own.</li><li><strong>Approvals.</strong> With <strong>Settings → Permissions → Approvals</strong> set to <strong>Auto-review</strong>, T3 Code checks actions as they come and can stop to ask you.</li></ul>
+<p>These reduce what leaks by accident. None of them stops a <code>full-access</code> Bot from reading a file its user can read.</p>
+<h2 id="what-does-isolate-bots">What does isolate Bots</h2>
+<p>You set these up yourself, outside Threebot:</p>
+<ul><li><strong>Give Threebot its own computer or virtual machine.</strong> Bots there can&#39;t reach your personal files. They can still read that machine&#39;s own Vault, so keep only the secrets those Bots need in it.</li><li>**Run everything in the container from <a href="https://github.com/swk-tools/threebot/tree/main/deploy/docker" rel="noopener"><code>deploy/docker/</code></a>.<strong> Threebot, T3 Code and the Bots run together in one container as an unprivileged user, with all capabilities dropped. This keeps Bots away from the host&#39;s files. It does </strong>not** keep them away from the Vault: the Vault key is in the same container, owned by the same user. See <a href="/docs/self-hosting/">Self-hosting</a>.</li><li><strong>Limit the credentials.</strong> Sign tools in with accounts and tokens that can only do what the Bot should do. That holds even if a Bot is tricked.</li></ul>
     </div>
   </article>
 </main>

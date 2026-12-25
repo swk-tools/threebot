@@ -12,7 +12,7 @@ import { pendingCardFor, withPendingCard } from "../lib/t3Cards";
 import { loadThreadFamily, useApp, watchThread } from "../store";
 import { isThreadProjectionFresh, scopedShell } from "../store/threadsSlice";
 import { isUserFacingPendingRuntimeRequest } from "../lib/runtimeRequests";
-import { pendingEntryRequestId, pendingThreadEntriesFor, reconcilePendingRequestIds } from "./RunControls";
+import { pendingEntryRequestId, pendingThreadEntriesFor, reconcilePendingRequestIds } from "../lib/pendingEntries";
 import { useLinkedWorkRequests } from "./useLinkedWorkRequests";
 
 const NO_MACHINES: Machine[] = [];

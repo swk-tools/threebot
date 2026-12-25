@@ -287,6 +287,27 @@ test("actual app build precaches core shell on install and caches optional asset
     assert.equal(chunks.length, 1, `${view} has its own chunk`);
     assert.equal(chunks[0].optional, true, `${view} is optional`);
   }
+  // The chat has its own chunk, so the Bot list and the sign-in page don't wait for the transcript, the
+  // composer and the Markdown parser. It still installs with the shell: a chat must open offline.
+  const modulesOf = (url: string) => app.chunkModules.get(decodeURIComponent(url.slice(1))) ?? [];
+  const chat = app.manifest.entries.filter((entry) => modulesOf(entry.url).includes("src/components/Chat.tsx"));
+  assert.equal(chat.length, 1, "the chat has its own chunk");
+  assert.equal(chat[0].optional, undefined, "the chat installs with the shell");
+  const page = app.files.get("index.html").toString();
+  const startup = js.filter((entry) => page.includes(entry.url));
+  assert.ok(startup.some((entry) => modulesOf(entry.url).includes("src/main.tsx")), "the page names its entry chunk");
+  for (const late of ["src/components/Chat.tsx", "src/components/ChatComposer.tsx", "src/components/RunControls.tsx", "src/components/RichMarkdown.tsx"]) {
+    assert.equal(startup.some((entry) => modulesOf(entry.url).includes(late)), false, `${late} stays out of the startup scripts`);
+  }
+  assert.equal(startup.some((entry) => page.includes(entry.url) && app.files.get(decodeURIComponent(entry.url.slice(1))).toString().includes(`import"./${chat[0].url.split("/").pop()}"`)), false, "no startup script imports the chat statically");
+  // What the chat imports statically has to install too, or an offline chat would fail on its first import.
+  const coreUrls = new Set(core.map((entry) => entry.url));
+  const missing = [...app.files.get(decodeURIComponent(chat[0].url.slice(1))).toString().matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map((match) => `/assets/${match[1]}`).filter((url) => !coreUrls.has(url));
+  assert.deepEqual(missing, [], "every chunk the chat imports is part of the core shell");
+  // Moving the chat's stylesheets out of the shell would let them override threebot.css and the themes.
+  const shellCss = core.filter((entry) => entry.url.endsWith(".css"));
+  assert.equal(shellCss.length, 1, "one stylesheet, loaded with the page");
+  assert.ok(page.includes(shellCss[0].url));
   const markdownExporter = optional.find((entry) => /\/conversationMarkdown-[^/]+\.js$/.test(entry.url));
   assert.ok(markdownExporter, "conversation Markdown exporter is a lazy chunk");
   assert.ok(app.files.get(decodeURIComponent(markdownExporter.url.slice(1))).toString().includes("text/markdown;charset=utf-8"), "Markdown download implementation lives in the lazy chunk");

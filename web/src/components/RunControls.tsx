@@ -3,16 +3,17 @@ import { Square } from "lucide-react";
 import { forceStopThread, selectThread, useApp, watchThread } from "../store";
 import { optionalView } from "./optionalView";
 import { RetryableCard } from "./ChatRows";
-import { askedHere, cardState } from "../lib/t3Cards";
 import { IconButton, Pill } from "./ui";
 import { buildEntries, isActiveRun, type Entry } from "../lib/transcript";
-import { isUserFacingPendingRuntimeRequest, requestStatus, secretStatus } from "../lib/runtimeRequests";
-import { shellPendingRequestIds } from "../lib/workOverview";
+import { isUserFacingPendingRuntimeRequest, requestStatus } from "../lib/runtimeRequests";
+import { pendingEntryRequestId, pendingThreadEntriesFor, reconcilePendingRequestIds } from "../lib/pendingEntries";
 import { runtimeBusy, useRuntimeBusy, useRuntimeWork, useWorkCommand, type WorkCommand } from "../lib/runtimeApi";
 import { useDoubleEsc } from "../lib/doubleEsc";
 import { WorkFeedback } from "./QueuedWork";
 import { threadTarget } from "../lib/t3";
-import type { Bot, RuntimeRequest, ThreadShell, TurnItem } from "../lib/types";
+import type { Bot, ThreadShell, TurnItem } from "../lib/types";
+
+export { pendingEntryRequestId, pendingThreadEntries, pendingThreadEntriesFor, reconcilePendingRequestIds, type PendingThreadEntry } from "../lib/pendingEntries";
 
 // Approval, question, secret, and T3 request cards load only when a child or pending thread has one.
 const loadCards = () => import("./Cards");
@@ -66,120 +67,6 @@ function ChildApproval({ bot, child }: { bot: Bot; child: ThreadShell }) {
       </RetryableCard>
     ))}
   </div>;
-}
-
-export type PendingThreadEntry =
-  | Extract<Entry, { kind: "approval" }>
-  | Extract<Entry, { kind: "question" }>
-  | Extract<Entry, { kind: "secret" }>
-  | Extract<Entry, { kind: "card" }>;
-
-/** Canonical pending identifier for a rendered pending entry. */
-export function pendingEntryRequestId(entry: PendingThreadEntry): string {
-  if (entry.kind === "secret" || entry.kind === "card") return entry.item.id;
-  return entry.request?.id ?? (typeof entry.item.requestId === "string" && entry.item.requestId ? entry.item.requestId : entry.item.id);
-}
-
-/** All currently pending interactive request entries for a thread, deduplicated in chronological order. */
-export function pendingThreadEntries(
-  items: readonly TurnItem[],
-  requests: Record<string, RuntimeRequest>,
-  bot: Bot,
-  threadId: string,
-): PendingThreadEntry[] {
-  const targetThreadId = threadTarget(threadId).threadId;
-  const entries = buildEntries([...items], {
-    bot,
-    botsByThread: new Map(),
-    tasks: [],
-    requests,
-    threadId: targetThreadId,
-  });
-  const pending: PendingThreadEntry[] = [];
-  const seenKeys = new Set<string>();
-  for (const entry of entries) {
-    if (entry.kind === "secret") {
-      if ((entry.item.threadId && !askedHere(entry.item, targetThreadId)) || secretStatus(entry.item) !== "pending") continue;
-      const key = `secret:${entry.item.id}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      pending.push(entry);
-      continue;
-    }
-    if (entry.kind === "card") {
-      if (cardState(entry.item, askedHere(entry.item, targetThreadId)).kind !== "pending") continue;
-      const key = `card:${entry.item.id}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      pending.push(entry);
-      continue;
-    }
-    if (entry.kind === "approval" || entry.kind === "question") {
-      if ((entry.item.threadId && !askedHere(entry.item, targetThreadId)) || requestStatus(entry.item, entry.request) !== "pending") continue;
-      const canonicalId = entry.request?.id ?? (typeof entry.item.requestId === "string" && entry.item.requestId ? entry.item.requestId : entry.item.id);
-      const key = `${entry.kind}:${canonicalId}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      pending.push(entry);
-    }
-  }
-  return pending.sort((a, b) => (a.item.ordinal ?? 0) - (b.item.ordinal ?? 0) || a.id.localeCompare(b.id));
-}
-
-type PendingProjectionLike = { items: Record<string, TurnItem>; requests: Record<string, RuntimeRequest> };
-const pendingEntriesCache = new WeakMap<Record<string, TurnItem>, WeakMap<Record<string, RuntimeRequest>, Map<string, PendingThreadEntry[]>>>();
-
-/** Memoized pending entry extraction per `(items, requests, threadId)` so unrelated store updates don't rebuild the transcript. */
-export function pendingThreadEntriesFor(data: PendingProjectionLike | undefined, bot: Bot, threadId: string): PendingThreadEntry[] {
-  if (!data) return [];
-  let byRequests = pendingEntriesCache.get(data.items);
-  if (!byRequests) {
-    byRequests = new WeakMap();
-    pendingEntriesCache.set(data.items, byRequests);
-  }
-  let byThread = byRequests.get(data.requests);
-  if (!byThread) {
-    byThread = new Map();
-    byRequests.set(data.requests, byThread);
-  }
-  const cacheKey = `${bot.slug}:${threadId}`;
-  const cached = byThread.get(cacheKey);
-  if (cached) return cached;
-  const computed = pendingThreadEntries(Object.values(data.items), data.requests, bot, threadId);
-  byThread.set(cacheKey, computed);
-  return computed;
-}
-
-/** Reconcile all known pending user-facing IDs across shell, loaded runtime requests, and rendered entries. */
-export function reconcilePendingRequestIds(
-  shell: ThreadShell | undefined,
-  data: (PendingProjectionLike & { loaded?: boolean; stale?: boolean }) | undefined,
-  entries: readonly PendingThreadEntry[],
-): Set<string> {
-  const renderedIds = new Set<string>();
-  const renderedItemRequestIds = new Set<string>();
-  const ids = new Set<string>();
-  for (const entry of entries) {
-    const id = pendingEntryRequestId(entry);
-    renderedIds.add(id);
-    ids.add(id);
-    if (entry.kind === "approval" || entry.kind === "question") {
-      if (typeof entry.item.requestId === "string" && entry.item.requestId) renderedItemRequestIds.add(entry.item.requestId);
-    }
-  }
-  const alreadyCovered = (id: string) => renderedIds.has(id) || renderedItemRequestIds.has(id);
-  const requests = data?.loaded && !data.stale ? data.requests : undefined;
-  if (requests) {
-    for (const req of Object.values(requests)) {
-      if (isUserFacingPendingRuntimeRequest(req) && req.id && !alreadyCovered(req.id)) ids.add(req.id);
-    }
-  }
-  for (const id of shellPendingRequestIds(shell)) {
-    // If loaded projection authoritatively resolved this runtime request, do not double-count it.
-    if (requests && id in requests && !isUserFacingPendingRuntimeRequest(requests[id])) continue;
-    if (!alreadyCovered(id)) ids.add(id);
-  }
-  return ids;
 }
 
 export function PendingThreadCards({ bot, threadId, requestId }: { bot: Bot; threadId: string; requestId?: string }) {

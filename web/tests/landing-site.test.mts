@@ -158,7 +158,11 @@ test('the Hermes page leads with the standalone Hermes gateway GUI (zero T3 Code
   has(hero, /href="\/docs\/migrate-from-hermes\/"[^>]*>[\s\S]*?Migrate into T3-backed Threebot/, 'hero migration secondary CTA');
   // Standalone branch install & zero T3 Code workflow (#316 / feat/hermes-client).
   has(html, /https:\/\/github\.com\/swk-tools\/threebot\/pull\/316/, 'tracks #316');
-  has(html, /git clone -b feat\/hermes-client https:\/\/github\.com\/swk-tools\/threebot\r?\ncd threebot\r?\nnpm run setup\r?\nnpm start/, 'verified standalone clone/setup/start commands');
+  has(html, /git clone -b feat\/hermes-client https:\/\/github\.com\/swk-tools\/threebot\r?\ncd threebot\r?\nnpm run setup\r?\nnode -e "[^\n]*BOT_PASSWORD=[^\n]*"\r?\nnpm start<\/code>/, 'standalone clone/setup/start commands set a password before the first start');
+  // That branch predates 1ea8343 (DNS rebinding, forged Tailscale headers): the page must not lead anyone into it open.
+  has(html, /id="branch-security"[\s\S]*?don't turn on Tailscale in it[\s\S]*?1ea8343844d8b898300be28966516ff68c49f1dd/, 'says what the branch lacks');
+  has(html, /not Tailscale yet/, 'the phone setup points away from Tailscale');
+  lacks(html, /Remote access<\/b> \(Tailscale/, 'never recommends Tailscale on that branch');
   has(html, /API_SERVER_KEY=&lt;16\+ random chars&gt;/, 'Hermes API key setup');
   has(html, /API_SERVER_HOST=0\.0\.0\.0/, 'remote API_SERVER_HOST option');
   has(html, /127\.0\.0\.1:8642/, 'default Hermes gateway address');

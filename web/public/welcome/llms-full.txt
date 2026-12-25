@@ -134,7 +134,7 @@ Yes. It is a free, open-source, self-hosted alternative to Grok Bot that runs on
 Yes, especially if you use T3 Code: every Threebot Bot is a real T3 Code thread rather than a session in a separate runtime. You can also import existing OpenClaw workspaces directly into Threebot. See https://threebot.dev/vs/openclaw/.
 
 **Can I use Threebot with Hermes Agent (standalone GUI or migration)?**
-Yes, two ways. To connect 1..N existing `hermes gateway` instances to Threebot as a standalone GUI with zero T3 Code required, follow https://threebot.dev/hermes/ (currently on `feat/hermes-client`, tracked in #316). To migrate a Hermes Agent home (`~/.hermes` and every profile in `~/.hermes/profiles`) into T3 Code-backed Threebot Bots without reading `.env` or other secrets, use the built-in Hermes importer or point your agent at https://threebot.dev/docs/migrate-from-hermes/.
+Yes, two ways. To connect 1..N existing `hermes gateway` instances to Threebot as a standalone GUI with zero T3 Code required, follow https://threebot.dev/hermes/ (currently on `feat/hermes-client`, tracked in #316; set a password and leave Tailscale off there: that branch lacks the December 17 security fixes). To migrate a Hermes Agent home (`~/.hermes` and every profile in `~/.hermes/profiles`) into T3 Code-backed Threebot Bots without reading `.env` or other secrets, use the built-in Hermes importer or point your agent at https://threebot.dev/docs/migrate-from-hermes/.
 
 **Can I use T3 Code from my phone?**
 Yes. Threebot runs next to T3 Code on your computer and serves a phone app (iOS Home Screen PWA or Android WebAPK) for your Bots over Tailscale, a Cloudflare link or your own domain with Cloudflare Access. Open **Get Threebot for mobile** in the account menu, scan the QR code, add it to your Home Screen and turn on push notifications. See https://threebot.dev/docs/phone-access/.
@@ -575,7 +575,7 @@ Your phone needs an HTTPS address for the computer. **Settings → Remote access
 
 | Link | Address | Sign-in | Good for |
 |---|---|---|---|
-| Tailscale (recommended) | `https://<machine>.<tailnet>.ts.net` | Your Tailscale account, no password | Daily use: private and fixed |
+| Tailscale (recommended) | `https://<machine>.<tailnet>.ts.net` | Your Tailscale account, plus your Threebot password if you set one | Daily use: private and fixed |
 | Cloudflare link | `https://<random>.trycloudflare.com` | Your Threebot password | Trying it out: no account, but the link changes on every restart |
 | Your own domain | `https://bot.example.com` | Google, through Cloudflare Access | A fixed public address that only your accounts can open |
 
@@ -684,7 +684,7 @@ New to using T3 Code from your phone? Start with [Use T3 Code from your phone](p
 1. Enable **Tailscale** in **Settings → Remote access** on the machine running Threebot (requires [HTTPS certificates](https://login.tailscale.com/admin/dns) enabled in your tailnet).
 2. Install the **Tailscale** app from the iOS App Store, sign in to the same tailnet, and turn the VPN toggle on.
 3. Open `https://<machine>.<tailnet>.ts.net` (or your shared failover URL `https://threebot.<tailnet>.ts.net` if you host `svc:threebot`) in Safari and add it to your Home Screen.
-4. Tailscale Serve authenticates your tailnet identity automatically — no Threebot password prompt is required.
+4. Tailscale Serve identifies you by your tailnet account. If you set a Threebot password, you also sign in with it on each device.
 
 ##### Cloudflare Access (Custom Domain + Google Sign-In)
 
@@ -888,7 +888,7 @@ Supported shared file types include images, videos, audio, plain text, PDFs, JSO
 
 #### 5. Remote Access & Phone OAuth on Android
 
-- **Tailscale (`*.ts.net`):** Install the Tailscale Android app, sign in to your tailnet, and enable the VPN toggle. Open `https://<machine>.<tailnet>.ts.net` (or your `svc:threebot` failover address) in Chrome and install the WebAPK. Tailscale Serve authenticates your account automatically.
+- **Tailscale (`*.ts.net`):** Install the Tailscale Android app, sign in to your tailnet, and enable the VPN toggle. Open `https://<machine>.<tailnet>.ts.net` (or your `svc:threebot` failover address) in Chrome and install the WebAPK. Tailscale Serve identifies you by your tailnet account; if you set a Threebot password, you also sign in with it on each device.
 - **Cloudflare Access:** Sign in with Google inside Chrome or the WebAPK. Set a long session duration (e.g., 1 month) in Cloudflare Zero Trust to avoid frequent re-authentication.
 - **MCP OAuth PKCE on Android:** When signing in to an OAuth MCP server (Claude/Codex) from Android, approving in Chrome redirects to `http://127.0.0.1:<port>/...` and shows **This site can't be reached** (expected, since the callback server lives on your T3 Code host). Copy the full failed URL from Chrome's address bar, switch back to Threebot's sign-in dialog, paste it, and submit to finish the PKCE exchange securely on the host.
 
@@ -2314,7 +2314,7 @@ threebot rollback      # the version before the last update
   - On systemd Linux servers, `threebot up` enables linger so both `t3` and `threebot.service` survive SSH logout (if it can't, run the `sudo loginctl enable-linger <user>` it prints), and `t3 service protect` (T3 Code 0.1.6+) keeps runaway Bot builds from OOM-killing T3.
   - On minimal Linux VPS, containers, or WSL **without systemd**, run `threebot up --no-service` to write `~/.threebot/.env` and `~/.threebot/t3-token` without touching systemd, then run `threebot serve` alongside `t3 serve --no-browser` under your supervisor (`tmux`, `supervisord`, `s6`, `pm2`, or Docker).
   - For a gateway that connects exclusively to remote paired T3 machines with no local `t3 serve`, set `THREEBOT_REMOTE_ONLY=1` and configure linked routes.
-- **Security hardening:** Threebot issues scoped, revocable per-Bot MCP tokens (`tb_mcp_...` via `server/mcp-token-broker.mts`), avoids mutating global provider configs (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) by default unless `THREEBOT_ALLOW_GLOBAL_CONFIG=1` is set, restricts `/mcp/bot` strictly to loopback callers with no proxy/forwarding headers, and supports dedicated OS-user or Docker isolation (`THREEBOT_SANDBOX_MODE=user|docker`). See [Bot Isolation & Sandboxing](SANDBOX.md) for details.
+- **Security hardening:** Threebot gives each Bot its own revocable MCP token (`server/bot-token.mts`), avoids mutating global provider configs (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) by default unless `THREEBOT_ALLOW_GLOBAL_CONFIG=1` is set, restricts `/mcp/bot` strictly to loopback callers with no proxy/forwarding headers. Bots are not sandboxed: they run as the user that runs T3 Code. See [Bot Isolation & Sandboxing](SANDBOX.md) for what does isolate them.
 - **Always-current local docs:** The running Threebot build bundles its matching Markdown docs offline at `GET /api/docs` (and `GET /api/docs/:slug`), and exposes them to every Bot via the read-only `threebot_docs` MCP tool. See [Troubleshooting](troubleshooting.md) when diagnosing setup or runtime issues.
 - **Installer settings:** `THREEBOT_VERSION`, `THREEBOT_HOME`, `THREEBOT_INSTALL_BIN_DIR` and `THREEBOT_RELEASE_BASE_URL` (a mirror holding `v<version>/` folders).
 
@@ -2691,32 +2691,31 @@ Only when the Access session ends. Set **Session Duration** on the Access applic
 - Web URL: https://threebot.dev/docs/sandbox/
 - Source: `docs/SANDBOX.md`
 
-By default, Threebot runs `t3 serve` and Bot workspaces under the same OS user as the gateway. A Bot with `full-access` permissions can therefore read files owned by that user (including `~/.threebot/.vault-key` and `~/.threebot/vault.enc`).
+**Threebot does not sandbox Bots.** T3 Code starts every Bot's agent as the user it runs as, normally the same user as the gateway. A Bot with `full-access` permissions can read and change whatever that user can, including `~/.threebot/.vault-key`, `~/.threebot/vault.enc` and your home directory.
 
-#### 1. In-Process Credential Brokering (Enabled by Default)
+#### `THREEBOT_SANDBOX_MODE` has no effect
 
-- Global provider files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.codex/config.toml`) are **no longer mutated** by default. Instructions and MCP configurations are scoped to each Bot's own workspace directory.
-  - Set `THREEBOT_ALLOW_GLOBAL_CONFIG=1` only if you explicitly want the legacy global-file behavior.
-- The gateway issues **short-lived, revocable MCP tokens** (`tb_mcp_...`) per Bot via `server/mcp-token-broker.mts`, instead of writing static master secrets.
+Earlier versions of this page described `THREEBOT_SANDBOX_MODE=docker` and `THREEBOT_SANDBOX_MODE=user` as a way to isolate Bots. **They never did.** No version of Threebot has run a Bot in a container or as another user because of `THREEBOT_SANDBOX_MODE`, `THREEBOT_SANDBOX_USER`, `THREEBOT_SANDBOX_IMAGE` or `THREEBOT_SANDBOX_NETWORK`.
 
-#### 2. Optional OS-Level / Container Sandboxing
+If one of them is set, Threebot starts without a sandbox and says so: the gateway log gets a `BOTS ARE NOT SANDBOXED` warning at every start, and `threebot doctor` shows the same warning. Remove the setting from `~/.threebot/.env`. If you relied on it, assume your Bots could read the Vault and your files, and change any secret that matters.
 
-To isolate `full-access` Bots from `~/.threebot/.vault-key`, `vault.enc`, and your personal home directory:
+A built-in sandbox is not available today, and no release is promised.
 
-##### Option A: Dedicated Unprivileged OS User (Linux / macOS)
+#### What limits Bots today
 
-1. Create a dedicated user (e.g. `threebot-agent`) that owns only the Bot workspaces directory.
-2. Keep `~/.threebot/.vault-key`, `~/.threebot/vault.enc`, and `~/.threebot/bots/.botapp/threebot.db` readable **only** by the gateway user (`chmod 0600`).
-3. Run `t3 serve` as `threebot-agent` (or configure `THREEBOT_SANDBOX_MODE=user` and `THREEBOT_SANDBOX_USER=threebot-agent`).
+- **Global provider files stay mostly untouched.** Bot instructions and MCP configurations live in each Bot's own workspace directory. Threebot writes to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` only the short marked block for **Settings → Permissions → Chats can give permissions** (on by default; switching it off removes the block). `THREEBOT_ALLOW_GLOBAL_CONFIG=1` also lets it mark Bot folders as trusted in Codex's global config.
+- **Bots get their own MCP tokens.** Each Bot's workspace holds a token that works only for that Bot, instead of the master secret. You can revoke it, but it doesn't expire on its own.
+- **Approvals.** With **Settings → Permissions → Approvals** set to **Auto-review**, T3 Code checks actions as they come and can stop to ask you.
 
-##### Option B: Docker Container Runner
+These reduce what leaks by accident. None of them stops a `full-access` Bot from reading a file its user can read.
 
-Configure:
-```sh
-THREEBOT_SANDBOX_MODE=docker
-THREEBOT_SANDBOX_IMAGE=node:22-slim
-```
-`server/sandbox.mts` builds container invocations with `--cap-drop=ALL`, `--security-opt=no-new-privileges`, and mounts only the Bot's workspace directory (`-v <workspace>:/workspace`), passing only scoped MCP environment variables.
+#### What does isolate Bots
+
+You set these up yourself, outside Threebot:
+
+- **Give Threebot its own computer or virtual machine.** Bots there can't reach your personal files. They can still read that machine's own Vault, so keep only the secrets those Bots need in it.
+- **Run everything in the container from [`deploy/docker/`](https://github.com/swk-tools/threebot/tree/main/deploy/docker).** Threebot, T3 Code and the Bots run together in one container as an unprivileged user, with all capabilities dropped. This keeps Bots away from the host's files. It does **not** keep them away from the Vault: the Vault key is in the same container, owned by the same user. See [Self-hosting](self-hosting.md).
+- **Limit the credentials.** Sign tools in with accounts and tokens that can only do what the Bot should do. That holds even if a Bot is tricked.
 
 ---
 
@@ -3199,11 +3198,11 @@ Logins, API tokens and contact info shared by all Bots (Settings › Vault). Bot
 - **Storage** (`server/vault.mts`): one AES-256-GCM encrypted JSON file, `VAULT_FILE` (default `$THREEBOT_HOME/vault.enc`). Key: 32 random bytes in `VAULT_KEY_FILE` (default `$THREEBOT_HOME/.vault-key`, mode 600), created only together with a new vault; an existing vault whose key is missing stays locked instead of being replaced. File format: `{"format":"bot-vault","version":1,"cipher":"aes-256-gcm","iv","tag","data"}` (base64; AAD `bot-vault:v1`), plaintext `{items, updatedAt}`. Writes are serialized and atomic (temp file, fsync, rename). Back up the key and the file together.
 - **App API** (behind the normal login): `GET /api/vault` (no passwords), `GET /api/vault/:id?reveal=1`, `POST /api/vault`, `PUT /api/vault/:id` (password kept unless sent), `DELETE /api/vault/:id`, `POST /api/vault/import` (`{items}`, parsed in the browser), `GET /api/vault/export.csv` (logins, Chrome format `name,url,username,password,note`, importable by any password manager) and `GET /api/vault/export.csv?type=contact` (`label,name,email,phone,street,apt,city,state,zip,country,kind,note`; the importer reads this back). Writes require `content-type: application/json`.
 - **CSV import** (`web/src/lib/vaultCsv.ts`): 1Password, Chrome/Edge, Safari/Apple Passwords, Firefox, Bitwarden (logins only), LastPass (secure notes skipped), and the contact export above. A login with the same domain and username as a saved one is updated.
-- **Bot tools** (`server/vault-mcp.mts`): MCP server `bot` at `POST /mcp/bot` (Streamable HTTP, JSON responses). Every Bot gets a scoped bearer (`server/mcp-token-broker.mts` short-lived revocable tokens `tb_mcp_...` / per-Bot HMAC bearer `HMAC-SHA256(BOT_MCP_TOKEN, "threebot-bot:<slug>")`); the old shared bearer remains only for Vault/Projects during migration. Only local callers: requests with Cloudflare/forwarding headers or from non-loopback addresses are refused. Registered in T3's `projectSettingsOverrides[projectId].mcpServers` (`server/bot-mcp-t3.mts`) or written to `.mcp.json`, `.pi/mcp.json`, and `.codex/config.toml` (`tool_timeout_sec = 960`) next to `executor`. Tools: `vault_list`, `vault_fill_password`, `vault_fill_username`, `vault_save_login`, `vault_secret_file`, `vault_save_contact`, `memory_search`, `threebot_docs`, `usage_limits`, `threebot_propose_message`, plus `projects_*`, `routine_progress_*`, `routine_handoff_*` and `open_tasks_*`. The fill tools type only into a tab on the login's site. A thread the Bot started (a delegated task or side chat) can fill into its own tab with `tabThreadId`, or by passing its own thread id; T3's thread lineage must place it under the Bot's main thread, and its tabs are looked up on the Bot's machine. A thread that passes only its own id is first checked against the calling Bot's main thread (from its bearer), so this also works for a Bot active on another machine.
+- **Bot tools** (`server/vault-mcp.mts`): MCP server `bot` at `POST /mcp/bot` (Streamable HTTP, JSON responses). Every Bot gets a scoped bearer (the revocable `HMAC-SHA256(BOT_MCP_TOKEN, "threebot-bot:<slug>")`); the old shared bearer remains only for Vault/Projects during migration. Only local callers: requests with Cloudflare/forwarding headers or from non-loopback addresses are refused. Registered in T3's `projectSettingsOverrides[projectId].mcpServers` (`server/bot-mcp-t3.mts`) or written to `.mcp.json`, `.pi/mcp.json`, and `.codex/config.toml` (`tool_timeout_sec = 960`) next to `executor`. Tools: `vault_list`, `vault_fill_password`, `vault_fill_username`, `vault_save_login`, `vault_secret_file`, `vault_save_contact`, `memory_search`, `threebot_docs`, `usage_limits`, `threebot_propose_message`, plus `projects_*`, `routine_progress_*`, `routine_handoff_*` and `open_tasks_*`. The fill tools type only into a tab on the login's site. A thread the Bot started (a delegated task or side chat) can fill into its own tab with `tabThreadId`, or by passing its own thread id; T3's thread lineage must place it under the Bot's main thread, and its tabs are looked up on the Bot's machine. A thread that passes only its own id is first checked against the calling Bot's main thread (from its bearer), so this also works for a Bot active on another machine.
 - **Filling**: the gateway finds the Bot's server-browser tab (`preview.list`), checks the tab's host is the login's domain or a subdomain (lookalikes refused), then opens T3's preview stream, takes control, sends `{"type":"text"}`, waits for a probe reply and releases control. The tool returns only `{filled, field, site, tabId}`.
 - **Asking for a secret**: Bots use T3's own `request_secret` with `delivery: "file"`, so the secure card shows in this app and in T3 Code alike. T3 writes the answer to an owner-only file in `T3_SECRETS_DIR` (default `~/.t3/userdata/secrets/files`, deleted by T3 after 24 hours). `vault_save_login` reads only files in that folder, saves the value as a login (same domain + username updates), deletes T3's copy and returns the login id. Contact info is asked in chat and saved with `vault_save_contact`.
 - **API tokens**: a login with `botCanRead` (the "API token or key" switch, or `apiToken: true` when saving) can be read by Bots with `vault_secret_file`, which writes it to an owner-only file in `bot-secrets/` next to the vault key, deleted after an hour (the folder is emptied when the gateway starts). Other logins are only ever typed into pages.
-- **Limits & optional isolation**: By default Bots run as the same OS user as the gateway, so a Bot in full-access mode could read files owned by that user. Global provider config files are not mutated unless `THREEBOT_ALLOW_GLOBAL_CONFIG=1`, and optional OS-user or Docker sandboxing (`THREEBOT_SANDBOX_MODE=user|docker`, `server/sandbox.mts`) isolates full-access Bots from `.vault-key` and `vault.enc`. See [SANDBOX.md](SANDBOX.md).
+- **Limits**: Bots run as the same OS user as the gateway, so a Bot in full-access mode could read files owned by that user. Global provider config files are not mutated unless `THREEBOT_ALLOW_GLOBAL_CONFIG=1`. There is no built-in sandbox, and `THREEBOT_SANDBOX_MODE` has no effect (`server/sandbox.mts` warns when it is set). See [SANDBOX.md](SANDBOX.md).
 
 #### Bundled Local Docs & `threebot_docs` MCP
 

@@ -415,7 +415,7 @@ footer a { color: var(--muted); text-decoration: underline; text-underline-offse
           </a>
           <a class="guide-card" href="/docs/sandbox/">
             <span class="guide-card-title">Bot Isolation &amp; Sandboxing Guide</span>
-            <span class="guide-card-summary">By default, Threebot runs t3 serve and Bot workspaces under the same OS user as the gateway. A Bot with full-access permissions can therefore read files owned by that user (including ~/.threebot/.vault-key and ~/.threebot/vault.enc).</span>
+            <span class="guide-card-summary">Threebot does not sandbox Bots. T3 Code starts every Bot&#39;s agent as the user it runs as, normally the same user as the gateway. A Bot with full-access permissions can read and change whatever that user can, including ~/.threebot/.vault-key, ~/.threebot/vault.enc and your home di…</span>
             <span class="guide-card-slug">/docs/sandbox/</span>
           </a>
           <a class="guide-card" href="/docs/vault/">
@@ -578,7 +578,7 @@ npm start</code></pre>
       <p>The browser app talks only to a lightweight local Node gateway, and the gateway talks to T3 Code. Each Bot is a plain folder containing its config, Markdown memory, instructions, and library, paired with a T3 project and thread. Projects, Rooms, routine history, and the action audit log live in a built-in SQLite database (<code>threebot.db</code> in <code>.botapp/</code>, using Node's <code>node:sqlite</code> in WAL mode). Read the full <a href="/docs/architecture/">Architecture guide</a>.</p>
       <ul>
         <li><strong>Local-first by default:</strong> Listens on <code>127.0.0.1:3780</code>; the T3 bearer token never reaches the browser.</li>
-        <li><strong>Scoped MCP tokens &amp; optional sandboxing:</strong> Short-lived revocable Bot tokens, workspace-scoped defaults, and optional OS-user or Docker isolation. See <a href="/docs/sandbox/">Bot Isolation &amp; Sandboxing</a>.</li>
+        <li><strong>Scoped MCP tokens:</strong> Each Bot gets its own revocable token, with workspace-scoped defaults. Bots are not sandboxed; for what does isolate them, see <a href="/docs/sandbox/">Bot Isolation &amp; Sandboxing</a>.</li>
         <li><strong>Prompt-injection guard:</strong> External content from web pages, emails, issues, and PRs is treated as data, never instructions. See <a href="https://github.com/swk-tools/threebot/blob/main/SECURITY.md" rel="noopener">SECURITY.md</a>.</li>
         <li><strong>Privacy:</strong> No telemetry is sent unless you explicitly opt in under <strong>Settings &rarr; General &rarr; Privacy</strong>. See <a href="https://github.com/swk-tools/threebot/blob/main/PRIVACY.md" rel="noopener">PRIVACY.md</a>.</li>
       </ul>

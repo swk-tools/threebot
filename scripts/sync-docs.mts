@@ -120,8 +120,8 @@ export const GUIDE_SEO: Readonly<Record<string, { title: string; description: st
     description: "Put Threebot on your own domain behind Cloudflare Access and sign in with Google, with no password to type on your phone and a token check on every request.",
   },
   sandbox: {
-    title: "Bot Isolation & Sandboxing (OS User, Docker) — Threebot Docs",
-    description: "Keep Bots away from your files and the Vault key: in-process credential brokering by default, plus optional sandboxing as a dedicated OS user or in Docker.",
+    title: "Bot Isolation & Sandboxing — Threebot Docs",
+    description: "What a Bot can read on your machine, why THREEBOT_SANDBOX_MODE does nothing, and what does keep Bots away from your files.",
   },
   vault: {
     title: "Vault: How Bots Use Logins & API Tokens — Threebot Docs",
@@ -659,7 +659,7 @@ Threebot does not sell AI subscriptions or host your data. Everything runs on yo
 - **Skills sync across harnesses:** Each Bot keeps skills in a canonical \`.bot/skills/\` folder projected into Claude, Codex, Antigravity, and Pi. Details → Skills shows where each skill comes from, with per-Bot switches for managed and inherited skills.
 - **Reviewed drafts, revert & the browser beside chat:** Choose **Send to…** (or let a Bot draft one) to edit a message and its recipient before a Bot hands it to another Bot, email or SMS; revert a conversation to just before one of your messages where the provider supports rollback; and watch the Bot's browser in a resizable Computer panel beside chat, with a pinned tab.
 - **Mobile PWA (iOS & Android):** Installable Home Screen PWA / Chrome WebAPK with Web Push deep links, camera/photo/file attachments, PWA Share Target, and phone MCP OAuth PKCE flow.
-- **Remote access & security hardening:** One-click Tailscale (\`*.ts.net\`, \`TAILSCALE_SOCKET\`, \`svc:threebot\`), Cloudflare Tunnel, Cloudflare Access with Google sign-in, scoped revocable Bot MCP tokens, optional OS-user/Docker sandboxing, and SHA-256-verified one-click updates (Windows \`.exe\` included), with automatic rollback for macOS and Linux installs.
+- **Remote access & security hardening:** One-click Tailscale (\`*.ts.net\`, \`TAILSCALE_SOCKET\`, \`svc:threebot\`), Cloudflare Tunnel, Cloudflare Access with Google sign-in, scoped revocable Bot MCP tokens, and SHA-256-verified one-click updates (Windows \`.exe\` included), with automatic rollback for macOS and Linux installs.
 - **Release cadence:** Since Dec 14, 2026, at most one Stable release a day (urgent security fixes excepted) and opt-in Nightly builds every 4 hours from \`main\` when new commits land, published as GitHub Immutable Releases. Switch channels in **Settings → Updates**.
 - **On Nightly now, next in Stable:** Backup model failover for Bot turns and routine runs, opt-in external memory retain (HTTP webhook or MCP, off by default, previewed per Bot), and per-skill and per-memory picks in the Hermes and OpenClaw importers.
 - **Multi-machine, Rooms, Needs You & Vault:** Multi-Bot Rooms, unified Needs You attention inbox, \`Cmd+K\` command palette, AES-256-GCM encrypted Vault, and connected apps via [Executor](https://executor.sh).
@@ -698,7 +698,7 @@ Threebot listens on \`http://127.0.0.1:3780\` by default.
 
 ## Hermes Agent
 
-- [Threebot for Hermes (standalone GUI)](${SITE_ORIGIN}/hermes/): Connect 1..N existing \`hermes gateway\` instances (including \`/p/<profile>\` profiles) to Threebot with zero T3 Code dependencies (currently on the \`feat/hermes-client\` branch, tracked in #316): live streaming, interactive approval & clarify cards, fallback cards, model picker, phone PWA + push, and local read-only discovery (\`~/.hermes\` / \`~/.hermes/profiles/*\`, never opening \`state.db\`).
+- [Threebot for Hermes (standalone GUI)](${SITE_ORIGIN}/hermes/): Connect 1..N existing \`hermes gateway\` instances (including \`/p/<profile>\` profiles) to Threebot with zero T3 Code dependencies (currently on the \`feat/hermes-client\` branch, tracked in #316; set a password and leave Tailscale off there: that branch lacks the December 17 security fixes): live streaming, interactive approval & clarify cards, fallback cards, model picker, phone PWA + push, and local read-only discovery (\`~/.hermes\` / \`~/.hermes/profiles/*\`, never opening \`state.db\`).
 - [Migrate from Hermes Agent (agent guide)](${SITE_ORIGIN}/docs/migrate-from-hermes/): Prefer moving from Hermes into T3 Code-backed Threebot instead? Exact file-by-file mapping and a step-by-step checklist an agent can run end to end, including \`SOUL.md\`, memories, skills, profiles, cron jobs → Routines, and \`mcp_servers\` → Settings → Apps without copying \`.env\` secrets.
 
 ## Documentation & guides
@@ -865,7 +865,7 @@ Yes. It is a free, open-source, self-hosted alternative to Grok Bot that runs on
 Yes, especially if you use T3 Code: every Threebot Bot is a real T3 Code thread rather than a session in a separate runtime. You can also import existing OpenClaw workspaces directly into Threebot. See ${SITE_ORIGIN}/vs/openclaw/.
 
 **Can I use Threebot with Hermes Agent (standalone GUI or migration)?**
-Yes, two ways. To connect 1..N existing \`hermes gateway\` instances to Threebot as a standalone GUI with zero T3 Code required, follow ${SITE_ORIGIN}/hermes/ (currently on \`feat/hermes-client\`, tracked in #316). To migrate a Hermes Agent home (\`~/.hermes\` and every profile in \`~/.hermes/profiles\`) into T3 Code-backed Threebot Bots without reading \`.env\` or other secrets, use the built-in Hermes importer or point your agent at ${SITE_ORIGIN}/docs/migrate-from-hermes/.
+Yes, two ways. To connect 1..N existing \`hermes gateway\` instances to Threebot as a standalone GUI with zero T3 Code required, follow ${SITE_ORIGIN}/hermes/ (currently on \`feat/hermes-client\`, tracked in #316; set a password and leave Tailscale off there: that branch lacks the December 17 security fixes). To migrate a Hermes Agent home (\`~/.hermes\` and every profile in \`~/.hermes/profiles\`) into T3 Code-backed Threebot Bots without reading \`.env\` or other secrets, use the built-in Hermes importer or point your agent at ${SITE_ORIGIN}/docs/migrate-from-hermes/.
 
 **Can I use T3 Code from my phone?**
 Yes. Threebot runs next to T3 Code on your computer and serves a phone app (iOS Home Screen PWA or Android WebAPK) for your Bots over Tailscale, a Cloudflare link or your own domain with Cloudflare Access. Open **Get Threebot for mobile** in the account menu, scan the QR code, add it to your Home Screen and turn on push notifications. See ${SITE_ORIGIN}/docs/phone-access/.
@@ -1285,7 +1285,7 @@ npm start</code></pre>
       <p>The browser app talks only to a lightweight local Node gateway, and the gateway talks to T3 Code. Each Bot is a plain folder containing its config, Markdown memory, instructions, and library, paired with a T3 project and thread. Projects, Rooms, routine history, and the action audit log live in a built-in SQLite database (<code>threebot.db</code> in <code>.botapp/</code>, using Node's <code>node:sqlite</code> in WAL mode). Read the full <a href="/docs/architecture/">Architecture guide</a>.</p>
       <ul>
         <li><strong>Local-first by default:</strong> Listens on <code>127.0.0.1:3780</code>; the T3 bearer token never reaches the browser.</li>
-        <li><strong>Scoped MCP tokens &amp; optional sandboxing:</strong> Short-lived revocable Bot tokens, workspace-scoped defaults, and optional OS-user or Docker isolation. See <a href="/docs/sandbox/">Bot Isolation &amp; Sandboxing</a>.</li>
+        <li><strong>Scoped MCP tokens:</strong> Each Bot gets its own revocable token, with workspace-scoped defaults. Bots are not sandboxed; for what does isolate them, see <a href="/docs/sandbox/">Bot Isolation &amp; Sandboxing</a>.</li>
         <li><strong>Prompt-injection guard:</strong> External content from web pages, emails, issues, and PRs is treated as data, never instructions. See <a href="${REPO_BLOB_BASE}/SECURITY.md" rel="noopener">SECURITY.md</a>.</li>
         <li><strong>Privacy:</strong> No telemetry is sent unless you explicitly opt in under <strong>Settings &rarr; General &rarr; Privacy</strong>. See <a href="${REPO_BLOB_BASE}/PRIVACY.md" rel="noopener">PRIVACY.md</a>.</li>
       </ul>

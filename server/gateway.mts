@@ -103,7 +103,7 @@ import { createUsageDashboardRoutes } from "./routes/usage-dashboard.mts";
 import { createVaultRoutes } from "./routes/vault.mts";
 import { createVoiceRoutes } from "./routes/voice.mts";
 import { createWebhookRoutes } from "./routes/webhooks.mts";
-import { sandboxConfig } from "./sandbox.mts";
+import { sandboxWarning } from "./sandbox.mts";
 import { createGatewaySecretMasker, createServerRevealStore } from "./secret-mask.mts";
 import { createSiteIcons } from "./site-icons.mts";
 import { createT3Adapter } from "./t3-adapter.mts";
@@ -353,7 +353,8 @@ db.migrateFromJson(appDir);
 const recordAudit = (entry: AuditInput) => {
   try { db.recordAudit(entry); } catch (error) { console.error("audit log", (error as Error).message); }
 };
-const sandbox = sandboxConfig();
+const sandboxIgnored = sandboxWarning();
+if (sandboxIgnored) console.warn(sandboxIgnored);
 const projectsFile = path.join(appDir, "projects.json");
 
 let lastKnownLocalEnvId: string | null = null;
@@ -1002,7 +1003,7 @@ const settleBots = () => {
   void botEnvs.settleBotThreads().catch((error) => console.error("[settle]", (error as Error).message ?? error)).finally(() => { settling = false; });
 };
 const settingsRoutes = createSettingsRoutes({
-  settingsStore, auth, botsRoot: cfg.botsRoot, sandboxMode: sandbox.mode, remoteOnly,
+  settingsStore, auth, botsRoot: cfg.botsRoot, remoteOnly,
   hasLocalToken: () => Boolean(localToken),
   executorPublicUrl: async () => (executorConfig.profile?.credential && (await executorLabOn()) ? executorConfig.profile.publicUrl : null),
   executorConfigured: Boolean(executorConfig.profile),

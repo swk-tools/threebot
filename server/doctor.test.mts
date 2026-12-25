@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { collectDoctorFacts, doctorReport, evaluateDoctor, formatDoctor, nodeAtLeast, parseMeminfo, parseOsRelease, sshTargetFrom, type DoctorFacts } from "./doctor.mts";
+import { sandboxWarning } from "./sandbox.mts";
 import { serviceSpec } from "./service.mts";
 
 const GiB = 1024 ** 3;
@@ -159,4 +160,11 @@ test("collecting facts only reads: loginctl, systemctl and HTTP are asked, nothi
   assert.equal(result.gateway.version, "9.9.9");
   assert.equal(result.bridge.exists, false);
   assert.ok(calls.every((call) => /^(loginctl show-user|systemctl (--user )?is-active)/.test(call)), calls.join("; "));
+});
+
+test("a sandbox setting that does nothing is a warning, and only shows when set", () => {
+  assert.equal(check(facts(), "sandbox"), undefined);
+  const sandbox = check(facts({ sandboxWarning: sandboxWarning({ THREEBOT_SANDBOX_MODE: "docker" }) }), "sandbox");
+  assert.equal(sandbox.status, "warn");
+  assert.match(sandbox.summary, /NOT SANDBOXED: THREEBOT_SANDBOX_MODE=docker/);
 });
