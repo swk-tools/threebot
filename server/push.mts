@@ -1027,6 +1027,7 @@ export function createPushNotifier({
     // Presence names a conversation. A run in the Bot's chat is the Bot's own view, not a thread key.
     const threadView = thread.id === routine.bot.mainThreadId ? undefined : thread.id;
     const targetRequestId = waiting ? (options.requestId ?? pendingRequestId(thread) ?? pendingRequestIds(thread)[0] ?? null) : null;
+    if (waiting) closedNotices.delete(thread.id);
     await send({
       // The Bot and the routine, so a lock-screen notice says which one needs the user.
       title: tr(loc, "push.routine.title", { bot: routine.bot.name, routine: routine.task.title }),
@@ -1113,7 +1114,6 @@ export function createPushNotifier({
       kind = "waiting";
       thread = { ...thread, pendingRuntimeRequest: { id: card.id, kind: "user_input", blocking: false } };
     } else if (kind === "finished" && sideChat(thread)) return;
-    if (kind === "waiting") closedNotices.delete(thread.id);
     if (routine) {
       if (!routine.alerts[kind]) return;
       // A quiet pass has no body worth a notice: the routine's history keeps the run.
@@ -1130,6 +1130,7 @@ export function createPushNotifier({
       : sideChat(thread) ? tr(loc, "push.bot.sideChatWaiting") : tr(loc, "push.bot.waiting");
     const waiting = kind === "waiting";
     const targetRequestId = waiting ? (options.requestId ?? pendingRequestId(thread) ?? pendingRequestIds(thread)[0] ?? null) : null;
+    if (waiting) closedNotices.delete(thread.id);
     await send({
       title: owner.name,
       body,
@@ -1246,7 +1247,12 @@ export function createPushNotifier({
       return true;
     }
     // Preview read failed/unavailable while a positive count still indicates a possible wait: keep waiting instead of falsely resolving.
-    if (latestCount > 0) return false;
+    if (latestCount > 0) {
+      // An older read may have untracked a request announced since. While its notice may be open, the
+      // update that ends the wait must still know to close it.
+      if (!closedNotices.has(thread.id) && !announcedPending.get(thread.id)?.size) announcedPending.set(thread.id, new Set(["unknown"]));
+      return false;
+    }
     announcedPending.delete(thread.id);
     await resolve(latest);
     return true;
@@ -1401,6 +1407,8 @@ export function createPushNotifier({
       if (before && !before.archivedAt && (hasPendingRequest(before) || hadTracked)) {
         inOrder(before.id, () => resolve(before));
       }
+      const removed = event.threadId;
+      inOrder(removed, async () => { if (!previous.has(removed)) closedNotices.delete(removed); });
       return;
     }
     if (event.kind !== "thread.updated" || !event.thread || typeof event.thread.id !== "string") return;
@@ -1459,11 +1467,15 @@ export function createPushNotifier({
           inOrder(next.id, async () => {
             // The run may have ended in this same update. That is news only once nothing is waiting.
             if (!(await reconcilePendingOrResolve(next)) || !wasActive || snoozed) return;
-            // A question asked while the old notice closed matters more than the run that ended.
-            const latest = previous.get(next.id);
-            if (latest && hasPendingRequest(latest)) return;
-            if (nowStatus === "completed") await notify(next, "finished");
-            else if (nowStatus === "failed" && !sideChat(next)) await notifyFailed(next);
+            // Queued, not awaited: a close queued during the read must go first, or it would close the card this run may end on.
+            inOrder(next.id, async () => {
+              // What happened to the thread since matters more than the run that ended.
+              const latest = previous.get(next.id);
+              if (!latest || latest.archivedAt || hasPendingRequest(latest)) return;
+              if (latest.snoozedUntil && Date.parse(latest.snoozedUntil) > now().getTime()) return;
+              if (nowStatus === "completed") await notify(next, "finished");
+              else if (nowStatus === "failed" && !sideChat(next)) await notifyFailed(next);
+            });
           });
           queued += 1;
           return queued;

@@ -1292,7 +1292,7 @@ async function pushRig(t: { after(fn: () => void): void }, read: () => Promise<P
     lineage: { parentThreadId: null }, latestRunStartedAt: "2026-12-25T09:59:00.000Z", updatedAt: new Date(Date.UTC(2026, 11, 25, 10, 0, updates++)).toISOString(), ...extra,
   });
   return {
-    sent, settle,
+    sent, settle, bot,
     open: (extra: Record<string, unknown>) => emit({ kind: "snapshot", snapshot: { threads: [thread(extra)] } }),
     update: (extra: Record<string, unknown>) => emit({ kind: "thread.updated", thread: thread(extra) }),
   };
@@ -1452,6 +1452,72 @@ test("a finished run is not announced over a question asked while its notice was
   closed();
   await push.settle();
   assert.deepEqual(push.sent, ["resolved", "waiting"]);
+});
+
+test("a finished run that ends on a card keeps its notice when another update arrived during the read", async (t) => {
+  const completed = { status: "completed", activityRunStatus: "completed" };
+  for (const pendingRequestCount of [0, 1]) {
+    let finishRead!: () => void;
+    const reading = new Promise<void>((resolve) => { finishRead = resolve; });
+    const push = await pushRig(t, async () => { await reading; return { ...projected([]), pendingCard: { id: "card-1", type: "feedback" } } as PushPreview; });
+    push.open({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-1", kind: "user_input" }, pendingRequestCount: 2 });
+    push.update({ ...completed, pendingRequestCount: 1 });
+    await push.settle();
+    push.update({ ...completed, pendingRequestCount });
+    finishRead();
+    await push.settle();
+    assert.deepEqual(push.sent, ["resolved", "waiting"]);
+  }
+});
+
+test("a question that was never announced sends no second close", async (t) => {
+  const push = await pushRig(t, async () => projected([]));
+  const waiting = (id: string) => ({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id, kind: "user_input" }, pendingRequestCount: 1 });
+  push.open({});
+  push.update(waiting("q-1"));
+  push.update({});
+  await push.settle();
+  push.bot.notifications = false;
+  push.update(waiting("q-2"));
+  push.update({});
+  await push.settle();
+  assert.deepEqual(push.sent, ["waiting", "resolved"]);
+});
+
+test("a run archived while its notice was closing is not announced as finished", async (t) => {
+  let closed!: () => void;
+  const closing = new Promise<void>((resolve) => { closed = resolve; });
+  const push = await pushRig(t, async () => projected([]), () => closing);
+  push.open({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id: "q-1", kind: "user_input" }, pendingRequestCount: 2 });
+  push.update({ status: "completed", activityRunStatus: "completed", pendingRequestCount: 1 });
+  await until(() => push.sent.length === 1);
+  push.update({ status: "completed", activityRunStatus: "completed", archivedAt: "2026-12-25T10:00:00.000Z" });
+  closed();
+  await push.settle();
+  assert.deepEqual(push.sent, ["resolved"]);
+});
+
+test("a question still closes when an older read untracked it and its own read failed", async (t) => {
+  const reads: Array<(value: PushPreview | null) => void> = [];
+  const push = await pushRig(t, () => reads.length < 3 ? new Promise((resolve) => { reads.push(resolve); }) : Promise.resolve(projected([])));
+  const waiting = (id: string, pendingRequestCount: number) => ({ status: "waiting", activityRunStatus: "waiting", pendingRuntimeRequest: { id, kind: "user_input" }, pendingRequestCount });
+  const completed = { status: "completed", activityRunStatus: "completed" };
+  push.open(waiting("q-1", 1));
+  push.update({ pendingRequestCount: 1 });
+  push.update({ ...completed, pendingRequestCount: 1 });
+  await until(() => reads.length === 1);
+  reads[0](projected([]));
+  // The second update's read is still out while the next question is asked and answered.
+  push.update(waiting("q-2", 2));
+  push.update({ pendingRequestCount: 1 });
+  await until(() => reads.length === 2);
+  reads[1](projected([]));
+  await until(() => reads.length === 3);
+  reads[2](null);
+  await push.settle();
+  push.update({ ...completed, pendingRequestCount: 0 });
+  await push.settle();
+  assert.deepEqual(push.sent.filter((kind) => kind !== "finished"), ["resolved", "waiting", "resolved"]);
 });
 
 test("a push service that ignores even the socket timeout is given up on", async (t) => {

@@ -58,6 +58,7 @@ export type LiveDictation = { stop: () => void; cancel: () => void; readonly act
  * gateway gives the last phrase (cloud-transcription.mts) and audio the system still holds on a slow uplink.
  */
 const FINISH_WAIT_MS = 30_000;
+const LOST_ENDING = "The connection dropped before the last words arrived.";
 
 export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd, signal }: {
   lang: string;
@@ -149,16 +150,22 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
   const waitForClose = () => {
     clearTimeout(finishing);
     if (ended) return;
-    const queued = socket.bufferedAmount;
-    finishing = setTimeout(() => {
-      if (socket.bufferedAmount < queued) { waitForClose(); return; } // Recorded audio is still going out.
-      if (!failed) onError("The connection dropped before the last words arrived.");
+    let queued = socket.bufferedAmount;
+    let quiet = 0;
+    const check = () => {
+      if (ended || cancelled || signal?.aborted) return;
+      quiet = socket.bufferedAmount < queued ? 0 : quiet + 1_000; // Recorded audio may still be going out.
+      queued = socket.bufferedAmount;
+      if (quiet < FINISH_WAIT_MS) { finishing = setTimeout(check, 1_000); return; }
+      if (!failed) onError(LOST_ENDING);
       cancel();
-    }, FINISH_WAIT_MS);
+    };
+    finishing = setTimeout(check, 1_000);
   };
   const stop = () => {
     if (stopped) return;
     stopped = true;
+    clearTimeout(limit);
     releaseAudio();
     if (socket.readyState === WebSocket.OPEN) askToFinish();
     else if (socket.readyState === WebSocket.CONNECTING) { waitForClose(); socket.addEventListener("open", askToFinish, { once: true }); }
@@ -202,7 +209,7 @@ export async function startLiveDictation({ lang, onText, onError, onLimit, onEnd
   };
   socket.onclose = (event) => {
     if (cancelled || signal?.aborted) return;
-    if (!failed && !stopped && event.code !== 1000) onError(event.code === 1006 ? "Couldn't start live dictation. Check Settings › Beta." : `Live dictation stopped (${event.code}).`);
+    if (!failed && event.code !== 1000) onError(stopped ? LOST_ENDING : event.code === 1006 ? "Couldn't start live dictation. Check Settings › Beta." : `Live dictation stopped (${event.code}).`);
     end();
   };
   const limit = setTimeout(() => { if (cancelled || signal?.aborted) return; onLimit(); stop(); }, MAX_LIVE_SECONDS * 1000);

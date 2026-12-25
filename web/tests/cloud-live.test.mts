@@ -326,7 +326,7 @@ test("socket closing or aborting settles startLiveDictation immediately even if 
   }
 });
 
-async function stopRig(t: import("node:test").TestContext) {
+async function stopRig(t: import("node:test").TestContext, signal?: AbortSignal) {
   let socket!: FakeWebSocket;
   class FakeWebSocket {
     static OPEN = 1;
@@ -340,7 +340,7 @@ async function stopRig(t: import("node:test").TestContext) {
     addEventListener(_type: string, listener: () => void) { this.listeners.push(listener); }
     onclose: ((event: { code: number }) => void) | null = null;
     constructor() { socket = this; }
-    send(message: unknown) { this.sent.push(message); }
+    send(message: unknown) { this.sent.push(message); if (typeof message === "string") this.bufferedAmount += message.length; }
     close() { /* A dead connection never reports its close. */ }
   }
   const node = () => ({ connect() {}, disconnect() {}, onaudioprocess: null });
@@ -353,20 +353,20 @@ async function stopRig(t: import("node:test").TestContext) {
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
   t.after(() => { for (const [key, descriptor] of originals) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const seen = { ends: 0, texts: [] as string[], errors: [] as string[] };
-  const dictation = await startLiveDictation({ lang: "en-US", onText: (text: string) => seen.texts.push(text), onError: (message: string) => seen.errors.push(message), onLimit() {}, onEnd() { seen.ends++; } });
-  return { socket, seen, dictation, pass: (seconds: number) => t.mock.timers.tick(seconds * 1_000) };
+  const seen = { ends: 0, limits: 0, texts: [] as string[], errors: [] as string[] };
+  const dictation = await startLiveDictation({ lang: "en-US", signal, onText: (text: string) => seen.texts.push(text), onError: (message: string) => seen.errors.push(message), onLimit() { seen.limits++; }, onEnd() { seen.ends++; } });
+  return { socket, seen, dictation, pass: (seconds: number) => { for (let i = 0; i < seconds; i++) t.mock.timers.tick(1_000); } };
 }
 
 test("stopping on a connection that died silently still ends the dictation, and says so", async (t) => {
   const { socket, seen, dictation, pass } = await stopRig(t);
-  socket.bufferedAmount = 50_000; // Never drains.
   dictation.stop();
   assert.deepEqual(socket.sent, ['{"type":"stop"}']);
+  socket.bufferedAmount = 0; // The system takes the stop at once, though it can never deliver it.
   pass(9);
   assert.equal(seen.ends, 0, "the gateway may take 8 s to finish the last phrase");
-  pass(60);
-  assert.equal(seen.ends, 1);
+  pass(26);
+  assert.equal(seen.ends, 1, "about 30 s after the last sign of life");
   assert.equal(seen.errors.length, 1);
 });
 
@@ -397,4 +397,32 @@ test("a connection that opens long after Stop still gets its stop and its phrase
   assert.equal(seen.ends, 0);
   socket.onclose!({ code: 1000 });
   assert.deepEqual([seen.ends, seen.errors], [1, []]);
+});
+
+test("a connection that breaks after Stop says so, and one that closes normally does not", async (t) => {
+  const { socket, seen, dictation, pass } = await stopRig(t);
+  dictation.stop();
+  socket.onclose!({ code: 1006 });
+  pass(120);
+  assert.deepEqual([seen.ends, seen.errors.length], [1, 1]);
+});
+
+test("the five-minute notice stays quiet once the user has stopped", async (t) => {
+  const { socket, seen, dictation, pass } = await stopRig(t);
+  pass(285);
+  socket.bufferedAmount = 250_000;
+  dictation.stop();
+  for (let i = 0; i < 25; i++) { pass(1); socket.bufferedAmount -= 10_000; }
+  socket.onclose!({ code: 1000 });
+  assert.deepEqual([seen.limits, seen.ends, seen.errors], [0, 1, []]);
+});
+
+test("aborting after Stop leaves nothing to fire later", async (t) => {
+  const controller = new AbortController();
+  const { socket, seen, dictation, pass } = await stopRig(t, controller.signal);
+  dictation.stop();
+  controller.abort();
+  socket.onclose!({ code: 1000 });
+  pass(120);
+  assert.deepEqual(seen.errors, []);
 });

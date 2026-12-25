@@ -251,3 +251,42 @@ for (const { name, questions, attachment } of fallbacks) {
     ] : []);
   });
 }
+
+test("editing the draft while live dictation runs ends it at once, without an error", async (t) => {
+  let socket!: FakeWebSocket;
+  class FakeWebSocket {
+    static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
+    readyState = 1; bufferedAmount = 0; closed = false; sent: unknown[] = [];
+    onmessage: ((event: { data: string }) => void) | null = null;
+    constructor() { socket = this; }
+    addEventListener() {}
+    send(message: unknown) { this.sent.push(message); }
+    close() { this.closed = true; }
+  }
+  const node = () => ({ connect() {}, disconnect() {}, onaudioprocess: null });
+  class FakeAudioContext { state = "running"; destination = {}; createMediaStreamSource = node; createScriptProcessor = node; async close() {} }
+  const getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] });
+  Object.defineProperty(window.navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+  const globals: Record<string, unknown> = { WebSocket: FakeWebSocket, MediaRecorder: class {}, location: window.location };
+  const originals = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  (window as any).AudioContext = FakeAudioContext;
+  t.after(() => { for (const [key, descriptor] of originals) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+  globalThis.fetch = async () => Response.json({ provider: "openai" });
+  await render();
+  const mic = () => host.querySelector(".composer-dictate") as HTMLButtonElement;
+  await act(async () => { mic().click(); await new Promise((resolve) => setTimeout(resolve, 100)); });
+  assert.equal(mic().getAttribute("aria-pressed"), "true");
+  const say = (text: string) => act(async () => socket.onmessage!({ data: JSON.stringify({ type: "done", item: text, text }) }));
+  await say("hello");
+  const textarea = host.querySelector("textarea")!;
+  assert.match(textarea.value, /hello/i);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "My own words");
+    textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  if (!socket.closed) await say("more");
+  assert.equal(textarea.value, "My own words");
+  assert.equal(mic().getAttribute("aria-pressed"), "false");
+  assert.equal(socket.closed, true);
+});

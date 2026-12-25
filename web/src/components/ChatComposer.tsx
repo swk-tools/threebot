@@ -531,8 +531,8 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
         signal,
         onText: (spoken) => {
           if (!isSessionCurrent(sessionToken)) { session?.cancel(); return; }
-          // Typing or sending while dictating wins: stop rather than overwrite the draft.
-          if (target.getSnapshot().text !== written) { endReason = "draft-changed"; session?.stop(); return; }
+          // Typing or sending while dictating wins: end it now rather than overwrite the draft or wait for words nobody will see.
+          if (target.getSnapshot().text !== written) { endReason = "draft-changed"; session?.cancel(); return; }
           hadText = true;
           written = appendDictation(baseText, spoken, currentLang);
           target.setText(written);
