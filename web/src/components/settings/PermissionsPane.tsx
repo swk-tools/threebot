@@ -1,6 +1,7 @@
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
+import { approvalRuleHoldsSecret } from "../../../../shared/approval-rules.mts";
 import { Group, Row, Select } from "../SettingsParts";
 import { IconButton, Pill, Switch } from "../ui";
 import { SettingsSave } from "./SettingsContext";
@@ -35,11 +36,13 @@ function RuleList({ title, desc, rules, onChange }: { title: string; desc: strin
   const t = useT();
   const [editor, setEditor] = useState<"add" | number | null>(null);
   const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const placeholder = title === t("settings.permissions.alwaysAskTitle") ? "Purchases over $50" : "Emails to my team at acme.com";
   const open = (button: HTMLButtonElement, index: "add" | number) => {
     opener.current = button;
     setDraft(index === "add" ? "" : rules[index]);
+    setError(null);
     setEditor(index);
   };
   const cancel = () => setEditor(null);
@@ -51,10 +54,12 @@ function RuleList({ title, desc, rules, onChange }: { title: string; desc: strin
   const commit = async () => {
     const value = draft.trim();
     if (editor === null || !value) return;
+    // A rule is stored as written. One that would keep a credential (or a URL carrying one) is refused here.
+    if (approvalRuleHoldsSecret(value)) { setError(t("settings.permissions.ruleSecret")); return; }
     const next = editor === "add" ? [...rules, value] : rules.map((rule, index) => (index === editor ? value : rule));
     if (await onChange(next)) setEditor(null);
   };
-  const ruleEditor = (saveLabel: string) => <RuleEditor draft={draft} setDraft={setDraft} commit={commit} cancel={cancel} placeholder={placeholder} saveLabel={saveLabel} />;
+  const ruleEditor = (saveLabel: string) => <RuleEditor draft={draft} setDraft={(value) => { setError(null); setDraft(value); }} commit={commit} cancel={cancel} placeholder={placeholder} saveLabel={saveLabel} error={error} />;
   return (
     <div className="mb-6">
       <div className="mb-2 flex items-end gap-3 pl-3.5">
@@ -82,7 +87,7 @@ function RuleList({ title, desc, rules, onChange }: { title: string; desc: strin
   );
 }
 
-function RuleEditor({ draft, setDraft, commit, cancel, placeholder, saveLabel }: { placeholder: string; draft: string; setDraft: (v: string) => void; commit: () => void; cancel: () => void; saveLabel: string }) {
+function RuleEditor({ draft, setDraft, commit, cancel, placeholder, saveLabel, error }: { placeholder: string; draft: string; setDraft: (v: string) => void; commit: () => void; cancel: () => void; saveLabel: string; error: string | null }) {
   const t = useT();
   const id = useId();
   return (
@@ -94,6 +99,7 @@ function RuleEditor({ draft, setDraft, commit, cancel, placeholder, saveLabel }:
       <label htmlFor={id} className="text-[14.5px]">{t("settings.permissions.appliesTo")}</label>
       <textarea id={id} aria-describedby={`${id}-hint`} autoFocus value={draft} maxLength={1000} onChange={(event) => setDraft(event.target.value)} placeholder={placeholder} rows={3} className="settings-input w-full resize-y py-2" />
       <p id={`${id}-hint`} className="text-[13px] text-muted">{t("settings.permissions.ruleHint")}</p>
+      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Pill variant="soft" onClick={cancel}>{t("common.cancel")}</Pill>
         <Pill type="submit" disabled={!draft.trim()}>{saveLabel}</Pill>

@@ -107,7 +107,6 @@ function ApprovalRequestCard({ entry, threadId }: ApprovalProps) {
   const response = useRequestResponse(pending);
   const decided = approvalDecision(item, request);
   const options = approvalOptions(item.options);
-  const botSlug = useApp((s) => Object.values(s.bots).find((b) => b.mainThreadId === threadId)?.slug);
   const kindLabel: Record<string, string> = {
     command: t("cards.approval.kindCommand"),
     "file-change": t("cards.approval.kindFileChange"),
@@ -182,7 +181,6 @@ function ApprovalRequestCard({ entry, threadId }: ApprovalProps) {
           title={item.title}
           prompt={item.prompt}
           requestId={request?.id ?? item.requestId}
-          botSlug={botSlug}
           disabled={response.disabled}
           onSaveRule={saveRule}
         />

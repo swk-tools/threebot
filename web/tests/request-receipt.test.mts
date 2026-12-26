@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { MessageChannel } from "node:worker_threads";
 import { Window } from "happy-dom";
 import { buildOnce, domWindow, entryChunk } from "./support.mts";
+import { catalog as deCatalog } from "../../shared/i18n/locales/de.mts";
 
 const channels: MessageChannel[] = [];
 globalThis.MessageChannel = class extends MessageChannel {
@@ -29,6 +30,7 @@ const bundle = await buildOnce({
     load: (id) => id === "\0request-receipt" ? `
       export { createElement, act } from "react";
       export { createRoot } from "react-dom/client";
+      export { I18nProvider } from ${JSON.stringify(join(src, "i18n/index.tsx"))};
       export * from ${JSON.stringify(join(src, "components/RequestReceipt.tsx"))};` : undefined,
   }],
   ssr: { noExternal: true },
@@ -43,6 +45,7 @@ const {
   createElement: h,
   act,
   createRoot,
+  I18nProvider,
   RequestSeal,
   RequestReceipt,
   RuleActionMenu,
@@ -176,7 +179,6 @@ test("buildApprovalRulePayload constructs structured allow and deny rule payload
     policy: "allow",
     requestKind: "command",
     prompt: "git   status\n--short",
-    botSlug: "scout",
     requestId: "req-1",
     now: fixedNow,
   });
@@ -186,8 +188,6 @@ test("buildApprovalRulePayload constructs structured allow and deny rule payload
     pattern: "command: git status --short",
     requestKind: "command",
     target: "git status --short",
-    scope: "bot",
-    botSlug: "scout",
     requestId: "req-1",
     createdAt: "2026-12-10T01:00:00.000Z",
   });
@@ -196,36 +196,34 @@ test("buildApprovalRulePayload constructs structured allow and deny rule payload
     policy: "deny",
     requestKind: "file-change",
     title: "Edit .env",
-    scope: "global",
-    botSlug: "scout",
     now: fixedNow,
   });
   assert.equal(deny.policy, "deny");
   assert.equal(deny.bucket, "neverAllow");
-  assert.equal(deny.scope, "global");
-  assert.equal(deny.botSlug, undefined);
   assert.equal(deny.pattern, "file-change: Edit .env");
 });
 
-test("RuleActionMenu opens, switches scope, emits Always/Never payloads, and closes cleanly", async () => {
+test("RuleActionMenu opens, emits Always/Never payloads, and closes cleanly", async () => {
   const saved: unknown[] = [];
-  const view = await render(
-    h(RuleActionMenu, {
-      requestKind: "command",
-      prompt: "npm run lint",
-      botSlug: "builder",
-      requestId: "req-99",
-      onSaveRule: (payload: unknown) => { saved.push(payload); },
-    }),
-  );
+  // A caller that still passes botSlug gets no scope choice: saved rules are global.
+  const props: Record<string, unknown> = {
+    requestKind: "command",
+    prompt: "npm run lint",
+    requestId: "req-99",
+    botSlug: "builder",
+    onSaveRule: (payload: unknown) => { saved.push(payload); },
+  };
+  const view = await render(h(RuleActionMenu, props));
   try {
     const trigger = view.container.querySelector<HTMLButtonElement>("button[aria-haspopup='menu']");
     assert.ok(trigger);
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
 
-    // Open menu and pick Always (bot scope by default)
+    // Open menu and pick Always
     await act(async () => { trigger.click(); });
     assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.equal(view.container.querySelector("[aria-label='Rule scope']"), null, "rules are global, so the card offers no scope choice");
+    assert.doesNotMatch(view.container.textContent ?? "", /This Bot|All Bots/);
     const allowBtn = view.container.querySelector<HTMLButtonElement>("[data-rule-policy='allow']");
     assert.ok(allowBtn);
     await act(async () => { allowBtn.click(); });
@@ -233,16 +231,13 @@ test("RuleActionMenu opens, switches scope, emits Always/Never payloads, and clo
     assert.equal(saved.length, 1);
     assert.equal((saved[0] as any).policy, "allow");
     assert.equal((saved[0] as any).bucket, "allowWithoutAsking");
-    assert.equal((saved[0] as any).scope, "bot");
-    assert.equal((saved[0] as any).botSlug, "builder");
     assert.equal((saved[0] as any).pattern, "command: npm run lint");
+    assert.equal((saved[0] as any).scope, undefined);
+    assert.equal((saved[0] as any).botSlug, undefined);
     assert.equal(trigger.getAttribute("aria-expanded"), "false", "menu closes after save");
 
-    // Reopen, toggle to All Bots, and pick Never
+    // Reopen and pick Never
     await act(async () => { trigger.click(); });
-    const allBotsBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "All Bots");
-    assert.ok(allBotsBtn);
-    await act(async () => { allBotsBtn.click(); });
     const denyBtn = view.container.querySelector<HTMLButtonElement>("[data-rule-policy='deny']");
     assert.ok(denyBtn);
     await act(async () => { denyBtn.click(); });
@@ -250,7 +245,7 @@ test("RuleActionMenu opens, switches scope, emits Always/Never payloads, and clo
     assert.equal(saved.length, 2);
     assert.equal((saved[1] as any).policy, "deny");
     assert.equal((saved[1] as any).bucket, "neverAllow");
-    assert.equal((saved[1] as any).scope, "global");
+    assert.equal((saved[1] as any).scope, undefined);
     assert.equal((saved[1] as any).botSlug, undefined);
   } finally {
     await view.unmount();
@@ -275,6 +270,41 @@ test("RuleActionMenu shows an inline alert and stays open when persistence rejec
     assert.ok(alert);
     assert.match(alert.textContent ?? "", /Couldn't save rule/);
     assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("buildApprovalRulePayload refuses a rule it would have to shorten or that copies a credential", () => {
+  const base = { policy: "allow" as const, requestKind: "command" };
+  assert.equal(buildApprovalRulePayload({ ...base, prompt: "x".repeat(161) }), null, "a target too long to hold is refused, never cut down");
+  assert.equal(buildApprovalRulePayload({ ...base, prompt: 'curl -H "Authorization: Bearer sk-proj-abcdefghijklmnopqrstuvwx" https://api.example.com' }), null);
+  assert.equal(buildApprovalRulePayload({ ...base, prompt: "open https://api.example.com/cb?access_token=abcdef1234567890" }), null);
+  assert.equal(buildApprovalRulePayload({ ...base, prompt: "   " }), null, "an action with no text has no line to match");
+  const ok = buildApprovalRulePayload({ ...base, prompt: "MCP Tool browser_navigate" });
+  assert.equal(ok?.pattern, "command: MCP Tool browser_navigate");
+});
+
+test("RuleActionMenu offers no rule when the action can't be stored as one, and says so in the active locale", async () => {
+  const saved: unknown[] = [];
+  const view = await render(
+    h(I18nProvider, { initialLocale: "de", persist: false, syncDocument: false, loaders: { de: async () => ({ default: deCatalog }) } },
+      h(RuleActionMenu, {
+        requestKind: "command",
+        prompt: 'open https://api.example.com/cb?access_token=abcdef1234567890',
+        onSaveRule: (payload: unknown) => { saved.push(payload); },
+      })),
+  );
+  try {
+    const trigger = view.container.querySelector<HTMLButtonElement>("button[aria-haspopup='menu']")!;
+    await act(async () => { trigger.click(); });
+    const allowBtn = view.container.querySelector<HTMLButtonElement>("[data-rule-policy='allow']");
+    const denyBtn = view.container.querySelector<HTMLButtonElement>("[data-rule-policy='deny']");
+    assert.equal(allowBtn?.disabled, true);
+    assert.equal(denyBtn?.disabled, true);
+    assert.match(view.container.textContent ?? "", /Eine Regel darf kein Passwort/);
+    await act(async () => { allowBtn?.click(); });
+    assert.equal(saved.length, 0, "nothing is saved, and nothing is silently shortened");
   } finally {
     await view.unmount();
   }

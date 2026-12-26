@@ -1871,7 +1871,9 @@ export const catalog: MessageCatalog = {
   "settings.permissions.noRulesYet": "아직 규칙이 없어요",
   "settings.permissions.appliesTo": "적용 대상",
   "settings.permissions.ruleHint": "“team@example.com으로 보내는 이메일”처럼 작업과 대상을 구체적으로 적어 주세요.",
-  "settings.permissions.boundary": "규칙은 Bot에게 전달되는 지침이에요. 실제로 확인이 필요한 작업은 공급자의 승인 정책에 따라 결정돼요.",
+  "settings.permissions.boundary": "「묻지 않고 허용」 규칙이 「command: 어떤 작업」 형태이면 대기 중인 승인과 정확히 일치할 때만 자동으로 허용해요. 「항상 물어보기」가 같은 줄에 해당하면 그대로 물어봐요. 나머지 규칙(「항상 물어보기」 포함)은 Bot에게 주는 안내이고, 그 밖의 결정은 공급자의 승인 정책을 따릅니다.",
+  "settings.permissions.ruleSecret": "규칙에는 비밀번호, 키, 토큰이 들어간 링크를 저장할 수 없어요. 대신 어떤 작업인지 적어 주세요.",
+
   "settings.permissions.autoReviewOnToast": "자동 검토를 켰어요",
   "settings.permissions.autoReviewOffToast": "자동 검토를 껐어요",
   "settings.notifications.desc": "이 기기의 푸시 알림, 등록된 기기 및 테스트 알림",

@@ -57,6 +57,7 @@ import { createProjects } from "./projects.mts";
 import { createProjectRoutes } from "./projects-routes.mts";
 import { startProvisioner } from "./provisioner.mts";
 import { apnsConfigFromEnv, createApnsClient } from "./apns.mts";
+import { createAutoApprover } from "./auto-approve.mts";
 import { createPushNotifier, createPushStore, type PushPayload } from "./push.mts";
 import { channelFor, currentVersion, installedRuntime } from "./release.mts";
 import { listRemoteAdoptableProjects, takenProjects } from "./remote-bots.mts";
@@ -1044,6 +1045,11 @@ const modelFailover = createModelFailover({
   onEvent: (event) => events.emit("failover", { threadId: event.threadId, taskId: event.taskId }),
   onTasksDeleted: (taskIds) => { void routineFallbacks.prune(taskIds).catch((error) => console.error("routine fallbacks:", (error as Error).message)); },
 });
+// Settings → Permissions → "Allow without asking", enforced on the pending approval it matches (#597).
+const autoApprover = createAutoApprover({
+  streams: localStreams, rpc: t3rpc, bots: botWorkspace.listBots,
+  settings: () => settingsStore.settingsOrDefaults(), audit: recordAudit, maskText: secretMasker.maskText,
+});
 let pushNotifierStarted = false;
 function activateLocalT3(nextToken: string) {
   const trimmed = nextToken.trim();
@@ -1057,11 +1063,11 @@ function activateLocalT3(nextToken: string) {
   settingsRoutes.clearUsageAccounts();
   secretMasker.addSecret(trimmed);
   if (!remoteOnly) { provisioner?.stop(); provisioner = createLocalProvisioner(); }
-  if (!remoteOnly && !pushNotifierStarted) { pushNotifierStarted = true; pushNotifier.start(); modelFailover.start(); }
+  if (!remoteOnly && !pushNotifierStarted) { pushNotifierStarted = true; pushNotifier.start(); modelFailover.start(); autoApprover.start(); }
   events.emit("machines", { action: "connected" });
   void monitors.scanWatchdog();
 }
-if (!remoteOnly && localToken) { pushNotifierStarted = true; pushNotifier.start(); modelFailover.start(); }
+if (!remoteOnly && localToken) { pushNotifierStarted = true; pushNotifier.start(); modelFailover.start(); autoApprover.start(); }
 const setupRoutes = createSetupRoutes({
   t3Url: cfg.t3Url, tokenFile: setupTokenFile, hasLocalToken: () => Boolean(localToken), localToken: () => localToken,
   remoteOnly, secondaryProfile, isLocalRequest: (req) => isLocalProfileRequest(req, profileId, cfg.port),
@@ -1233,6 +1239,7 @@ function stopGateway() {
   for (const socket of auth.upgraded) socket.destroy();
   pushNotifier.stop();
   modelFailover.stop();
+  autoApprover.stop();
   routineHistoryRoutes.close();
   localStreams.close();
   monitors.stopTimers();
