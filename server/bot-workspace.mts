@@ -598,7 +598,7 @@ export function createBotWorkspace(deps: BotWorkspaceDeps) {
         localT3McpSupported = false;
       }
     }
-    if (t3SyncOutcome === "unsupported") browserState = "unsupported";
+    if (t3SyncOutcome === "unsupported" || (!isRemote && localT3McpSupported === false)) browserState = "unsupported";
     if (browserOn !== null) setBrowserTools(slug, browserOn ? browserState : null);
     if (isRemote && t3SyncOutcome === "managed") {
       return Boolean(servers.executor);

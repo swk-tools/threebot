@@ -1,0 +1,56 @@
+name: Extension
+
+# The My Browser extension in a real Chromium against the real gateway bridge. Its types, build and unit tests are part
+# of the gate (scripts/check.mts).
+on:
+  pull_request:
+    paths:
+      - "extensions/browser/**"
+      - "shared/browser-protocol.mts"
+      - "server/browser-bridge.mts"
+      - "scripts/build-extension.mts"
+      - ".github/workflows/extension.yml"
+  push:
+    branches: [main]
+    paths:
+      - "extensions/browser/**"
+      - "shared/browser-protocol.mts"
+      - "server/browser-bridge.mts"
+      - "scripts/build-extension.mts"
+      - ".github/workflows/extension.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    name: End to end (Chrome for Testing)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            server/package-lock.json
+      - run: npm ci --prefix web
+      - run: npm ci --prefix server
+      # A branded Chrome ignores --load-extension, so this is Chrome for Testing, at a fixed version.
+      - name: Install Chrome for Testing
+        run: |
+          # The last line is "chrome@<version> <path>".
+          CHROME="$(npx --yes @puppeteer/browsers@2.10.10 install chrome@140.0.7339.82 --path "$RUNNER_TEMP/chrome" | tail -n 1 | cut -d ' ' -f 2-)"
+          test -x "$CHROME"
+          echo "CHROME=$CHROME" >> "$GITHUB_ENV"
+      # With a window, on a virtual display: a headless browser would not show a hidden tab as hidden.
+      - run: xvfb-run -a node --test --test-timeout=300000 extensions/browser/e2e/browser.e2e.mts

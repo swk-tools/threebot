@@ -53,6 +53,13 @@ if (runs('rest')) {
   run('npm', ['run', 'typecheck'], path.join(root, 'server'));
   run('node', ['--test', TEST_TIMEOUT, ...readdirSync(path.join(root, 'server')).filter((name) => name.endsWith('.test.mts'))], path.join(root, 'server'));
 }
+if (runs('rest')) {
+  // The My Browser extension: its types (the unit and end-to-end tests too), its build and its unit tests. The
+  // end-to-end tests need a real Chromium: .github/workflows/extension.yml runs them.
+  run('node', [path.join(root, 'server', 'node_modules', 'tsrs', 'bin', 'tsrs'), '-p', 'extensions/browser/tsconfig.json']);
+  run('node', ['scripts/build-extension.mts']);
+  run('node', ['--test', TEST_TIMEOUT, ...readdirSync(path.join(root, 'extensions', 'browser', 'test')).filter((name) => name.endsWith('.test.mts')).map((name) => `extensions/browser/test/${name}`)]);
+}
 // The script tests run beside the fixture's: on Windows the installer test takes two minutes, and `rest` is the longest job.
 if (runs('fixture')) run('node', ['--test', TEST_TIMEOUT, ...['fixture', 'verify-assets', 'release-notes', 'release-files', 'install'].map((name) => `scripts/${name}.test.mts`)]);
 if (runs('rest')) {

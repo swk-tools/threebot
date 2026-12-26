@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Intruder (stands for a password manager)",
+  "version": "0.0.1",
+  "content_scripts": [{ "matches": ["http://127.0.0.1/*"], "js": ["content.js"], "run_at": "document_idle" }],
+  "web_accessible_resources": [{ "resources": ["frame.html"], "matches": ["<all_urls>"] }]
+}

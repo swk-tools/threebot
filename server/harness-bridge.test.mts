@@ -814,6 +814,8 @@ test("My Browser lives only in T3, and a Bot's tools state says whether they got
   pool = fakeMcpPool({});
   await write("p5");
   assert.equal(state(), "unsupported");
+  await write(null);
+  assert.equal(state(), "unsupported");
 
   // Turning Labs on or off rewrites every Bot, and removing a browser resyncs the ones that had it.
   pool = fakeMcpPool(settings);

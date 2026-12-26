@@ -9,8 +9,8 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import type { WebSocket } from "ws";
 import {
-  BROWSER_PROTOCOL, CLOSE, HELLO_TIMEOUT_MS, MAX_DEVICE_LEASES, MAX_FRAME_BYTES, MAX_HELLO_FRAME_BYTES, MAX_LEASE_TABS, MAX_ORIGIN_CHARS, MAX_UNAUTHENTICATED_FRAME_BYTES, RETRYABLE,
-  SOCKET_SILENCE_MS, canonicalHost, checkUrl,
+  BROWSER_PROTOCOL, CLOSE, CONFIRM_MS, HELLO_TIMEOUT_MS, MAX_DEVICE_LEASES, MAX_FRAME_BYTES, MAX_HELLO_FRAME_BYTES, MAX_LEASE_TABS, MAX_ORIGIN_CHARS, MAX_UNAUTHENTICATED_FRAME_BYTES, MAX_WAITS, RETRYABLE,
+  SOCKET_SILENCE_MS, canonicalHost, checkUrl, parseKey, toWirePolicy, unmapIpv4,
   type BrowserAction, type BrowserCommand, type BrowserErrorCode, type BrowserResult, type BrowserStatus, type ClientFrame, type LeaseControl,
   type LeaseEndReason, type LeaseSnapshot, type LeaseTab, type ServerFrame, type UrlPolicy, type WireCommand,
 } from "../shared/browser-protocol.mts";
@@ -27,11 +27,11 @@ export type PublicBrowserDevice = { id: string; label: string; createdAt: string
 export type SelfPolicy = Pick<UrlPolicy, "selfHosts" | "localNames" | "localPorts">;
 
 export type BridgeTiming = {
-  helloMs: number; silenceMs: number; sweepMs: number; commandMs: number; openMs: number; graceMs: number;
+  helloMs: number; silenceMs: number; sweepMs: number; commandMs: number; confirmMs: number; openMs: number; graceMs: number;
   leaseIdleMs: number; pairingMs: number; lastSeenMs: number; rejectWindowMs: number;
 };
 const TIMING: BridgeTiming = {
-  helloMs: HELLO_TIMEOUT_MS, silenceMs: SOCKET_SILENCE_MS, sweepMs: 5_000, commandMs: 30_000, openMs: 45_000, graceMs: 5_000,
+  helloMs: HELLO_TIMEOUT_MS, silenceMs: SOCKET_SILENCE_MS, sweepMs: 5_000, commandMs: 30_000, openMs: 45_000, confirmMs: CONFIRM_MS, graceMs: 5_000,
   leaseIdleMs: 30 * 60_000, pairingMs: 10 * 60_000, lastSeenMs: 60_000, rejectWindowMs: 60_000,
 };
 
@@ -61,11 +61,13 @@ type Lease = {
 
 type ResultFrame = Extract<ClientFrame, { type: "result" }>;
 type Outcome = { type: "result"; frame: ResultFrame } | { type: "offline" | "timeout" | "ended" };
-type Pending = { leaseId: string; opening: boolean; mutates: boolean; tabId: number | null; settle: (outcome: Outcome) => void };
+type Pending = { leaseId: string; opening: boolean; mutates: boolean; tabId: number | null; settle: (outcome: Outcome) => void; wait: () => void };
 
 type Connection = {
   ws: WebSocket; origin: string; host: string; deviceId: string | null; dead: boolean; lastHeardAt: number;
   queue: Promise<void>; helloTimer: NodeJS.Timeout | null; pending: Map<string, Pending>;
+  /** The address policy it was last sent, to send only changes. */
+  policy: string;
 };
 
 const END_REASONS: ReadonlySet<string> = new Set<LeaseEndReason>(["stopped", "group_closed", "tabs_gone", "debugger_cancelled",
@@ -73,9 +75,10 @@ const END_REASONS: ReadonlySet<string> = new Set<LeaseEndReason>(["stopped", "gr
 const ERROR_CODES: ReadonlySet<string> = new Set<BrowserErrorCode>(["labs_off", "bot_not_allowed", "no_device", "device_offline",
   "multiple_devices", "no_lease", "lease_ended", "lease_busy", "too_many_leases", "human_in_control", "stale_epoch",
   "snapshot_required", "ambiguous_outcome", "timeout", "url_blocked", "tab_not_in_lease", "stale_ref", "sensitive_field",
-  "refused_by_user", "invalid_arguments", "browser_error"]);
+  "refused_by_user", "confirmation_timeout", "tab_hidden", "obscured", "extension_iframe_blocked", "invalid_arguments", "browser_error"]);
 /** Failed while running; every other code is a rule that stopped the command (`denied` in the audit log). */
-const EXECUTION_ERRORS: ReadonlySet<BrowserErrorCode> = new Set<BrowserErrorCode>(["device_offline", "timeout", "ambiguous_outcome", "stale_ref", "browser_error"]);
+const EXECUTION_ERRORS: ReadonlySet<BrowserErrorCode> = new Set<BrowserErrorCode>(["device_offline", "timeout", "ambiguous_outcome", "stale_ref",
+  "tab_hidden", "obscured", "extension_iframe_blocked", "browser_error"]);
 
 const MESSAGES: Record<BrowserErrorCode, string> = {
   labs_off: "My Browser is turned off in Settings → Labs.",
@@ -96,7 +99,11 @@ const MESSAGES: Record<BrowserErrorCode, string> = {
   tab_not_in_lease: "That tab doesn't belong to this tab group.",
   stale_ref: "That element is gone. Take a new snapshot.",
   sensitive_field: "That field is protected.",
-  refused_by_user: "The user refused.",
+  refused_by_user: "The user refused. Nothing was done.",
+  confirmation_timeout: "The user was asked in the browser and didn't answer. Nothing was done. Tell them before you try again.",
+  tab_hidden: "That tab isn't visible: its window is minimized or covered, or another tab is in front. Ask the user to show it.",
+  obscured: "Something else on the page covers that element. Take a new snapshot.",
+  extension_iframe_blocked: "Another extension put its own content in this page, so the browser doesn't let Threebot work in it. Ask the user to do this step, or to turn that extension off for this site. You can still navigate away.",
   invalid_arguments: "The command's arguments are invalid.",
   browser_error: "The browser reported an error.",
 };
@@ -119,7 +126,7 @@ function parseSnapshot(value: unknown): LeaseSnapshot | null {
     || !Number.isSafeInteger(value.tabGroupId) || !Array.isArray(value.tabs) || value.tabs.length > MAX_LEASE_TABS) return null;
   const tabs: LeaseTab[] = [];
   for (const tab of value.tabs) {
-    if (!isRecord(tab) || !isCount(tab.tabId) || typeof tab.origin !== "string" || tab.origin.length > MAX_ORIGIN_CHARS) return null;
+    if (!isRecord(tab) || !isCount(tab.tabId) || typeof tab.origin !== "string" || tab.origin.length > MAX_ORIGIN_CHARS || /[\r\n]/.test(tab.origin)) return null;
     tabs.push({ tabId: tab.tabId, origin: tab.origin });
   }
   return { leaseId: value.leaseId, epoch: value.epoch, control: value.control, tabGroupId: value.tabGroupId as number, tabs };
@@ -141,6 +148,7 @@ function parseFrame(raw: Record<string, unknown>): ClientFrame | null {
       return lease ? { v, type: "lease.update", lease } : null;
     }
     case "lease.ended": return isText(raw.leaseId, 64) && END_REASONS.has(raw.reason as string) ? { v, type: "lease.ended", leaseId: raw.leaseId, reason: raw.reason as LeaseEndReason } : null;
+    case "waiting": return isText(raw.id, 64) ? { v, type: "waiting", id: raw.id } : null;
     case "result": {
       if (!isText(raw.id, 64)) return null;
       if (raw.ok === true) {
@@ -164,7 +172,7 @@ function parseAction(raw: unknown): BrowserAction | null {
     case "hover": return ref ? { type: raw.type, ref } : null;
     case "type": return ref && typeof raw.text === "string" && raw.text.length <= 100_000 && (raw.clear === undefined || typeof raw.clear === "boolean")
       ? { type: "type", ref, text: raw.text, ...(raw.clear === undefined ? {} : { clear: raw.clear }) } : null;
-    case "press": return isText(raw.key, 100) ? { type: "press", ...(ref ? { ref } : {}), key: raw.key } : null;
+    case "press": return isText(raw.key, 100) && parseKey(raw.key) ? { type: "press", ...(ref ? { ref } : {}), key: raw.key } : null;
     case "select": return ref && Array.isArray(raw.values) && raw.values.length <= 100 && raw.values.every((value) => typeof value === "string" && value.length <= 2000)
       ? { type: "select", ref, values: [...raw.values as string[]] } : null;
     case "scroll": {
@@ -337,7 +345,7 @@ export function createBrowserBridge(deps: {
   function accept(ws: WebSocket, peer: { origin: string; host: string }) {
     const connection: Connection = {
       ws, origin: peer.origin, host: peer.host, deviceId: null, dead: false, lastHeardAt: now(),
-      queue: Promise.resolve(), helloTimer: null, pending: new Map(),
+      queue: Promise.resolve(), helloTimer: null, pending: new Map(), policy: "",
     };
     // Full of strangers who haven't signed in: the oldest one goes, so they can't keep a paired browser out.
     const waiting = [...connections].filter((entry) => !entry.deviceId && !entry.dead);
@@ -391,6 +399,7 @@ export function createBrowserBridge(deps: {
         if (lease?.deviceId === deviceId) endLease(lease, frame.reason, false);
         return;
       }
+      case "waiting": return connection.pending.get(frame.id)?.wait();
       case "result": {
         const pending = connection.pending.get(frame.id);
         if (!pending) return; // Late: the command was already answered.
@@ -472,7 +481,8 @@ export function createBrowserBridge(deps: {
       adopt(lease, theirs);
       lease.snapped.clear();
     }
-    send(connection, { v: BROWSER_PROTOCOL, type: "welcome", leases: kept.map(([lease]) => lease.leaseId), blockedHosts: registry.blockedHosts });
+    send(connection, { v: BROWSER_PROTOCOL, type: "welcome", leases: kept.map(([lease]) => lease.leaseId) });
+    void sendPolicies();
     touch(device.id);
     onChange();
   }
@@ -518,7 +528,7 @@ export function createBrowserBridge(deps: {
 
   // ---------- commands ----------
 
-  function exchange(connection: Connection, pending: Omit<Pending, "settle">, frame: (id: string) => ServerFrame, deadlineMs: number): Promise<Outcome> {
+  function exchange(connection: Connection, pending: Omit<Pending, "settle" | "wait">, frame: (id: string) => ServerFrame, deadlineMs: number): Promise<Outcome> {
     const id = randomUUID();
     return new Promise((resolve) => {
       const settle = (outcome: Outcome) => {
@@ -526,8 +536,15 @@ export function createBrowserBridge(deps: {
         clearTimeout(timer);
         resolve(outcome);
       };
-      const timer = setTimeout(() => settle({ type: "timeout" }), deadlineMs + timing.graceMs);
-      connection.pending.set(id, { ...pending, settle });
+      const arm = (ms: number) => setTimeout(() => settle({ type: "timeout" }), ms);
+      let timer = arm(deadlineMs + timing.graceMs);
+      let waits = 0;
+      const wait = () => {
+        if (++waits > MAX_WAITS) return;
+        clearTimeout(timer);
+        timer = arm(timing.confirmMs + deadlineMs + timing.graceMs);
+      };
+      connection.pending.set(id, { ...pending, settle, wait });
       send(connection, frame(id));
     });
   }
@@ -553,6 +570,23 @@ export function createBrowserBridge(deps: {
     };
   }
 
+  /** Ahead of any command, so the extension checks addresses with what the gateway just used. */
+  function sendPolicy(connection: Connection, policy: UrlPolicy) {
+    const wire = toWirePolicy(policy);
+    const key = JSON.stringify(wire);
+    if (connection.policy === key) return;
+    connection.policy = key;
+    send(connection, { v: BROWSER_PROTOCOL, type: "policy", policy: wire });
+  }
+
+  async function sendPolicies() {
+    try {
+      const policyFor = await policyNow();
+      const registry = load();
+      if (registry) for (const connection of online.values()) sendPolicy(connection, policyFor(registry.blockedHosts));
+    } catch (error) { console.error("my browser: sending the address policy failed", (error as Error).message); }
+  }
+
   /** The lease, only for the Bot that owns it: anyone else gets the answer for one that doesn't exist. */
   function ownLease(bot: BrowserBotRef, leaseId: string): Lease | Failure {
     const owns = (entry: BrowserBotRef) => entry.slug === bot.slug && entry.instance === bot.instance;
@@ -574,7 +608,8 @@ export function createBrowserBridge(deps: {
     if (usable.length > 1) return deny("multiple_devices", { devices: usable.map(({ id, label }) => ({ id, label })) });
     const device = usable[0]!;
     note.device = device.id;
-    const verdict = checkUrl(command.url, policyFor(registry.blockedHosts));
+    const allowedNow = policyFor(registry.blockedHosts);
+    const verdict = checkUrl(command.url, allowedNow);
     if (!verdict.ok) return deny("url_blocked");
     const connection = online.get(device.id);
     if (!connection) return deny("device_offline");
@@ -590,8 +625,9 @@ export function createBrowserBridge(deps: {
     leases.set(leaseId, lease);
     note.lease = leaseId;
     const url = new URL(command.url).href;
+    sendPolicy(connection, allowedNow);
     const outcome = await exchange(connection, { leaseId, opening: true, mutates: true, tabId: null },
-      (id) => ({ v: BROWSER_PROTOCOL, type: "lease.open", id, leaseId, bot: { slug: bot.slug, name: bot.name }, url, deadlineMs: timing.openMs }), timing.openMs);
+      (id) => ({ v: BROWSER_PROTOCOL, type: "lease.open", id, leaseId, bot: { slug: bot.slug, instance: bot.instance, name: bot.name }, url, deadlineMs: timing.openMs }), timing.openMs);
     const on = await labOn();
     lease.busy = false;
     const giveUp = (result: Failure, reason: LeaseEndReason = "open_failed") => {
@@ -615,10 +651,12 @@ export function createBrowserBridge(deps: {
     // A redirect may have landed somewhere the address asked for didn't.
     const policy = policyFor(load()?.blockedHosts ?? registry.blockedHosts);
     const live = lease.tabs.find((tab) => tab.tabId === captured.tabId)!;
-    if (![captured, live].every((tab) => checkUrl(tab.origin, policy).ok)) return giveUp(deny("url_blocked"));
+    const capturedVerdict = checkUrl(captured.origin, policy);
+    const liveVerdict = checkUrl(live.origin, policy);
+    if (!capturedVerdict.ok || !liveVerdict.ok) return giveUp(deny("url_blocked"));
     // Read before a change of hands: the group stands, the data doesn't.
     const stale = outcome.frame.lease.epoch !== lease.epoch || lease.firstEpoch !== lease.epoch;
-    return { ok: true, lease: leaseId, tab: captured.tabId, origin: captured.origin, ...(stale ? {} : { data: outcome.frame.data }) };
+    return { ok: true, lease: leaseId, tab: captured.tabId, origin: capturedVerdict.origin, ...(stale ? {} : { data: outcome.frame.data }) };
   }
 
   async function onLease(bot: BrowserBotRef, command: BrowserCommand & { lease: string }, note: Audit): Promise<BrowserResult> {
@@ -671,6 +709,7 @@ export function createBrowserBridge(deps: {
     const before = new Set(lease.tabs.map((tab) => tab.tabId));
     lease.busy = true;
     lease.lastActivityAt = now();
+    sendPolicy(connection, policy);
     const outcome = await exchange(connection, { leaseId: lease.leaseId, opening: false, mutates, tabId },
       (id) => ({ v: BROWSER_PROTOCOL, type: "cmd", id, leaseId: lease.leaseId, epoch, command: wire, deadlineMs: timing.commandMs }), timing.commandMs);
     const on = await labOn();
@@ -698,15 +737,17 @@ export function createBrowserBridge(deps: {
     const captured = answered.tabs.find((entry) => (wire.op === "openTab" ? !before.has(entry.tabId) : entry.tabId === tabId));
     const live = captured && lease.tabs.find((entry) => entry.tabId === captured.tabId);
     const policyThen = policyFor(load()?.blockedHosts ?? registry.blockedHosts);
-    if ([captured, live].some((tab) => tab && !checkUrl(tab.origin, policyThen).ok)) return discard("url_blocked");
+    const capturedVerdict = captured ? checkUrl(captured.origin, policyThen) : null;
+    const liveVerdict = live ? checkUrl(live.origin, policyThen) : null;
+    if ((capturedVerdict && !capturedVerdict.ok) || (liveVerdict && !liveVerdict.ok)) return discard("url_blocked");
     // An action may close its own tab; anything else must still have the one it read.
     if (!captured || !live) {
       if (wire.op !== "act") return discard("tab_not_in_lease");
-      return { ok: true, lease: lease.leaseId, tab: tabId, origin: captured?.origin ?? null };
+      return { ok: true, lease: lease.leaseId, tab: tabId, origin: capturedVerdict?.ok ? capturedVerdict.origin : null };
     }
     // A reconnect while this answer was being checked asks for a new look.
     if (wire.op === "snapshot" && online.get(lease.deviceId) === connection) lease.snapped.add(captured.tabId);
-    return { ok: true, lease: lease.leaseId, tab: captured.tabId, origin: captured.origin, data: outcome.frame.data };
+    return { ok: true, lease: lease.leaseId, tab: captured.tabId, origin: capturedVerdict!.origin, data: outcome.frame.data };
   }
 
   async function run(bot: BrowserBotRef, input: BrowserCommand): Promise<BrowserResult> {
@@ -758,7 +799,10 @@ export function createBrowserBridge(deps: {
       groups: [...leases.values()]
         .filter((lease) => ids.has(lease.deviceId) && lease.bot.slug === bot.slug && lease.bot.instance === bot.instance && !expire(lease))
         .map((lease) => ({ lease: lease.leaseId, device: lease.deviceId, control: lease.control,
-          tabs: lease.tabs.map((tab) => ({ tab: tab.tabId, origin: checkUrl(tab.origin, policy).ok ? tab.origin : null })) })),
+          tabs: lease.tabs.map((tab) => {
+            const verdict = checkUrl(tab.origin, policy);
+            return { tab: tab.tabId, origin: verdict.ok ? verdict.origin : null };
+          }) })),
     };
   }
 
@@ -836,15 +880,17 @@ export function createBrowserBridge(deps: {
       // A name already covers its subdomains; a wildcard would be stored and never match.
       if (String(host).includes("*")) throw failure(400, "Give site names without *: a name already includes its subdomains.");
       const url = URL.parse(`http://${String(host).trim()}`);
-      const name = url && url.pathname === "/" && !url.username && !url.search && !url.port ? canonicalHost(url.hostname) : "";
-      // `.bank.com` or `a.com,b.com` would be stored, shown as blocked and never match.
-      if (!isIP(name) && !/^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(name)) throw failure(400, "Give site names such as example.com.");
+      const rawName = url && url.pathname === "/" && !url.username && !url.search && !url.port ? canonicalHost(url.hostname) : "";
+      const name = isIP(rawName) ? unmapIpv4(rawName) : rawName;
+      // `.bank.com`, `-bank.com` or `a.com,b.com` would be stored, shown as blocked and never match.
+      if (!isIP(name) && !/^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*$/.test(name)) throw failure(400, "Give site names such as example.com.");
       return name;
     });
     await mutate((registry) => {
       registry.blockedHosts = [...new Set(clean)];
       return true;
     });
+    await sendPolicies();
     recordAudit({ action: "browser.blocked_hosts", details: { count: new Set(clean).size } });
     onChange();
   }

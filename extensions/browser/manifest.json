@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Threebot: My Browser",
+  "description": "Lets the Bots you choose work in this browser, in their own tab groups, while you watch.",
+  "version": "0.0.1",
+  "version_name": "0.0.1-dev",
+  "minimum_chrome_version": "126",
+  "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; connect-src wss: ws://127.0.0.1:* ws://localhost:*"
+  },
+  "background": { "service_worker": "sw.js", "type": "module" },
+  "action": { "default_title": "Threebot: My Browser" },
+  "commands": { "stop-all": { "suggested_key": { "default": "Alt+Shift+X" }, "description": "Stop all Bots" } }
+}

@@ -18,6 +18,10 @@ export const MAX_DEVICE_LEASES = 10;
 /** The extension never reports more tabs in a lease, nor a longer origin: the gateway refuses the frame. */
 export const MAX_LEASE_TABS = 20;
 export const MAX_ORIGIN_CHARS = 512;
+/** How long a person has to answer a question in the extension. Unanswered means no. */
+export const CONFIRM_MS = 45_000;
+/** How many times one command may ask for that time (the action, then a dialog the page opens). */
+export const MAX_WAITS = 3;
 
 export const CLOSE = {
   SHUTDOWN: 1001,
@@ -81,6 +85,8 @@ export type ClientFrame = { v: typeof BROWSER_PROTOCOL } & (
   | { type: "ping" }
   | { type: "lease.update"; lease: LeaseSnapshot }
   | { type: "lease.ended"; leaseId: string; reason: LeaseEndReason }
+  /** Command `id` is waiting for the person at the browser: its clock starts again with CONFIRM_MS more. */
+  | { type: "waiting"; id: string }
   | { type: "result"; id: string; ok: true; lease: LeaseSnapshot; data?: unknown }
   | { type: "result"; id: string; ok: false; error: { code: BrowserErrorCode; message: string } }
 );
@@ -88,10 +94,12 @@ export type ClientFrame = { v: typeof BROWSER_PROTOCOL } & (
 export type ServerFrame = { v: typeof BROWSER_PROTOCOL } & (
   | { type: "paired"; deviceId: string; token: string }
   /** `leases`: the ids the gateway still honours. The extension ends every other lease it holds. */
-  | { type: "welcome"; leases: string[]; blockedHosts: string[] }
+  | { type: "welcome"; leases: string[] }
+  /** Sent after `welcome`, when it changes and always ahead of the command it applies to. The extension runs nothing before the first one. */
+  | { type: "policy"; policy: WirePolicy }
   | { type: "pong" }
   /** Creates the tab group. The gateway picks `leaseId`, so a lost answer can still be closed by id. */
-  | { type: "lease.open"; id: string; leaseId: string; bot: { slug: string; name: string }; url: string; deadlineMs: number }
+  | { type: "lease.open"; id: string; leaseId: string; bot: { slug: string; instance: string; name: string }; url: string; deadlineMs: number }
   /** Terminal and idempotent, whatever the epoch. */
   | { type: "lease.close"; leaseId: string; reason: LeaseEndReason }
   | { type: "cmd"; id: string; leaseId: string; epoch: number; command: WireCommand; deadlineMs: number }
@@ -101,7 +109,8 @@ export type BrowserErrorCode =
   | "labs_off" | "bot_not_allowed" | "no_device" | "device_offline" | "multiple_devices"
   | "no_lease" | "lease_ended" | "lease_busy" | "too_many_leases" | "human_in_control" | "stale_epoch"
   | "snapshot_required" | "ambiguous_outcome" | "timeout"
-  | "url_blocked" | "tab_not_in_lease" | "stale_ref" | "sensitive_field" | "refused_by_user"
+  | "url_blocked" | "tab_not_in_lease" | "stale_ref" | "sensitive_field" | "refused_by_user" | "confirmation_timeout"
+  | "tab_hidden" | "obscured" | "extension_iframe_blocked"
   | "invalid_arguments" | "browser_error";
 
 /** Safe to send again as is. `ambiguous_outcome` never is: the action may have happened. */
@@ -138,13 +147,24 @@ export type UrlPolicy = {
 };
 export type UrlVerdict = { ok: true; origin: string; host: string } | { ok: false; reason: "invalid" | "scheme" | "credentials" | "self" | "blocked_host" };
 
+/** `UrlPolicy` as it crosses the wire. */
+export type WirePolicy = { blockedHosts: string[]; selfHosts: string[]; localNames: string[]; localPorts: number[] };
+
+export const toWirePolicy = (policy: UrlPolicy): WirePolicy => ({
+  blockedHosts: [...policy.blockedHosts], selfHosts: [...policy.selfHosts].sort(),
+  localNames: [...policy.localNames].sort(), localPorts: [...policy.localPorts].sort((a, b) => a - b),
+});
+export const fromWirePolicy = (wire: WirePolicy): UrlPolicy => ({
+  blockedHosts: wire.blockedHosts, selfHosts: new Set(wire.selfHosts), localNames: new Set(wire.localNames), localPorts: new Set(wire.localPorts),
+});
+
 /** Lower case, no brackets and no trailing dot: `Bank.com.` and `bank.com` are the same site. */
 export function canonicalHost(hostname: string): string {
   return hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.+$/, "");
 }
 
 /** An IPv4-mapped address (`::ffff:c0a8:109`) is the same machine as `192.168.1.9`. */
-function unmapIpv4(host: string): string {
+export function unmapIpv4(host: string): string {
   const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
   if (!mapped) return host;
   const high = parseInt(mapped[1]!, 16), low = parseInt(mapped[2]!, 16);
@@ -170,7 +190,7 @@ export function checkUrl(raw: unknown, policy: UrlPolicy): UrlVerdict {
   if (policy.selfHosts.has(withPort) || policy.selfHosts.has(url.port ? `${address}:${url.port}` : address)) return { ok: false, reason: "self" };
   if ((isLoopbackName(address) || policy.localNames.has(address)) && policy.localPorts.has(port)) return { ok: false, reason: "self" };
   for (const entry of policy.blockedHosts) {
-    const blocked = canonicalHost(entry);
+    const blocked = unmapIpv4(canonicalHost(entry));
     if (blocked && (address === blocked || host === blocked || host.endsWith(`.${blocked}`))) return { ok: false, reason: "blocked_host" };
   }
   return { ok: true, origin: url.origin, host };
@@ -178,4 +198,30 @@ export function checkUrl(raw: unknown, policy: UrlPolicy): UrlVerdict {
 
 export function isExtensionOrigin(origin: unknown): origin is string {
   return typeof origin === "string" && /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
+}
+
+// ---------- keys (pure) ----------
+
+export type KeyModifier = "Control" | "Alt" | "Shift" | "Meta" | "ControlOrMeta";
+export type KeyPress = { key: string; modifiers: KeyModifier[] };
+
+const NAMED_KEYS: ReadonlySet<string> = new Set(["Enter", "Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown",
+  "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+const KEY_MODIFIERS: ReadonlySet<string> = new Set<KeyModifier>(["Control", "Alt", "Shift", "Meta", "ControlOrMeta"]);
+
+/**
+ * `Enter`, `a`, `Control+a`, `Shift+Tab`: any modifiers, each once, then one named key or one character. Null for anything
+ * else, and for copy, cut and paste: the clipboard is the user's, and pasting it into a page would let the Bot read it.
+ */
+export function parseKey(raw: unknown): KeyPress | null {
+  if (typeof raw !== "string" || !raw) return null;
+  // The key itself may be "+".
+  const cut = raw.length < 2 ? -1 : raw.lastIndexOf("+", raw.length - 2);
+  const key = raw.slice(cut + 1);
+  const modifiers = cut < 0 ? [] : raw.slice(0, cut).split("+");
+  if (!modifiers.every((name) => KEY_MODIFIERS.has(name)) || new Set(modifiers).size !== modifiers.length) return null;
+  if (!NAMED_KEYS.has(key) && ([...key].length !== 1 || /[\p{Cc}\p{Cf}]/u.test(key))) return null;
+  const command = modifiers.some((name) => name === "Control" || name === "Meta" || name === "ControlOrMeta");
+  if (command && /^[cxv]$/i.test(key)) return null;
+  return { key: key === " " ? "Space" : key, modifiers: modifiers as KeyModifier[] };
 }

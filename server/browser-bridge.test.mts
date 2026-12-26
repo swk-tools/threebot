@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { WebSocket } from "ws";
-import { BROWSER_WS_PATH, checkUrl, isExtensionOrigin, type BrowserCommand, type BrowserResult, type LeaseSnapshot, type UrlPolicy } from "../shared/browser-protocol.mts";
+import { BROWSER_WS_PATH, checkUrl, fromWirePolicy, isExtensionOrigin, parseKey, type BrowserCommand, type BrowserResult, type LeaseSnapshot, type UrlPolicy } from "../shared/browser-protocol.mts";
 import { browserToolsAllowed, createBrowserBridge, createSelfPolicy, type BridgeTiming, type BrowserBotRef } from "./browser-bridge.mts";
 import type { AuditInput } from "./db.mts";
 import { withFileLock } from "./file-lock.mts";
@@ -497,12 +497,15 @@ test("24: Tailscale's name stays protected while its CLI answers nothing", async
 test("24: the Bot can't open a blocked or own address, and a tab that navigates there stops being readable", async (t) => {
   const ctx = await setup(t);
   const device = await ctx.browser();
-  await ctx.bridge.setBlockedHosts(["Bank.example.", "bücher.de"]);
+  await ctx.bridge.setBlockedHosts(["Bank.example.", "bücher.de", "[::ffff:192.168.1.9]"]);
   // The address the extension came in by is Threebot too.
-  for (const url of ["https://bank.example", "https://xn--bcher-kva.de", "https://bots.example.com", `http://localhost:3780`, `http://127.0.0.1:${ctx.port}`, "file:///etc/passwd"]) {
+  for (const url of ["https://bank.example", "https://xn--bcher-kva.de", "http://192.168.1.9", "http://[::ffff:192.168.1.9]", "https://bots.example.com", `http://localhost:3780`, `http://127.0.0.1:${ctx.port}`, "file:///etc/passwd"]) {
     assert.equal(code(await ctx.bridge.run(ADA, { op: "open", url })), "url_blocked", url);
   }
-  await assert.rejects(ctx.bridge.setBlockedHosts(["a.com/path"]), (error: { status?: number }) => error.status === 400);
+  for (const bad of ["a.com/path", "-bank.com", "bank-.com"]) {
+    await assert.rejects(ctx.bridge.setBlockedHosts([bad]), (error: { status?: number }) => error.status === 400, bad);
+  }
+  assert.equal(checkUrl("http://192.168.1.9", { ...policy, blockedHosts: ["::ffff:c0a8:109"] }).ok, false);
   const lease = await ctx.open(device.extension);
   assert.equal(code(await ctx.bridge.run(ADA, { op: "act", lease, action: { type: "navigate", url: "https://bank.example" } })), "url_blocked");
   // Redirected mid-command: the data is dropped.
@@ -987,4 +990,93 @@ test("settings that can't be read are not Labs off", async () => {
   assert.equal(await browserToolsAllowed(read(false), () => true), false);
   assert.equal(await browserToolsAllowed(read(true), () => true), true);
   assert.equal(await browserToolsAllowed(read(true), () => null), null);
+});
+
+test("the address policy reaches the browser after welcome, on a change and ahead of the command (ARGUS-12)", async (t) => {
+  const ctx = await setup(t);
+  const { extension } = await ctx.browser();
+  const first = await extension.next("policy");
+  assert.equal(checkUrl("https://bots.example.com/", fromWirePolicy(first.policy)).ok, false);
+  await ctx.bridge.setBlockedHosts(["bank.example"]);
+  const second = await extension.next("policy");
+  assert.equal(checkUrl("https://my.bank.example/", fromWirePolicy(second.policy)).ok, false);
+  await ctx.open(extension);
+  await extension.settled();
+  assert.equal(extension.frames.filter((frame) => frame.type === "policy").length, 0, "unchanged: not sent again");
+});
+
+test("a command waiting for the person gets more time, a bounded number of times, and its Bot's instance travels", async (t) => {
+  const ctx = await setup(t, { timing: { openMs: 100, graceMs: 50, confirmMs: 400 } });
+  const { extension } = await ctx.browser();
+  const running = ctx.bridge.run(ADA, { op: "open", url: "https://site.example/" });
+  const command = await extension.next("lease.open");
+  assert.deepEqual(command.bot, ADA);
+  extension.send({ type: "waiting", id: command.id });
+  await sleep(300);
+  extension.answer(command, snapshotOf(command.leaseId));
+  assert.equal(code(await running), "ok");
+  const again = ctx.bridge.run(ADA, { op: "open", url: "https://site.example/" });
+  const second = await extension.next("lease.open");
+  const started = Date.now();
+  const nag = setInterval(() => extension.send({ type: "waiting", id: second.id }), 50);
+  assert.equal(code(await again), "timeout");
+  clearInterval(nag);
+  assert.ok(Date.now() - started < 1_500, "it can't be held for ever");
+});
+
+test("a refusal and an unanswered question are not retryable and count as denied; a hidden tab is an error", async (t) => {
+  const ctx = await setup(t);
+  const { extension } = await ctx.browser();
+  const lease = await ctx.open(extension);
+  for (const [error, status] of [["refused_by_user", "denied"], ["confirmation_timeout", "denied"], ["tab_hidden", "error"], ["obscured", "error"], ["extension_iframe_blocked", "error"]] as const) {
+    const running = ctx.bridge.run(ADA, snap(lease));
+    extension.send({ type: "result", id: (await extension.next("cmd")).id, ok: false, error: { code: error, message: "" } });
+    const result = await running;
+    assert.equal(code(result), error);
+    assert.equal(!result.ok && result.error.retryable, false);
+    assert.equal(ctx.audit.at(-1)?.status, status);
+  }
+});
+
+test("keys: named, one character and modifiers; never the clipboard", () => {
+  for (const key of ["Enter", "Space", " ", "a", "ñ", "+", "Control++", "Shift+Tab", "ControlOrMeta+a", "Control+Shift+ArrowLeft", "Control+Enter"]) assert.ok(parseKey(key), key);
+  for (const key of ["", "enter", "F5", "ab", "Ctrl+a", "Control+", "Control+Control+a", "Control+c", "Meta+V", "ControlOrMeta+x", "Control+Shift+v", "Shift+Insert", "\n", null]) assert.equal(parseKey(key), null, String(key));
+});
+
+/** Contract for the extension: a tab leaves its old group in one message before it appears in the new one. */
+function updates(before: LeaseSnapshot[], after: LeaseSnapshot[]): LeaseSnapshot[] {
+  const out: LeaseSnapshot[] = [];
+  const ids = (lease?: LeaseSnapshot) => new Set(lease?.tabs.map((tab) => tab.tabId));
+  const same = (a: LeaseSnapshot | undefined, b: LeaseSnapshot) => JSON.stringify(a) === JSON.stringify(b);
+  const sent = new Map(before.map((lease) => [lease.leaseId, lease]));
+  for (const lease of after) {
+    const had = ids(sent.get(lease.leaseId)), has = ids(lease);
+    if (![...had].some((id) => !has.has(id))) continue;
+    const kept = { ...lease, tabs: lease.tabs.filter((tab) => had.has(tab.tabId)) };
+    out.push(kept);
+    sent.set(lease.leaseId, kept);
+  }
+  for (const lease of after) if (!same(sent.get(lease.leaseId), lease)) out.push(lease);
+  return out;
+}
+
+test("tabs moved or swapped between groups online are never left without a group (ARGUS-17)", async (t) => {
+  const ctx = await setup(t);
+  const { extension } = await ctx.browser();
+  const tab = (tabId: number) => ({ tabId, origin: "https://site.example" });
+  const a = await ctx.open(extension, ADA, [tab(1), tab(2)]);
+  const b = await ctx.open(extension, ADA, [tab(3)]);
+  const world = (one: number[], two: number[]) => [snapshotOf(a, { tabs: one.map(tab) }), snapshotOf(b, { tabs: two.map(tab) })];
+  const seen = async () => {
+    await extension.settled();
+    const status = await ctx.bridge.status(ADA);
+    assert.ok(status.ok);
+    return [a, b].map((id) => status.groups.find((group) => group.lease === id)!.tabs.map((entry) => entry.tab).sort());
+  };
+  let now = world([1, 2], [3]);
+  for (const next of [world([1], [2, 3]), world([1, 3], [2]), world([2], [1, 3]), world([1, 2, 3], [])]) {
+    for (const lease of updates(now, next)) extension.send({ type: "lease.update", lease });
+    assert.deepEqual(await seen(), next.map((lease) => lease.tabs.map((entry) => entry.tabId).sort()));
+    now = next;
+  }
 });
