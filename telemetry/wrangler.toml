@@ -1,9 +1,12 @@
-# Deployed at https://stats.swk.tools (account of the Threebot maintainer). See README.md.
+# Deployed at https://stats.swk.tools and https://events.swk.tools (account of the Threebot maintainer). See README.md.
 name = "threebot-telemetry"
 main = "src/index.ts"
 compatibility_date = "2026-10-01"
 workers_dev = false
-routes = [{ pattern = "stats.swk.tools", custom_domain = true }]
+routes = [
+  { pattern = "stats.swk.tools", custom_domain = true },
+  { pattern = "events.swk.tools", custom_domain = true },
+]
 
 # Daily retention: drop pings and token rows older than 400 days.
 [triggers]
@@ -17,5 +20,11 @@ enabled = false
 binding = "DB"
 database_name = "threebot-telemetry"
 database_id = "479f90a7-251a-4719-8808-35d603863abe"
+
+# The threebot.dev visit counts (events.swk.tools) stay in their own database.
+[[d1_databases]]
+binding = "COUNTS"
+database_name = "threebot-site-counts"
+database_id = "4018fcbc-55da-4846-bf3f-898770f6adb3"
 
 # STATS_TOKEN (for GET /v1/stats) is a secret: `npx wrangler secret put STATS_TOKEN`.

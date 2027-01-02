@@ -14,9 +14,9 @@ const ping = (extra: Record<string, unknown> = {}) => ({
 });
 
 /** D1 over node:sqlite, running the real schema.sql. */
-function fakeD1(): D1Database & { sqlite: DatabaseSync } {
+function fakeD1(schema = "schema.sql"): D1Database & { sqlite: DatabaseSync } {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL(`../${schema}`, import.meta.url), "utf8"));
   const statement = (query: string, values: unknown[] = []): D1PreparedStatement => ({
     bind: (...next) => statement(query, next),
     run: async (): Promise<D1Result> => ({ results: [], meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } }),
@@ -267,4 +267,56 @@ test("GET /v1/public leaves out days with fewer installs than the threshold", as
   const old = fakeD1();
   await seed(old, "2026-08-01", 3, () => ({}));
   assert.deepEqual((await publicStats(old, "2026-12-03")).days, []);
+});
+
+const visit = { event: "view", page: "home", source: "direct" };
+const count = (body: unknown = visit, headers: Record<string, string> = {}, url = "https://events.swk.tools/v1/count") => {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  return new Request(url, { method: "POST", headers: { origin: "https://threebot.dev", "content-type": "text/plain", "content-length": String(text.length), ...headers }, body: text });
+};
+
+test("events.swk.tools adds each visit to a daily total in its own database", async () => {
+  const env = { DB: fakeD1(), COUNTS: fakeD1("site-counts.sql") };
+  for (const body of [visit, visit, { ...visit, event: "github" }]) {
+    const response = await worker.fetch(count(body, { "cf-connecting-ip": "203.0.113.9", "user-agent": "secret-agent" }), env);
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("access-control-allow-origin"), "https://threebot.dev");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  }
+  const day = env.COUNTS.sqlite.prepare("SELECT date('now') AS day").get()!.day;
+  assert.deepEqual(env.COUNTS.sqlite.prepare("SELECT * FROM counts ORDER BY event").all().map((r) => ({ ...r })),
+    [{ day, ...visit, event: "github", n: 1 }, { day, ...visit, n: 2 }]);
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM pings").get()!.n, 0);
+});
+
+test("events.swk.tools refuses anything but a listed count from threebot.dev, and honours opt-outs", async () => {
+  const env = { DB: fakeD1(), COUNTS: fakeD1("site-counts.sql") };
+  const cases: [string, number, Request][] = [
+    ["Do Not Track", 204, count(visit, { dnt: "1" })], ["Global Privacy Control", 204, count(visit, { "sec-gpc": "1" })],
+    ["another site", 403, count(visit, { origin: "https://example.com" })], ["JSON type", 415, count(visit, { "content-type": "application/json" })],
+    ["too long", 413, count(visit, { "content-length": "161" })], ["not JSON", 400, count("{")], ["null", 400, count("null")],
+    ["unlisted page", 400, count({ ...visit, page: "/docs/secret" })], ["extra field", 400, count({ ...visit, id: "x" })], ["missing field", 400, count({ event: "view", page: "home" })],
+    ["a query", 404, count(visit, {}, "https://events.swk.tools/v1/count?x=1")], ["GET", 404, new Request("https://events.swk.tools/v1/count")],
+  ];
+  for (const [label, status, request] of cases) assert.equal((await worker.fetch(request, env)).status, status, label);
+  assert.equal(env.COUNTS.sqlite.prepare("SELECT COUNT(*) AS n FROM counts").get()!.n, 0);
+  assert.equal((await worker.fetch(new Request("https://events.swk.tools/health"), env)).status, 204);
+  assert.equal((await worker.fetch(count(), { DB: env.DB })).status, 503, "no database for the counts");
+});
+
+test("each hostname answers only its own paths", async () => {
+  const env = { DB: fakeD1(), COUNTS: fakeD1("site-counts.sql"), STATS_TOKEN: "dashboard-secret" };
+  const events = (path: string, init?: RequestInit) => worker.fetch(new Request(`https://events.swk.tools${path}`, init), env);
+  assert.equal((await events("/v1/ping", { method: "POST", body: JSON.stringify(ping()) })).status, 404);
+  assert.equal((await events("/v1/public")).status, 404);
+  assert.equal((await events("/v1/stats", { headers: { authorization: "Bearer dashboard-secret" } })).status, 404);
+  assert.equal((await worker.fetch(count(visit, {}, "https://stats.swk.tools/v1/count"), env)).status, 404);
+  assert.equal((await worker.fetch(new Request("https://stats.swk.tools/health"), env)).status, 404);
+  for (const [db, table] of [[env.DB, "pings"], [env.COUNTS, "counts"]] as const) assert.equal(db.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, 0);
+});
+
+test("the deployed entry point exports nothing but the Worker", async () => {
+  const entry = await import("../src/index.ts");
+  assert.deepEqual(Object.keys(entry), ["default"]);
+  assert.equal(entry.default, worker);
 });

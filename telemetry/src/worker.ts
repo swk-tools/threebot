@@ -1,16 +1,19 @@
-// Threebot usage-stats collector: a Cloudflare Worker with one D1 database.
+// Threebot usage-stats collector: a Cloudflare Worker for stats.swk.tools and events.swk.tools, with a separate
+// D1 database for each. Requests to events.swk.tools (the threebot.dev visit counter) go to site-counts.ts and
+// never touch the pings below; requests to any other host never touch the visit counts.
 // POST /v1/ping  stores one validated ping per install ID per UTC day (later ones get 429). No IPs,
 //                headers or user agents are read or stored.
 // GET  /v1/stats dashboard numbers, only with `Authorization: Bearer <STATS_TOKEN>`.
 // GET  /v1/public the public aggregate behind threebot.dev/stats/: daily sums per AI lab and monthly
 //                platform shares. No install IDs, install counts, model names or versions.
 import { MAX_BODY_BYTES, validatePing, type Ping } from "./schema.ts";
+import { COUNTS_HOST, countVisit } from "./site-counts.ts";
 
 // The few D1 calls used here (see @cloudflare/workers-types for the full API).
 export interface D1Result<T = Record<string, unknown>> { results: T[]; meta: { changes?: number } }
 export interface D1PreparedStatement { bind(...values: unknown[]): D1PreparedStatement; run(): Promise<D1Result>; all<T = Record<string, unknown>>(): Promise<D1Result<T>> }
 export interface D1Database { prepare(query: string): D1PreparedStatement; batch(statements: D1PreparedStatement[]): Promise<D1Result[]> }
-export interface Env { DB: D1Database; STATS_TOKEN?: string }
+export interface Env { DB: D1Database; COUNTS?: D1Database; STATS_TOKEN?: string }
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 export const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -196,6 +199,7 @@ const PUBLIC_HEADERS = { "cache-control": "public, max-age=900", "access-control
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.hostname === COUNTS_HOST) return countVisit(request, env.COUNTS);
     if (url.pathname === "/v1/ping") {
       if (request.method !== "POST") return json(405, { error: "use POST" });
       let body: unknown;
