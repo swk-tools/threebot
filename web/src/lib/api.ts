@@ -4,7 +4,8 @@ import type { AdoptableProject, Bot, GithubFeedbackMode, Machine, ModelSelection
 import type { FeedbackClientContext, FeedbackRuntimeContext } from "../../../shared/feedback-context.mts";
 import { isPeerDiagnostic } from "../../../shared/peer-diagnostics.mts";
 
-type Session = { authenticated: boolean; passwordRequired: boolean; accessLogin: boolean };
+type Session = { authenticated: boolean; passwordRequired: boolean; accessLogin: boolean; device: "valid" | "invalid" | "absent" };
+export type PairedBrowser = { id: string; label: string; extensionOrigin: string; createdAt: string; lastUsedAt: string | null };
 type ClusterPrimaryAddress = { primaryUrl?: string | null; primaryUrlAccess?: "private" | "public" | "unverified" | null };
 
 async function session(): Promise<Session> {
@@ -13,13 +14,14 @@ async function session(): Promise<Session> {
   try {
     const response = await fetch("/api/session", { signal: controller.signal, redirect: "manual", cache: "no-store" });
     // Cloudflare Access answers an ended session with a redirect to its login host.
-    if (response.type === "opaqueredirect") return { authenticated: false, passwordRequired: false, accessLogin: true };
+    if (response.type === "opaqueredirect") return { authenticated: false, passwordRequired: false, accessLogin: true, device: "absent" as const };
     if (!response.ok || response.redirected || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") throw new Error("Couldn't verify your session.");
     const value: unknown = await response.json();
     if (!value || typeof value !== "object" || !("authenticated" in value) || typeof value.authenticated !== "boolean"
       || !("passwordRequired" in value) || typeof value.passwordRequired !== "boolean"
       || !("accessLogin" in value) || typeof value.accessLogin !== "boolean") throw new Error("Couldn't verify your session.");
-    return { authenticated: value.authenticated, passwordRequired: value.passwordRequired, accessLogin: value.accessLogin };
+    const device = "device" in value && (value.device === "valid" || value.device === "invalid" || value.device === "absent") ? value.device : "absent";
+    return { authenticated: value.authenticated, passwordRequired: value.passwordRequired, accessLogin: value.accessLogin, device };
   } finally {
     clearTimeout(timer);
   }
@@ -286,6 +288,8 @@ export const api = {
   dismissUpdateNotice: (at: string) => req<unknown>(`/api/system/update-notice?at=${encodeURIComponent(at)}`, { method: "DELETE" }),
   startUpdate: () => req<{ started: boolean; version: string; method?: "runtime" | "windows-installer"; message?: string }>("/api/system/update", { method: "POST", body: "{}" }),
   health: () => req<{ ok: boolean; version: string }>("/api/health"),
+  browserDevices: () => req<{ devices: PairedBrowser[] }>("/api/browser-devices"),
+  revokeBrowserDevice: (id: string) => req<{ ok: boolean }>(`/api/browser-devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
   access: () => req<AccessState>("/api/access"),
   setPassword: (password: string | null) => req<AccessState>("/api/access/password", { method: "PUT", body: JSON.stringify({ password }) }),
   tailscale: (on: boolean) => req<AccessState>("/api/access/tailscale", { method: "POST", body: JSON.stringify({ on }) }),

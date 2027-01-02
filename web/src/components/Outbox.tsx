@@ -3,6 +3,7 @@ import { Clock3, TriangleAlert } from "lucide-react";
 import { useT } from "../i18n";
 import { discardOutboxMessage, outboxSnapshot, subscribeOutbox } from "../lib/outbox";
 import { parseReply } from "../lib/reply";
+import { stripShareReference } from "../lib/browserEmbed";
 import { flushPendingOutbox, threadOffline, toast } from "../store";
 
 /** The queue stays with the conversation, including after reload and across tabs. */
@@ -23,7 +24,7 @@ export function Outbox({ threadId, offline }: { threadId: string; offline: boole
             <StatusIcon aria-hidden="true" size={15} className="notice-icon" />
             <div className="min-w-0 flex-1">
               <p className="font-medium">{label}</p>
-              <p className="truncate">{[parseReply(text).text, ...attachments.map(a => a.name)].filter(Boolean).join(" · ")}</p>
+              <p className="truncate">{[stripShareReference(parseReply(text).text).text, ...attachments.map(a => a.name)].filter(Boolean).join(" · ")}</p>
             </div>
             {problem && !waiting && index === 0 && (
               <button type="button" className="min-h-9 font-medium hover:underline" onClick={() => void flushPendingOutbox(threadId)}>{t("common.retry")}</button>

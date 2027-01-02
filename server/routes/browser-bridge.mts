@@ -16,7 +16,7 @@ import { createRouter, type SendFn } from "./router.mts";
 const BASE = "/api/browser-bridge";
 const NO_STORE = { "cache-control": "no-store" };
 
-export function createBrowserBridgeRoutes({ bridge, labOn, canLogin, send, requireJson, readBody, botRef, instanceOf, toolsState, syncTools }: {
+export function createBrowserBridgeRoutes({ bridge, labOn, canLogin, send, requireJson, readBody, botRef, instanceOf, toolsState, syncTools, hasCookieSession }: {
   bridge: BrowserBridge;
   labOn: () => Promise<boolean>;
   canLogin: (req: IncomingMessage) => boolean;
@@ -28,6 +28,8 @@ export function createBrowserBridgeRoutes({ bridge, labOn, canLogin, send, requi
   toolsState: (slug: string) => BrowserToolsState | null;
   /** Registers or removes a Bot's My Browser server in T3 Code. */
   syncTools: (slug: string) => Promise<unknown>;
+  /** Managing bridge pairings, permissions, and blocked sites requires a cookie session, never a device credential. */
+  hasCookieSession?: (req: IncomingMessage) => Promise<boolean>;
 }) {
   // The permission is saved and enforced already; T3 Code can take its time, and `toolsState` says how it went.
   const sync = (slugs: string[]) => {
@@ -40,13 +42,20 @@ export function createBrowserBridgeRoutes({ bridge, labOn, canLogin, send, requi
     const slugs = [...new Set(shown.flatMap((device) => device.allowedBots))];
     return { ...rest, devices: shown, tools: Object.fromEntries(slugs.map((slug) => [slug, toolsState(slug) ?? "pending"])) };
   };
+  const requireCookieSession = async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
+    if (!hasCookieSession || (await hasCookieSession(req))) return true;
+    send(res, 401, { error: "login required" }, NO_STORE);
+    return false;
+  };
   const router = createRouter();
   router.get(BASE, ({ res }) => send(res, 200, view(), NO_STORE));
-  router.post(`${BASE}/pairing-code`, ({ req, res }) => {
+  router.post(`${BASE}/pairing-code`, async ({ req, res }) => {
+    if (!(await requireCookieSession(req, res))) return;
     requireJson(req);
     return send(res, 201, bridge.createPairingCode(), NO_STORE);
   });
-  router.delete(/^\/api\/browser-bridge\/devices\/([A-Za-z0-9_-]{1,64})$/, async ({ res, match }) => {
+  router.delete(/^\/api\/browser-bridge\/devices\/([A-Za-z0-9_-]{1,64})$/, async ({ req, res, match }) => {
+    if (!(await requireCookieSession(req, res))) return;
     const id = match![1]!;
     let slugs: string[] = [];
     try { slugs = view().devices.find((device) => device.id === id)?.allowedBots ?? []; } catch { /* unreadable: revoking still cuts it off */ }
@@ -57,6 +66,7 @@ export function createBrowserBridgeRoutes({ bridge, labOn, canLogin, send, requi
     return send(res, 200, { ok: true }, NO_STORE);
   });
   router.put(/^\/api\/browser-bridge\/devices\/([A-Za-z0-9_-]{1,64})\/bots\/([a-z0-9][a-z0-9-]{0,62})$/, async ({ req, res, match }) => {
+    if (!(await requireCookieSession(req, res))) return;
     requireJson(req);
     const allowed = (await readBody(req, 1024))?.allowed;
     if (typeof allowed !== "boolean") return send(res, 400, { error: "allowed must be true or false" }, NO_STORE);
@@ -66,6 +76,7 @@ export function createBrowserBridgeRoutes({ bridge, labOn, canLogin, send, requi
     return send(res, 200, view(), NO_STORE);
   });
   router.put(`${BASE}/blocked-hosts`, async ({ req, res }) => {
+    if (!(await requireCookieSession(req, res))) return;
     requireJson(req);
     const hosts = (await readBody(req, 256 * 1024))?.hosts;
     if (!Array.isArray(hosts) || !hosts.every((host) => typeof host === "string")) return send(res, 400, { error: "hosts must be a list of site names" }, NO_STORE);

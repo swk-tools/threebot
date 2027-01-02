@@ -1004,6 +1004,17 @@ const EntryView = memo(function EntryView({ entry, prevKind, bot, threadId, onOp
         <div className={clsx("fade-up flex flex-col items-end", tight ? "mt-1" : "mt-3")}>
         <ChatMessageActions text={entry.text} at={entry.at} threadId={threadId} itemId={entry.id} runId={entry.runId} onReply={onReply} onCite={onCite} onRevert={onRevert ? () => onRevert(entry.id) : undefined} side="user" className="flex w-full flex-col items-end">
           {entry.replyTo && <ReplyChip quote={entry.replyTo} onJump={onJump} />}
+          {entry.sharedTab && (
+            <span
+              data-shared-tab-chip={entry.sharedTab.host}
+              aria-label={t("browserEmbed.chipLabel", { host: entry.sharedTab.host })}
+              title={entry.sharedTab.host}
+              className="mb-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11.5px] leading-4 text-muted"
+            >
+              <Globe size={11} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{entry.sharedTab.host}</span>
+            </span>
+          )}
           {entry.attachments.length > 0 && <AttachmentList attachments={entry.attachments} onAsk={onAsk} />}
           {entry.text && (
             <div

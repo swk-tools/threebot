@@ -1554,4 +1554,115 @@ describe("My Browser bridge on the real gateway (Labs)", () => {
       await done();
     }
   });
+
+  it("Phase 2a on the real gateway: Labs-off invariance, device allowlist, dynamic frame-ancestors, and live SSE/WS revocation", async () => {
+    // Minimal mock T3 WebSocket upstream so real /t3/ws upgrades succeed end-to-end.
+    const t3Server = http.createServer((_req, res) => { res.writeHead(200); res.end("{}"); });
+    const t3Wss = new WebSocketServer({ server: t3Server });
+    t3Wss.on("connection", (ws) => { ws.on("error", () => {}); });
+    await new Promise<void>((resolve) => t3Server.listen(0, "127.0.0.1", resolve));
+    const t3Port = (t3Server.address() as AddressInfo).port;
+    const { gw, done } = await boot({ BOT_PASSWORD: "secret-password-1", THREEBOT_REMOTE_ONLY: "0", T3_URL: `http://127.0.0.1:${t3Port}`, T3_TOKEN: "test-t3-token" });
+    const openSse = (headers: Record<string, string>) => new Promise<{ req: http.ClientRequest; closed: Promise<void> }>((resolve, reject) => {
+      const target = new URL(`${gw.url}/api/events`);
+      const req = http.request({ host: target.hostname, port: target.port, path: target.pathname, method: "GET", headers }, (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          return reject(new Error(`Expected 200 SSE, got ${res.statusCode}`));
+        }
+        const closed = new Promise<void>((fin) => { res.once("end", fin); res.once("close", fin); });
+        res.once("data", () => resolve({ req, closed }));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+    try {
+      // Sign in with cookie session.
+      const loginRes = await fetch(`${gw.url}/api/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: gw.url },
+        body: JSON.stringify({ password: "secret-password-1" }),
+      });
+      assert.equal(loginRes.status, 200);
+      const cookie = loginRes.headers.get("set-cookie")!.split(";")[0]!;
+
+      // 1. Labs OFF: /api/session has no `device`, /api/browser-devices returns 404, GET / has no frame-ancestors CSP.
+      const sessOff = await (await fetch(`${gw.url}/api/session`)).json() as Record<string, unknown>;
+      assert.equal("device" in sessOff, false);
+      assert.equal((await fetch(`${gw.url}/api/browser-devices`, { headers: { cookie } })).status, 404);
+      const htmlOff = await fetch(`${gw.url}/`);
+      assert.equal(htmlOff.headers.get("content-security-policy"), null);
+
+      // 2. Turn Labs ON via PUT /api/settings.
+      const enableRes = await fetch(`${gw.url}/api/settings`, {
+        method: "PUT",
+        headers: { cookie, origin: gw.url, "content-type": "application/json" },
+        body: JSON.stringify({ beta: { myBrowser: true } }),
+      });
+      assert.equal(enableRes.status, 200);
+
+      // Issue a paired-browser credential via cookie session.
+      const issueRes = await fetch(`${gw.url}/api/browser-devices`, {
+        method: "POST",
+        headers: { cookie, origin: gw.url, "content-type": "application/json" },
+        body: JSON.stringify({ extensionOrigin: ORIGIN, label: "Real Gateway Browser" }),
+      });
+      assert.equal(issueRes.status, 200);
+      const { deviceId, credential } = await issueRes.json() as { deviceId: string; credential: string };
+      const devHeaders = { "x-threebot-device": credential };
+
+      // Dynamic frame-ancestors now names ORIGIN.
+      const htmlOn = await fetch(`${gw.url}/`);
+      assert.equal(htmlOn.headers.get("content-security-policy"), `frame-ancestors 'self' ${ORIGIN}`);
+
+      // Device credential works on /api/browser-devices/self & /api/settings GET, blocked on Vault & PUT /api/settings.
+      assert.equal((await fetch(`${gw.url}/api/browser-devices/self`, { headers: devHeaders })).status, 200);
+      assert.equal((await fetch(`${gw.url}/api/settings`, { headers: devHeaders })).status, 200);
+      assert.equal((await fetch(`${gw.url}/api/vault/export.csv`, { headers: devHeaders })).status, 401);
+      assert.equal((await fetch(`${gw.url}/api/settings`, {
+        method: "PUT",
+        headers: { ...devHeaders, origin: gw.url, "content-type": "application/json" },
+        body: JSON.stringify({ userName: "pwned" }),
+      })).status, 401);
+
+      // 3. Open a real SSE stream AND a real WebSocket (/t3/ws) with the device credential, then revoke -> both close immediately.
+      const openWs = (headers: Record<string, string>) => new Promise<{ ws: WebSocket; closed: Promise<void> }>((resolve, reject) => {
+        const ws = new WebSocket(`${gw.url.replace(/^http/, "ws")}/t3/ws`, { headers: { origin: gw.url, ...headers } });
+        const closed = new Promise<void>((fin) => ws.once("close", () => fin()));
+        ws.once("open", () => resolve({ ws, closed }));
+        ws.once("error", reject);
+      });
+      const sse1 = await openSse(devHeaders);
+      const ws1 = await openWs(devHeaders);
+      const revokeRes = await fetch(`${gw.url}/api/browser-devices/${deviceId}`, {
+        method: "DELETE",
+        headers: { cookie, origin: gw.url },
+      });
+      assert.equal(revokeRes.status, 200);
+      await Promise.all([sse1.closed, ws1.closed]);
+      assert.equal((await fetch(`${gw.url}/api/settings`, { headers: devHeaders })).status, 401);
+
+      // 4. Issue a second device, open real SSE + real WebSocket, turn Labs OFF -> both close immediately & CSP reverts to null.
+      const issue2 = await (await fetch(`${gw.url}/api/browser-devices`, {
+        method: "POST",
+        headers: { cookie, origin: gw.url, "content-type": "application/json" },
+        body: JSON.stringify({ extensionOrigin: ORIGIN, label: "Second Browser" }),
+      })).json() as { deviceId: string; credential: string };
+      const sse2 = await openSse({ "x-threebot-device": issue2.credential });
+      const ws2 = await openWs({ "x-threebot-device": issue2.credential });
+      assert.equal((await fetch(`${gw.url}/api/settings`, {
+        method: "PUT",
+        headers: { cookie, origin: gw.url, "content-type": "application/json" },
+        body: JSON.stringify({ beta: { myBrowser: false } }),
+      })).status, 200);
+      await Promise.all([sse2.closed, ws2.closed]);
+      assert.equal((await fetch(`${gw.url}/`)).headers.get("content-security-policy"), null);
+      assert.equal((await fetch(`${gw.url}/api/settings`, { headers: { "x-threebot-device": issue2.credential } })).status, 401);
+    } finally {
+      await done();
+      t3Wss.close();
+      await new Promise<void>((resolve) => t3Server.close(() => resolve()));
+    }
+  });
 });

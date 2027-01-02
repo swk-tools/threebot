@@ -36,6 +36,9 @@ import { readStoredLocale, useLocale, useT } from "./i18n";
 import { whatsNewOnLaunch, writeLastSeenVersion } from "./lib/whatsNew";
 import { optionalView } from "./components/optionalView";
 import { completedReplies, hasOwnRoutine, recordValueSignals } from "./lib/valueSignals";
+import { BrowserPairDialog } from "./components/BrowserPairDialog";
+import { mcpApi, onMcpChange } from "./lib/mcp";
+import { createEmbedMcpController, publishEmbedContext, readEmbedTheme, selectedBotStorageKey, useBrowserEmbed, type EmbedMcpState, type EmbedTheme } from "./lib/browserEmbed";
 import type { ReleaseSummary } from "./components/ReleaseNotes";
 
 /** A lazy view that survives a shell left behind by an update: one reload instead of the error screen. */
@@ -313,6 +316,60 @@ function WorkScope({ open, children }: { open: boolean; children: ReactNode }) {
   return <WorkRows.Provider value={rows}>{children}</WorkRows.Provider>;
 }
 
+/** Embed v3: tell the extension panel which bot/thread is live and whether `mybrowser` is registered for it. */
+function useEmbedContext(bot: import("./lib/types").Bot | undefined, activeThreadId: string | null) {
+  const embed = useBrowserEmbed((s) => s.embed);
+  const { locale } = useLocale();
+  const projectId = bot?.projectId ?? null;
+  // ARGUS-49: pair mcp with its projectId so switching bot A -> B never publishes A's mcp for B.
+  const [mcpEntry, setMcpEntry] = useState<{ projectId: string | null; mcp: EmbedMcpState }>({ projectId: null, mcp: "unknown" });
+  const [theme, setTheme] = useState<EmbedTheme | undefined>(() => readEmbedTheme());
+  useEffect(() => {
+    if (!embed || typeof MutationObserver === "undefined") return;
+    const sync = () => setTheme(readEmbedTheme());
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-palette", "data-ui-style", "style"] });
+    const mq = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    mq?.addEventListener?.("change", sync);
+    return () => {
+      obs.disconnect();
+      mq?.removeEventListener?.("change", sync);
+    };
+  }, [embed]);
+  const mcpCtrlRef = useRef<ReturnType<typeof createEmbedMcpController> | null>(null);
+  const activeProjectRef = useRef<string | null>(projectId);
+  activeProjectRef.current = projectId;
+  useEffect(() => {
+    if (!embed) return;
+    const ctrl = createEmbedMcpController({
+      fetchEffective: (id) => mcpApi.effective(id).then((r) => r.servers),
+      subscribe: onMcpChange,
+      onState: (nextMcp) => setMcpEntry({ projectId: activeProjectRef.current, mcp: nextMcp }),
+    });
+    mcpCtrlRef.current = ctrl;
+    return () => {
+      mcpCtrlRef.current = null;
+      ctrl.dispose();
+    };
+  }, [embed]);
+  useEffect(() => {
+    if (!embed) return;
+    mcpCtrlRef.current?.setProject(projectId);
+  }, [embed, projectId]);
+  const effectiveMcp: EmbedMcpState = projectId && mcpEntry.projectId === projectId ? mcpEntry.mcp : "unknown";
+  useEffect(() => {
+    if (!embed) return;
+    publishEmbedContext({
+      bot: bot ? { slug: bot.slug, name: bot.name, color: bot.color ?? null, avatarUrl: bot.avatarImage ?? null } : null,
+      threadId: activeThreadId,
+      mcp: effectiveMcp,
+      ...(theme ? { theme } : {}),
+      locale,
+    });
+  }, [embed, bot, activeThreadId, effectiveMcp, theme, locale]);
+}
+
 function Shell() {
   useTitleBadge();
   const bots = useApp((s) => s.bots);
@@ -336,6 +393,7 @@ function Shell() {
   const selectedRoom = useApp((s) => s.selectedRoom);
   const bot = selected ? bots[selected] ?? historicalBots[selected] : undefined;
   const activeThreadId = selectedThreadId ?? (bot ? botMainThreadKey(bot) : null);
+  useEmbedContext(bot, activeThreadId);
   // A thread on a machine Threebot reaches only through T3's link reads over the gateway.
   const remoteLinked = useApp((s) => { const route = machineOf(activeThreadId, s.machines)?.route; return route === "linked" || route === "none"; });
   const narrow = useNarrow();
@@ -371,6 +429,7 @@ function Shell() {
   }, [settings, showSetup, bot, page, noBots, waitingForProviders, wizardDismissed]);
   const content = (
     <div className="flex h-full flex-col bg-app">
+      <BrowserPairDialog />
       <T3HealthBanner suppressed={wizardOpen || showSetup} />
       <StaleUpdateBanner suppressed={wizardOpen} />
       <AndroidAppUpdateBanner />
@@ -507,8 +566,9 @@ function useNavigationHistory(narrow: boolean) {
     const unsubscribe = useApp.subscribe((s, prev) => {
       const narrow = narrowRef.current;
       if (s.selected !== prev.selected) {
-        if (s.selected) localStorage.setItem("bot.selected", s.selected);
-        else localStorage.removeItem("bot.selected");
+        const key = selectedBotStorageKey();
+        if (s.selected) localStorage.setItem(key, s.selected);
+        else localStorage.removeItem(key);
       }
       if (restoring) return;
       const chatChanged = s.selected !== prev.selected || s.selectedThreadId !== prev.selectedThreadId || s.page !== prev.page || s.projectItemId !== prev.projectItemId || s.selectedRoom !== prev.selectedRoom;
