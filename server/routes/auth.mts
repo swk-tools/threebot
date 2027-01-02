@@ -28,6 +28,7 @@ export function createAuthRoutes({
   revokeSession,
   limiter = createLoginLimiter({ freeAttempts: 4 }),
   getLocale,
+  deviceStatus,
 }: {
   cookieName: string;
   makeSession: () => string;
@@ -47,6 +48,8 @@ export function createAuthRoutes({
   limiter?: LoginLimiter;
   /** Optional locale resolver for translated login errors (defaults to exact English strings). */
   getLocale?: (req?: IncomingMessage) => string | Promise<string>;
+  /** Paired-browser credential state for /api/session when My Browser Labs is on; undefined when off. */
+  deviceStatus?: (req: IncomingMessage) => Promise<"valid" | "invalid" | "absent" | undefined> | "valid" | "invalid" | "absent" | undefined;
 }) {
   /**
    * One IPv6 client owns at least a /64, so its guesses count together whichever address of it they come from.
@@ -150,7 +153,13 @@ export function createAuthRoutes({
     const needsPassword = await passwordRequired();
     // Cloudflare's login only helps requests that came through Cloudflare; on the tailnet port, this machine, or the LAN, use the password.
     const accessLogin = hasAccess && !onTailnet?.(req) && !(needsPassword && !req.headers["cf-ray"]);
-    return send(res, 200, { authenticated: await authed(req), passwordRequired: needsPassword, accessLogin });
+    const device = deviceStatus ? await deviceStatus(req) : undefined;
+    return send(res, 200, {
+      authenticated: await authed(req),
+      passwordRequired: needsPassword,
+      accessLogin,
+      ...(device !== undefined ? { device } : {}),
+    });
   });
 
   router.any("/api/logout", async ({ req, res }) => {

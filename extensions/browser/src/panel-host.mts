@@ -6,6 +6,8 @@ export type PanelHostDeps = {
   state(): Promise<PanelState>;
   handle(request: PanelRequest): Promise<void>;
   pair(address: string, code: string): Promise<{ ok: true } | { ok: false; error: PairError }>;
+  redeemEmbedToken?(token: string): Promise<{ ok: boolean; error?: string }>;
+  shareTab?(request: Extract<PanelRequest, { type: "shareTab" }>): Promise<{ ok: boolean; leaseId?: string; origin?: string; error?: string }>;
   question(): AskedQuestion | null;
   /** The person closed the window that was asking. */
   dismiss(id: string): void;
@@ -78,6 +80,20 @@ export function createPanelHost(deps: PanelHostDeps) {
       if (request.type === "pair") {
         void deps.pair(String(request.address), String(request.code)).then((result) => {
           if (ports.has(port)) post(port, { type: "pairResult", result });
+          changed();
+        });
+        return;
+      }
+      if (request.type === "redeemEmbedToken" && deps.redeemEmbedToken) {
+        void deps.redeemEmbedToken(String(request.token)).then((result) => {
+          if (ports.has(port)) post(port, { type: "embedTokenResult", result });
+          changed();
+        });
+        return;
+      }
+      if (request.type === "shareTab" && deps.shareTab) {
+        void deps.shareTab(request).then((result) => {
+          if (ports.has(port)) post(port, { type: "shareResult", id: request.id, ...result });
           changed();
         });
         return;

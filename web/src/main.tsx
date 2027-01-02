@@ -12,8 +12,22 @@ import { installHtmlRenderLinkGuard } from "./lib/htmlRenderLinkGuard";
 import { installNativeMenuEvents } from "./lib/nativeMenu";
 import { installNativeAndroidShare } from "./lib/nativeShare";
 import { ensurePushSubscription, startPushPresence } from "./lib/push";
+import { initBrowserEmbed } from "./lib/browserEmbed";
 import { checkShellVersion } from "./lib/staleShell";
 import { openAppLink, openDialog, openSettingsPane, useApp, watchedView } from "./store";
+
+// Embed v3: detect the extension panel first; inside it we keep the SW registration
+// (offline shell) but skip push subscription and presence (see the SW block below).
+const browserEmbedReady = initBrowserEmbed();
+
+// Pairing approval can start logged-out: the boot navigation would rewrite
+// ?pair-browser=1#ext=… away before the dialog (mounted post-login) can read it.
+// Stash the hash once at boot; BrowserPairDialog falls back to it.
+try {
+  if (new URLSearchParams(window.location.search).get("pair-browser") === "1" && window.location.hash) {
+    sessionStorage.setItem("tb-pair-browser-hash", window.location.hash);
+  }
+} catch { /* storage unavailable: dialog reads the live URL as before */ }
 
 applyCorners();
 trackAppViewport();
@@ -48,10 +62,10 @@ if ("serviceWorker" in navigator && window.isSecureContext && !import.meta.env.D
   void checkShellVersion();
   window.addEventListener("load", () => {
     void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL, updateViaCache: "none" })
-      .then(() => ensurePushSubscription())
+      .then(async () => { if (!(await browserEmbedReady)) void ensurePushSubscription(); })
       .catch(() => {});
   });
-  startPushPresence(watchedView, (listener) => useApp.subscribe(listener));
+  void browserEmbedReady.then((embed) => { if (!embed) startPushPresence(watchedView, (listener) => useApp.subscribe(listener)); });
   // A notification clicked while this window is open: the worker asks it to go there in place.
   navigator.serviceWorker.addEventListener("message", (event) => {
     const message: unknown = event.data;

@@ -1,4 +1,5 @@
 import { columnWidth, MOBILE_LAYOUT_QUERY, type Column } from "../lib/layout";
+import { selectedBotStorageKey } from "../lib/browserEmbed";
 import { isExchangePeer } from "../lib/botMessages";
 import { chatOnScreen } from "../lib/notificationDots";
 import { localEnvironment, threadClient, threadKey, threadTarget } from "../lib/t3";
@@ -26,7 +27,7 @@ export function select(slug: string | null) {
   stopRoomPoll();
   set({ selected: slug, selectedThreadId: null, exchangeBotSlug: null, page: null, projectItemId: null, selectedRoom: null, roomView: null, roomStale: false, roomMissing: false, roomGone: false, roomError: null });
   if (slug) {
-    localStorage.setItem("bot.selected", slug);
+    localStorage.setItem(selectedBotStorageKey(), slug);
     visitBotMainThread(slug);
   }
 }
@@ -158,7 +159,7 @@ export async function openImportedBot(slug: string, refresh: () => Promise<void>
   stopRoomPoll();
   // Setting dialog: null and selected: slug in one state transition avoids triggering overlay history.back().
   set({ dialog: null, selected: slug, selectedThreadId: null, exchangeBotSlug: null, page: null, projectItemId: null, selectedRoom: null, roomView: null, roomStale: false, roomMissing: false, roomGone: false, roomError: null });
-  localStorage.setItem("bot.selected", slug);
+  localStorage.setItem(selectedBotStorageKey(), slug);
   visitBotMainThread(slug);
   if (typeof requestAnimationFrame === "function") {
     requestAnimationFrame(() => {

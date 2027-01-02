@@ -243,6 +243,11 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   if (/^(api|t3|cdn-cgi|login|logout|auth|welcome)(\/|$)/i.test(route)) return;
   if (request.mode === "navigate") {
+    // Embedded iframe navigations must hit the live gateway so dynamic per-origin frame-ancestors CSP is enforced.
+    if (request.destination === "iframe") {
+      event.respondWith(fetch(request));
+      return;
+    }
     // An evicted page falls back to the original navigation, including any login redirect.
     event.respondWith(caches.open(SHELL).then(async (cache) => (await cache.match(INDEX, MATCH)) || fetch(request)));
     return;

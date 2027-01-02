@@ -38,6 +38,9 @@ import { matchingPromptSuggestion, watchPromptSuggestion, type PromptSuggestion 
 import { useThreadProviders } from "../lib/useThreadProviders";
 import "../mobile-chat.css";
 import { useT } from "../i18n";
+import { BrowserShareBar } from "./BrowserShareBar";
+import { cancelShare, clearShareChip, requestShare, setShareChip, shareReference, stripShareReference, useBrowserEmbed } from "../lib/browserEmbed";
+import { findRequest, requestStatus } from "../lib/runtimeRequests";
 
 const IDLE_QUESTION_SUBSCRIBE = () => () => {};
 const NO_QUESTION = () => false;
@@ -231,13 +234,71 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
     startFresh();
   };
   // Scheduling is explicit. Never replay a command or an answer to a possibly stale request.
-  const canQueue = offline && threadId && !shell?.pendingRuntimeRequest && !text.trimStart().startsWith("/")
+  const embedChip = useBrowserEmbed((s) => s.chip);
+  // A shared-tab chip must never enter the offline outbox: the task would wait on a later send.
+  const canQueue = offline && threadId && !embedChip && !shell?.pendingRuntimeRequest && !text.trimStart().startsWith("/")
     && !sending && (text.trim() || atts.length > 0) && atts.every(item => item.state === "ready");
+  // A pending user-input question would consume the text as its answer (submitQuestion),
+  // leaving the granted share with no message: never share into that path (ARGUS-05).
+  const hasPendingQuestion = () => {
+    if (!threadId) return false;
+    const data = useApp.getState().threadData[threadId];
+    if (!data || data.stale) return false;
+    return Object.values(data.items).some((item) => item.type === "user_input_request" && requestStatus(item, findRequest(data.requests, item.requestId)) === "pending");
+  };
+  const submitWithShare = async () => {
+    const chipNow = useBrowserEmbed.getState().chip;
+    if (!chipNow) return;
+    if (draft.getSnapshot().sending) {
+      useBrowserEmbed.setState({ shareError: "tab_busy", shareCurrentOrigin: null });
+      return;
+    }
+    if (hasPendingQuestion()) {
+      useBrowserEmbed.setState({ shareError: "question_pending", shareCurrentOrigin: null });
+      return;
+    }
+    const outcome = await requestShare({ botSlug: bot.slug, threadId });
+    if (!outcome.ok || !outcome.taskId) {
+      useBrowserEmbed.setState({ shareError: outcome.error ?? "bridge_offline", shareCurrentOrigin: outcome.currentOrigin ?? null });
+      return;
+    }
+    const taskId = outcome.taskId;
+    // Chip withdrawn mid-flight: release the task instead of sending its reference.
+    const chipStill = useBrowserEmbed.getState().chip;
+    if (!chipStill || chipStill.tabId !== chipNow.tabId || chipStill.origin !== chipNow.origin) {
+      cancelShare(taskId);
+      return;
+    }
+    clearShareChip();
+    const reference = shareReference(taskId, outcome.origin ?? "");
+    if (reference) setText(`${draft.getSnapshot().text.trimEnd()}${reference}`);
+    // Real delivery result (ARGUS-05): on failure cancel now and strip the reference.
+    const sent = await draft.submit();
+    if (!sent) {
+      cancelShare(taskId);
+      if (reference) {
+        const now = draft.getSnapshot().text;
+        if (now.includes(reference)) setText(now.replace(reference, "").trimEnd());
+      }
+      setShareChip(chipNow);
+      useBrowserEmbed.setState({ shareError: "send_failed", shareCurrentOrigin: null });
+    }
+  };
   const submit = () => {
     // Enter reaches this too, so the offline guard belongs here and not only on the Send button.
     if (offline) return;
     if (text.trim() || atts.length > 0) {
       cancelDictation("draft-changed");
+    }
+    if (embedChip && !isClearCommand(text)) {
+      // ARGUS-14: attachments share like any message (parity), but /goal and side
+      // chats cannot carry the reference — warn inline instead of silently dropping it.
+      if (side || /^\/goal(?:\s|$)/.test(text.trim())) {
+        useBrowserEmbed.setState({ shareError: "unsupported_path", shareCurrentOrigin: null });
+        return;
+      }
+      void submitWithShare();
+      return;
     }
     return !atts.length && isClearCommand(text) ? clearCommand() : side ? void submitSide(side.prompt) : /^\/goal(?:\s|$)/.test(text.trim()) && !atts.length ? void submitGoal() : draft.submit();
   };
@@ -246,7 +307,29 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
   const ta = useRef<HTMLTextAreaElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const mobile = useMobileChat();
-  const focus = useMemo(() => composerFocusBehavior(mobile), [mobile]);
+  const browserEmbed = useBrowserEmbed((s) => s.embed);
+  const [finePointer, setFinePointer] = useState(() =>
+    browserEmbed !== null && typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(pointer: fine)").matches
+      : false,
+  );
+  useEffect(() => {
+    if (browserEmbed === null || typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      setFinePointer(false);
+      return;
+    }
+    const media = window.matchMedia("(pointer: fine)");
+    const update = () => setFinePointer(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [browserEmbed]);
+  // Desktop browser Side Panel is narrow like a phone but driven by a physical keyboard:
+  // keep mobile layout while restoring Enter-to-send and non-readonly focus behavior.
+  const desktopPanelKeyboard = Boolean(browserEmbed) && finePointer;
+  const requiresTapFocus = mobile && !desktopPanelKeyboard;
+  const enterSends = !mobile || desktopPanelKeyboard;
+  const focus = useMemo(() => composerFocusBehavior(requiresTapFocus), [requiresTapFocus]);
   // Mentions: `@` opens the list of visible Bots and picking one inserts plain text.
   const allBots = useApp((s) => s.bots);
   const mentionCandidates: MentionBot[] = useMemo(() => {
@@ -428,11 +511,11 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
       if (!el || !restored || el.value.trim() || draft.getSnapshot().attachments.length) return false;
       setText(restored);
       // Phones keep the keyboard down until the user taps, as everywhere else in the composer.
-      if (!mobile) requestAnimationFrame(() => { if (composerBlocked(el)) return; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); });
+      if (!requiresTapFocus) requestAnimationFrame(() => { if (composerBlocked(el)) return; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); });
       return true;
     };
     return () => { restoreTo.current = null; };
-  }, [restoreTo, draft, mobile, setText]);
+  }, [restoreTo, draft, requiresTapFocus, setText]);
   useEffect(() => {
     if (!replying || !ta.current || composerBlocked(ta.current)) return;
     // Choosing Reply is the explicit request for the keyboard.
@@ -810,7 +893,7 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
           {failed.map((message) => (
             <div key={message.id} role="group" aria-label={t("chat.composer.unsentGroupAria")} className="notice m-1 min-w-0">
               <p role="alert" className="flex w-full items-center gap-2 font-medium"><TriangleAlert className="notice-icon" size={16} aria-hidden="true" />{t("chat.composer.deliveryNotConfirmed")}</p>
-              <p className="w-full max-h-24 overflow-y-auto whitespace-pre-wrap break-words">{parseReply(message.text).text}</p>
+              <p className="w-full max-h-24 overflow-y-auto whitespace-pre-wrap break-words">{stripShareReference(parseReply(message.text).text).text}</p>
               {message.attachments.map((attachment) => <p key={attachment.id} className="truncate">{attachment.name}</p>)}
               <div className="flex w-full flex-wrap gap-3 pt-1">
                 <button disabled={sending} onClick={() => draft.retry(message.id)} aria-label={t("chat.composer.retryMessageAria")} className="rounded-full bg-pill px-4 text-pill-fg hover:opacity-90 disabled:opacity-50">{t("common.retry")}</button>
@@ -856,9 +939,10 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
           <PendingAttachments items={atts} onRemove={draft.removeAttachment} onRetry={draft.retryAttachment} onAnnotate={draft.replaceAttachment} />
           {fresh && freshOn && <div className="composer-reply composer-fresh" role="status"><span>{t("chat.composer.startFreshNotice", { bot: bot.name })}</span><button type="button" aria-label={t("chat.composer.keepCurrentSession")} title={t("chat.composer.keepCurrentSession")} onClick={() => setFresh(false)}><X size={16} aria-hidden="true" /></button></div>}
           {replyTo && <div className="composer-reply"><span title={replyText(replyTo)}>{replyLabel(replyText(replyTo))}</span><button type="button" aria-label={t("chat.composer.cancelReply")} onClick={() => setReply(null)}><X size={16} aria-hidden="true" /></button></div>}
+          <BrowserShareBar bot={bot} />
           {offline && (
             <div className="composer-offline flex flex-wrap items-center justify-between gap-x-2 px-3 pt-1.5 text-[12px] text-fg">
-              <span>{t("chat.composer.offlineDraftNotice")}</span>
+              <span>{embedChip ? t("browserEmbed.offlineWithChip") : t("chat.composer.offlineDraftNotice")}</span>
               {canQueue && <button type="button" className="min-h-8 font-medium text-fg underline" onClick={() => draft.submit({ asMessage: true })}>{t("chat.outbox.queue")}</button>}
             </div>
           )}
@@ -873,8 +957,8 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
             <ComposerActions mobile={mobile} onFiles={addFiles} actions={composerActions} resetKey={`${bot.slug}:${threadId ?? ""}`} />
             <textarea
               ref={ta}
-              readOnly={mobile}
-              enterKeyHint={mobile ? "enter" : undefined}
+              readOnly={requiresTapFocus}
+              enterKeyHint={mobile ? (enterSends ? "send" : "enter") : undefined}
               aria-autocomplete="list"
               aria-controls={mentionOpen ? mentionListId : slashHasListbox ? slashListId : undefined}
               aria-expanded={mentionOpen || slashHasListbox ? true : undefined}
@@ -1012,8 +1096,8 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
                   acceptSuggestion();
                   return;
                 }
-                // A new line in a list item continues the list: Shift+Enter on desktop, Enter on mobile.
-                if (e.key === "Enter" && (mobile || e.shiftKey)) {
+                // A new line in a list item continues the list: Shift+Enter when Enter sends, plain Enter on touch mobile.
+                if (e.key === "Enter" && (!enterSends || e.shiftKey)) {
                   const el = e.currentTarget;
                   const edit = listNewline(el.value, el.selectionStart, el.selectionEnd);
                   if (edit) {
@@ -1022,7 +1106,7 @@ export function ChatComposer({ bot, threadId, latestRun, citeTo, restoreTo, work
                     return;
                   }
                 }
-                if (!mobile && e.key === "Enter" && !e.shiftKey) {
+                if (enterSends && e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat) {
                   e.preventDefault();
                   submit();
                 }

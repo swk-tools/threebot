@@ -3,6 +3,7 @@ import { Readable, type Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
+import { DEVICE_HEADER } from "./browser-devices.mts";
 import { environmentPath, type EnvironmentTarget } from "./environment-routes.mts";
 import { encodeBody, isCompressible, pickEncoding } from "./static-compression.mts";
 import { createPendingQueue, MAX_CLIENT_BUFFERED_BYTES, MAX_UPSTREAM_BUFFERED_BYTES, MAX_WS_PAYLOAD, messageBytes, sendWithin } from "./ws-limits.mts";
@@ -22,6 +23,7 @@ export async function proxyT3(req: IncomingMessage, res: ServerResponse, t3Path:
   delete headers.connection;
   headers.authorization = `Bearer ${target.token}`;
   delete headers["cf-access-jwt-assertion"];
+  delete headers[DEVICE_HEADER];
   // Node 22's fetch decodes gzip, deflate and br, not zstd; since we strip content-encoding below,
   // forwarding a browser's zstd would stream raw compressed bytes to the web app.
   headers["accept-encoding"] = "gzip, deflate, br";
@@ -120,13 +122,16 @@ export async function upgradeT3(req: IncomingMessage, socket: Duplex, head: Buff
   try { route = environmentPath(url.pathname); } catch { socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"); return; }
   const isPreview = route.path === "/api/preview-stream/ws";
   if ((route.path !== "/ws" && !isPreview) || !(await authed(req).catch(() => false))) {
-    socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+    if (!socket.destroyed) socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
     return socket.destroy();
   }
+  if (socket.destroyed) return;
   let environment: EnvironmentTarget;
   try { environment = await resolveEnvironment(route.environmentId); } catch (error) {
-    socket.end(`HTTP/1.1 ${(error as HttpError).status ?? 502} Environment unavailable\r\nConnection: close\r\n\r\n`); return;
+    if (!socket.destroyed) socket.end(`HTTP/1.1 ${(error as HttpError).status ?? 502} Environment unavailable\r\nConnection: close\r\n\r\n`);
+    return;
   }
+  if (socket.destroyed) return;
   if (isPreview) return proxyPreviewStream(req, socket, head, url, environment);
   chatWss.handleUpgrade(req, socket, head, (client) => {
     const target = new URL(environment.baseUrl.replace(/^http/, "ws") + "/ws");

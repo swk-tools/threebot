@@ -2,6 +2,7 @@
 // another module could hold.
 import { MAX_LEASE_TABS, MAX_WAITS, STOPPED_MESSAGE, checkUrl, type BrowserErrorCode, type LeaseEndReason, type LeaseSnapshot } from "../../../shared/browser-protocol.mts";
 import { translate } from "./cdp.mts";
+import { createEmbedAuth } from "./embed-auth.mts";
 import { RETRY_ALARM, createGatewayLink, type CommandFrame, type LinkDeps } from "./gateway-link.mts";
 import { createLeases, sameBot, updatesFor } from "./leases.mts";
 import { createPanelHost } from "./panel-host.mts";
@@ -238,9 +239,15 @@ export function start(options: { surface?: Surface | null; link?: Partial<LinkDe
     onUnpaired() {
       refused.clear();
       void holdOff([]);
+      void embedAuth.clear();
       void leases.ready.then(async () => { for (const lease of leases.all()) await leases.end(lease.leaseId, "browser_lost"); });
     },
     ...options.link,
+  });
+
+  const embedAuth = createEmbedAuth({
+    onChange: () => panel.changed(),
+    onBridgeCode: async (address, code) => { await link.pair(address, code); },
   });
 
   async function panelState(): Promise<PanelState> {
@@ -255,6 +262,7 @@ export function start(options: { surface?: Surface | null; link?: Partial<LinkDe
       return {
         leaseId: lease.leaseId,
         bot: leases.bot(lease.leaseId)?.name ?? "",
+        botSlug: leases.bot(lease.leaseId)?.slug ?? "",
         control: lease.control,
         tabs: inGroup.filter((tab) => tab.id !== undefined && listed.has(tab.id))
           .map((tab) => ({ tabId: tab.id!, title: tab.title ?? "", host: URL.parse(tab.url ?? "")?.host ?? "" })),
@@ -262,7 +270,8 @@ export function start(options: { surface?: Surface | null; link?: Partial<LinkDe
         problem: problems.get(lease.leaseId)?.code ?? null,
       };
     }));
-    return { connection, address: state.pairing?.address ?? null, question: questions.current(), groups, bots: state.bots };
+    const embed = await embedAuth.publicState();
+    return { connection, address: state.pairing?.address ?? embed?.address ?? null, embed, question: questions.current(), groups, bots: state.bots };
   }
 
   /** Every Bot allowed here is held off, also one with nothing open: it could come a second later. */
@@ -295,7 +304,20 @@ export function start(options: { surface?: Surface | null; link?: Partial<LinkDe
         }
         return leases.setControl(request.leaseId, "bot");
       }
-      case "unpair": return link.unpair();
+      case "startEmbedPair": {
+        const res = await embedAuth.startPair(request.address);
+        if (res.ok) await chrome.tabs.create({ url: res.url, active: true });
+        return;
+      }
+      case "redeemEmbedToken": {
+        await embedAuth.redeemManualToken(request.token);
+        return;
+      }
+      case "clearEmbed": return embedAuth.clear();
+      case "unpair": {
+        await embedAuth.clear();
+        return link.unpair();
+      }
       case "resume": return link.resume();
       case "addTab": {
         const tab = await chrome.tabs.get(request.tabId);
@@ -340,6 +362,27 @@ export function start(options: { surface?: Surface | null; link?: Partial<LinkDe
     state: panelState,
     handle,
     pair: (address, code) => link.pair(address, code),
+    redeemEmbedToken: (token) => embedAuth.redeemManualToken(token),
+    shareTab: async (request) => {
+      try {
+        await ready;
+        await leases.ready;
+        const tab = await chrome.tabs.get(request.tabId);
+        const policy = link.policy();
+        const currentOrigin = URL.parse(tab.url ?? "")?.origin ?? "";
+        const navigating = tab.status === "loading" || Boolean(tab.pendingUrl);
+        if (navigating || currentOrigin !== request.expectedOrigin) {
+          return { ok: false, error: "origin_changed" };
+        }
+        if (!policy || !checkUrl(tab.url, policy).ok) {
+          return { ok: false, error: "url_blocked" };
+        }
+        await leases.addTab(request.leaseId, request.tabId);
+        return { ok: true, leaseId: request.leaseId, origin: currentOrigin };
+      } catch {
+        return { ok: false, error: "bridge_offline" };
+      }
+    },
     question: () => questions.current(),
     dismiss: (id) => questions.answer(id, false),
   });
@@ -372,14 +415,23 @@ export function start(options: { surface?: Surface | null; link?: Partial<LinkDe
   // Groups, control and the Bots allowed are all saved: whatever changes them shows in the panel.
   chrome.storage.onChanged.addListener(() => panel.changed());
   chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === RETRY_ALARM) void link.ensure(); });
-  chrome.runtime.onStartup.addListener(() => void link.ensure());
+  chrome.runtime.onMessageExternal?.addListener((message, sender, sendResponse) => {
+    void embedAuth.handleExternalMessage(message, sender).then(sendResponse, () => sendResponse({ ok: false, error: "internal_error" }));
+    return true;
+  });
+  chrome.runtime.onStartup.addListener(() => {
+    void embedAuth.ensureDnrRule();
+    void link.ensure();
+  });
   chrome.runtime.onInstalled.addListener(() => {
     void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+    void embedAuth.ensureDnrRule();
     void link.ensure();
   });
   chrome.commands.onCommand.addListener((name) => {
     if (name === "stop-all") void stopAll();
   });
+  void embedAuth.ensureDnrRule();
   void link.ensure();
 
   return { link, leases, questions };

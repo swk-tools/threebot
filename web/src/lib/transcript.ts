@@ -4,6 +4,7 @@ import type { Bot, ModelSelection, Run, RuntimeRequest, ScheduledTask, TurnItem 
 import { botDelivery, isExchangePeer, resultObject, selfSent, sendsToSelf, shortToolName } from "./botMessages";
 import { findRequest, questionAnswerMessageId, requestStatus } from "./runtimeRequests";
 import { parseReply, type ReplyQuote } from "./reply";
+import { stripShareReference, type SharedTabReference } from "./browserEmbed";
 import { startsDay } from "./messageTime";
 import { signInNotice, type McpSignInNotice } from "./mcp";
 import { KNOWN_ITEM_TYPES, askedHere, cardState, compactionLine, isUnknownRequest, notificationLine } from "./t3Cards";
@@ -23,7 +24,7 @@ export type { ToolCallSummary };
 
 export type Entry =
   | { kind: "date"; id: string; at: string }
-  | { kind: "user"; id: string; text: string; attachments: any[]; at: string; replyTo: ReplyQuote | null; runId: string | null; messageId?: string }
+  | { kind: "user"; id: string; text: string; attachments: any[]; at: string; replyTo: ReplyQuote | null; sharedTab?: SharedTabReference | null; runId: string | null; messageId?: string }
   /** `self`: the thread sent this to itself with `t3_thread_send` (#555): `title` is "this chat" (or "the parent chat" in a fork), never another Bot or thread. */
   | { kind: "thread-report"; id: string; at: string; title: string; summary: string; text: string; sender: ReportSender | null; self?: true }
   | { kind: "bot"; id: string; text: string; at: string; streaming: boolean; attachments: any[]; runId: string | null }
@@ -326,11 +327,12 @@ export function buildEntries(items: TurnItem[], ctx: Ctx): Entry[] {
           break;
         }
         // T3 inlines attachment references as markdown images; the attachments render on their own.
-        const { quote, text } = parseReply((i.text ?? "")
+        const parsed = parseReply((i.text ?? "")
           .replace(/!\[[^\]]*\]\(t3-context:\/\/[^)]*\)/g, "")
           .replace(/^Ultrathink:\s*/i, "")
           .trim());
-        out.push({ kind: "user", id: i.id, text, attachments: i.attachments ?? [], at, replyTo: quote, runId: i.runId, ...(typeof i.messageId === "string" && i.messageId ? { messageId: i.messageId } : {}) });
+        const { text, sharedTab } = stripShareReference(parsed.text);
+        out.push({ kind: "user", id: i.id, text, attachments: i.attachments ?? [], at, replyTo: parsed.quote, ...(sharedTab ? { sharedTab } : {}), runId: i.runId, ...(typeof i.messageId === "string" && i.messageId ? { messageId: i.messageId } : {}) });
         break;
       }
       case "assistant_message": {

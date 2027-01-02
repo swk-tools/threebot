@@ -74,6 +74,7 @@ test("E13: the zip pairs from its panel, asks there or in a window, and takes ov
   assert.equal(await panel.read("chrome.runtime.getManifest().name"), "Threebot: My Browser");
 
   await panel.fill(0, h.origins.gateway);
+  await panel.click("Manual setup with code (advanced)");
   await panel.fill(1, "AAAAAAAAAA");
   await panel.picture("panel-pairing");
   await panel.click("Pair");

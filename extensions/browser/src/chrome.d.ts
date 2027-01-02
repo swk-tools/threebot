@@ -15,6 +15,7 @@ declare namespace chrome {
     function connect(info: { name: string }): Port;
     function getURL(path: string): string;
     const onConnect: Event<(port: Port) => void>;
+    const onMessageExternal: Event<(message: unknown, sender: { id?: string; url?: string; origin?: string }, sendResponse: (response?: unknown) => void) => boolean | void> | undefined;
     function getManifest(): { version: string; version_name?: string };
     const onStartup: Event<() => void>;
     const onInstalled: Event<() => void>;
@@ -88,6 +89,28 @@ declare namespace chrome {
 
   namespace commands {
     const onCommand: Event<(command: string) => void>;
+  }
+
+  namespace permissions {
+    function request(permissions: { origins: string[] }): Promise<boolean>;
+    function contains(permissions: { origins: string[] }): Promise<boolean>;
+  }
+
+  namespace declarativeNetRequest {
+    type SessionRule = {
+      id: number;
+      priority?: number;
+      action: {
+        type: "modifyHeaders";
+        requestHeaders: Array<{ header: string; operation: "set"; value: string }>;
+      };
+      condition: {
+        urlFilter: string;
+        resourceTypes: string[];
+        initiatorDomains?: string[];
+      };
+    };
+    function updateSessionRules(options: { removeRuleIds?: number[]; addRules?: SessionRule[] }): Promise<void>;
   }
 }
 

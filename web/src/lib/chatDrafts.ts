@@ -189,10 +189,13 @@ class ChatDraft {
     return true;
   }
 
-  submit = ({ asMessage = false } = {}) => {
+  // Resolves true only when the message was actually delivered (ARGUS-05): callers
+  // that created side effects for this text (a shared tab) must cancel them on false.
+  submit = async ({ asMessage = false } = {}): Promise<boolean> => {
     const { text, attachments, sending, replyTo, fresh } = this.snapshot;
-    if (sending || (!text.trim() && !attachments.length) || attachments.some((item) => item.state !== "ready")) return;
-    if (!asMessage && !attachments.length && !replyTo && !fresh && !this.retryMessageId && this.submitQuestion(text)) return;
+    if (sending || (!text.trim() && !attachments.length) || attachments.some((item) => item.state !== "ready")) return false;
+    // Consumed as a question answer, not delivered as a chat message.
+    if (!asMessage && !attachments.length && !replyTo && !fresh && !this.retryMessageId && this.submitQuestion(text)) return false;
     const message: UnsentMessage = { id: this.retryMessageId ?? uuid(), text: withReply(text, replyTo), attachments: attachments.map((item) => item.attachment), ...(fresh ? { fresh: true } : {}) };
     this.retryMessageId = null;
     this.inFlight = message;
@@ -200,7 +203,7 @@ class ChatDraft {
     requestNotificationPermission();
     // Claim synchronously, before React renders or another click/Enter arrives.
     this.update({ text: "", attachments: [], sending: true, replyTo: null, fresh: false }, true);
-    void this.deliver(message, this.revision);
+    return this.deliver(message, this.revision);
   };
 
   retry = (id: string) => {
@@ -228,7 +231,7 @@ class ChatDraft {
     message.attachments.forEach(release);
   };
 
-  private async deliver(message: UnsentMessage, clearedRevision: number | null): Promise<void> {
+  private async deliver(message: UnsentMessage, clearedRevision: number | null): Promise<boolean> {
     try {
       await sendMessage(this.slug, message.text.trim(), message.attachments, this.threadId, message.id, message.fresh === true, id => {
         message = { ...message, id };
@@ -238,6 +241,7 @@ class ChatDraft {
       this.inFlight = null;
       this.update({ sending: false });
       message.attachments.forEach(release);
+      return true;
     } catch (error) {
       this.inFlight = null;
       if (clearedRevision === this.revision) {
@@ -250,6 +254,7 @@ class ChatDraft {
         this.update({ failed: [...this.snapshot.failed, message], sending: false });
       }
       toast(error instanceof Error ? error.message : "Not delivered");
+      return false;
     }
   }
 }

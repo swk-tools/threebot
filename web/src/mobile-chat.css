@@ -129,6 +129,15 @@
 }
 .composer-suggestion > svg { flex: none; }
 .composer-suggestion > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Dedicated classes for BrowserShareBar so the share prompt button is never clamped to 24px by .composer-reply > button. */
+.browser-share-bar { display: flex; align-items: center; gap: 8px; margin: 8px 10px 0; padding: 6px 10px 6px 12px; border: 1px solid var(--border-strong); border-radius: 14px; font-size: 13px; line-height: 18px; color: var(--fg-muted); background: var(--bg-card); }
+.browser-share-prompt { display: flex; align-items: center; flex-wrap: wrap; gap: 0 5px; flex: 1 1 auto; min-width: 0; text-align: left; color: inherit; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.browser-share-prompt:hover { color: var(--fg); text-decoration: underline; }
+.browser-share-host { font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.browser-share-verb { flex: 0 1 auto; white-space: normal; }
+.browser-share-chip-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.browser-share-dismiss { display: grid; flex: none; width: 24px; height: 24px; place-items: center; border-radius: 999px; color: var(--fg-muted); background: none; border: 0; cursor: pointer; }
+.browser-share-dismiss:hover { background: var(--bg-hover); color: var(--fg); }
 .composer-fresh { border-radius: 14px; }
 .composer-fresh > span { white-space: normal; }
 .composer-controls[data-expanded="true"] { flex-wrap: wrap; }

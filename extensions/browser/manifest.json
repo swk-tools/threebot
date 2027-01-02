@@ -6,9 +6,31 @@
   "version": "0.0.1",
   "version_name": "0.0.1-dev",
   "minimum_chrome_version": "126",
-  "permissions": ["debugger", "tabs", "tabGroups", "sidePanel", "storage", "alarms"],
+  "permissions": [
+    "debugger",
+    "tabs",
+    "tabGroups",
+    "sidePanel",
+    "storage",
+    "alarms",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "http://127.0.0.1/*",
+      "http://localhost/*",
+      "https://*.ts.net/*"
+    ]
+  },
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; connect-src wss: ws://127.0.0.1:* ws://localhost:*"
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; frame-src https: http://127.0.0.1:* http://localhost:*; connect-src wss: ws://127.0.0.1:* ws://localhost:*"
   },
   "background": { "service_worker": "sw.js", "type": "module" },
   "side_panel": { "default_path": "panel.html" },

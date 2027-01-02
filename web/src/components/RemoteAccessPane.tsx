@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Compass, Copy, ExternalLink, RefreshCw } from "lucide-react";
-import { api, type AccessState } from "../lib/api";
+import { api, type AccessState, type PairedBrowser } from "../lib/api";
 import { OTHER_DOCS } from "../lib/remoteSetup";
 import { toast, useApp } from "../store";
 import { HelpTip, TitleWithHelp } from "./HelpTip";
@@ -38,9 +38,62 @@ function ScanLink({ url, divider }: { url: string; divider?: boolean }) {
   </div>;
 }
 
+/** Embed v3: browsers paired with this Threebot via the extension panel. Revoking drops their live sockets too. */
+function BrowserDevicesSection() {
+  const t = useT();
+  const [devices, setDevices] = useState<PairedBrowser[] | null>(null);
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const load = async () => {
+    try { setDevices((await api.browserDevices()).devices); setError(""); setInfo(""); }
+    catch (e) {
+      // ARGUS-08: listing pairings is cookie-only, so from inside the paired panel this
+      // 401 is expected — explain it instead of showing a generic load error.
+      const status = (e as { status?: number }).status;
+      if (status === 401) {
+        const session = await api.session().catch(() => null);
+        if (session?.device === "valid") {
+          setDevices([]);
+          setInfo(t("browserEmbed.manageFromTab"));
+          setError("");
+          return;
+        }
+      }
+      setError(t("browserEmbed.loadFailed"));
+    }
+  };
+  useEffect(() => { void load(); }, []);
+  const revoke = async (id: string) => {
+    setBusyId(id);
+    try { await api.revokeBrowserDevice(id); await load(); }
+    catch { setError(t("browserEmbed.revokeFailed")); }
+    finally { setBusyId(null); }
+  };
+  const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : "—");
+  return (
+    <Group title={t("browserEmbed.pairedBrowsers")}>
+      {error && <p role="alert" className="mb-3 text-[13px] text-danger">{error}</p>}
+      {info && <p role="status" className="mb-3 text-[13px] leading-5 text-muted">{info}</p>}
+      {devices === null && !error && <div className="grid h-16 place-items-center"><Spinner /></div>}
+      {devices?.length === 0 && <p className="pb-3 text-[13px] leading-5 text-muted">{t("browserEmbed.pairedEmpty")}</p>}
+      <p className="mb-3 text-[12.5px] leading-5 text-muted">{t("browserEmbed.revokeNote")}</p>
+      {devices?.map((d) => (
+        <Row key={d.id} title={d.label} desc={<>
+          <span className="font-mono text-[11.5px]">{d.extensionOrigin}</span>
+          <span className="block">{t("browserEmbed.created", { when: when(d.createdAt) })} · {t("browserEmbed.lastUsed", { when: when(d.lastUsedAt) })}</span>
+        </>}>
+          <Pill variant="soft" disabled={busyId !== null} onClick={() => void revoke(d.id)}>{busyId === d.id ? "…" : t("browserEmbed.revoke")}</Pill>
+        </Row>
+      ))}
+    </Group>
+  );
+}
+
 /** Settings → Remote access: the one-click Tailscale and Cloudflare setups. */
 export function RemoteAccessPane() {
   const t = useT();
+  const myBrowserLabOn = useApp((s) => Boolean(s.settings?.beta?.myBrowser));
   const [state, setState] = useState<AccessState | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -77,6 +130,7 @@ export function RemoteAccessPane() {
     <p className="mb-5 text-[13px] leading-5 text-muted">{t("settings.remoteAccess.localOnlyNote")}</p>
     {error && <p role="alert" className="mb-4 text-[13px] text-danger">{error}</p>}
     <Group title={t("settings.remoteAccess.localSignIn")}>{passwordRow}</Group>
+    {myBrowserLabOn && <BrowserDevicesSection />}
   </>;
   const ts = state.tailscale, tunnel = state.tunnel;
 
@@ -147,5 +201,6 @@ export function RemoteAccessPane() {
       {tunnel.url && <div className="px-5 pb-3.5 text-[12.5px] text-muted">{t("settings.remoteAccess.publicLinkSignInNote")}<Address url={tunnel.url} /></div>}
       {!state.landingOnly && tunnel.enabled && tunnel.url && <ScanLink url={tunnel.url} />}
     </Group>
+    {myBrowserLabOn && <BrowserDevicesSection />}
   </>;
 }

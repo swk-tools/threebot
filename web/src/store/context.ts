@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { selectedBotStorageKey } from "../lib/browserEmbed";
 import { columnWidth, MOBILE_LAYOUT_QUERY } from "../lib/layout";
 import { writeBoot, type CachedBoot } from "../lib/threadCache";
 import type { RoomSummary, RoomView } from "../lib/rooms";
@@ -229,7 +230,7 @@ export const useApp = create<State>(() => ({
   routineRunsStale: {},
   quietRuns: {},
   threadData: {},
-  selected: localStorage.getItem("bot.selected"),
+  selected: localStorage.getItem(selectedBotStorageKey()),
   selectedThreadId: null,
   exchangeBotSlug: null,
   focusMode: savedFocus,
