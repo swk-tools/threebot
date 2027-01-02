@@ -1,7 +1,7 @@
 // Machine, remote thread, T3 ThreadHandoff, Bot failover, and Threebot cluster routes:
 // /api/machines*, /api/thread-link, /api/handoff/*, /api/bots/:slug/(failover|snapshot), /api/cluster/*.
 import { randomUUID } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRouter, type SendFn } from "./router.mts";
 import type { EventStream } from "./events.mts";
 import type { EnvironmentTarget } from "../environment-routes.mts";
@@ -34,6 +34,7 @@ export function createMachineRoutes({
   send,
   readBody,
   requireJson,
+  hasCookieSession,
 }: {
   machines: {
     list: (opts?: { maxAge?: number; refreshHealth?: boolean }) => Promise<{ machines: Machine[]; linksSupported: boolean }>;
@@ -58,8 +59,14 @@ export function createMachineRoutes({
   send: SendFn;
   readBody: (req: IncomingMessage, limit?: number) => Promise<any>;
   requireJson: (req: IncomingMessage) => void;
+  hasCookieSession?: (req: IncomingMessage) => Promise<boolean>;
 }) {
   const router = createRouter();
+  const requireCookieSession = async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
+    if (!hasCookieSession || (await hasCookieSession(req))) return true;
+    send(res, 401, { error: "login required" }, { "cache-control": "no-store" });
+    return false;
+  };
 
   router.get("/api/machines", async ({ res, url }) => {
     const refreshHealth = url.searchParams.get("fresh") === "1";
@@ -67,14 +74,16 @@ export function createMachineRoutes({
     return send(res, 200, { machines: list, linksSupported }, { "cache-control": "no-store" });
   });
 
-  router.post("/api/machines/auto-pair", async ({ res }) => {
+  router.post("/api/machines/auto-pair", async ({ req, res }) => {
+    if (!(await requireCookieSession(req, res))) return;
     if (!machines.autoPairEligible) return send(res, 409, { error: "Automatic pairing is unavailable." });
     const paired = await machines.autoPairEligible();
     if (paired.length) events.emit("machines", { action: "paired" });
     return send(res, 200, { paired }, { "cache-control": "no-store" });
   });
 
-  router.post(/^\/api\/machines\/([a-zA-Z0-9_-]{1,128})\/auto-pair$/, async ({ res, match }) => {
+  router.post(/^\/api\/machines\/([a-zA-Z0-9_-]{1,128})\/auto-pair$/, async ({ req, res, match }) => {
+    if (!(await requireCookieSession(req, res))) return;
     if (!machines.autoPair) return send(res, 409, { error: "Automatic pairing is unavailable." });
     const paired = await machines.autoPair(match![1]);
     console.log(`machines: auto-paired ${match![1]} via T3 peer link at ${new URL(paired.baseUrl).host}`);
@@ -83,6 +92,7 @@ export function createMachineRoutes({
   });
 
   router.post(/^\/api\/machines\/([a-zA-Z0-9_-]{1,128})\/pair$/, async ({ req, res, match }) => {
+    if (!(await requireCookieSession(req, res))) return;
     requireJson(req);
     const body = await readBody(req, 8192);
     const paired = await machines.pair(match![1], body?.code, typeof body?.url === "string" && body.url ? body.url : undefined);
@@ -91,7 +101,8 @@ export function createMachineRoutes({
     return send(res, 200, paired);
   });
 
-  router.delete(/^\/api\/machines\/([a-zA-Z0-9_-]{1,128})\/pair$/, async ({ res, match }) => {
+  router.delete(/^\/api\/machines\/([a-zA-Z0-9_-]{1,128})\/pair$/, async ({ req, res, match }) => {
+    if (!(await requireCookieSession(req, res))) return;
     const result = await machines.unpair(match![1]);
     events.emit("machines", { action: "unpaired", environmentId: match![1] });
     return send(res, 200, result);
@@ -240,13 +251,15 @@ export function createMachineRoutes({
     return send(res, 200, { enabled: true, ...status, ...address }, { "cache-control": "no-store" });
   });
 
-  router.post("/api/cluster/join-code", async ({ res }) => {
+  router.post("/api/cluster/join-code", async ({ req, res }) => {
+    if (!(await requireCookieSession(req, res))) return;
     if (!nodeSync) return send(res, 409, { error: "Cluster sync is not enabled." });
     const address = await primaryNodeAddress();
     return send(res, 200, { ...(await nodeSync.createJoinCode()), ...address }, { "cache-control": "no-store" });
   });
 
   router.post("/api/cluster/join", async ({ req, res }) => {
+    if (!(await requireCookieSession(req, res))) return;
     if (!nodeSync || !selfNodeInfo) return send(res, 409, { error: "Cluster sync is not enabled." });
     requireJson(req);
     const body = await readBody(req, 8192);
@@ -291,6 +304,7 @@ export function createMachineRoutes({
   });
 
   router.delete("/api/cluster/peers", async ({ req, res }) => {
+    if (!(await requireCookieSession(req, res))) return;
     if (!nodeSync) return send(res, 409, { error: "Cluster sync is not enabled." });
     requireJson(req);
     const body = await readBody(req, 4096);
@@ -330,6 +344,7 @@ export function createClusterPeerRoutes({
   send,
   readBody,
   requireJson,
+  hasCookieSession,
 }: {
   nodeSync: NodeSync;
   recordAudit?: (entry: AuditInput) => void;
@@ -338,8 +353,14 @@ export function createClusterPeerRoutes({
   send: SendFn;
   readBody: (req: IncomingMessage, limit?: number) => Promise<any>;
   requireJson: (req: IncomingMessage) => void;
+  hasCookieSession?: (req: IncomingMessage) => Promise<boolean>;
 }) {
   const router = createRouter();
+  const requireCookieSession = async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
+    if (!hasCookieSession || (await hasCookieSession(req))) return true;
+    send(res, 401, { error: "login required" }, { "cache-control": "no-store" });
+    return false;
+  };
 
   router.post("/api/cluster/redeem", async ({ req, res }) => {
     requireJson(req);

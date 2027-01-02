@@ -98,16 +98,18 @@ export function createVoiceRoutes({
   /** Dictation streamed to OpenAI: the browser talks to us, we talk to OpenAI with the saved key. */
   async function liveDictationUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, url: URL) {
     if (!(await authed(req).catch(() => false))) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      if (!socket.destroyed) socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
       return socket.destroy();
     }
+    if (socket.destroyed) return;
     let target: { key: string; model: string };
     try {
       target = await cloudTranscription.liveTarget();
     } catch (error) {
-      socket.end(`HTTP/1.1 ${(error as HttpError).status ?? 500} Live dictation unavailable\r\nConnection: close\r\n\r\n`);
+      if (!socket.destroyed) socket.end(`HTTP/1.1 ${(error as HttpError).status ?? 500} Live dictation unavailable\r\nConnection: close\r\n\r\n`);
       return;
     }
+    if (socket.destroyed) return;
     liveWss.handleUpgrade(req, socket, head, (client) => {
       const upstream = new WebSocket("wss://api.openai.com/v1/realtime?intent=transcription", {
         headers: { authorization: `Bearer ${target.key}` },

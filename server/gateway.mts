@@ -70,6 +70,7 @@ import { createFailoverStore, createModelFailover, createModelFailoverRoutes } f
 import { createExternalMemoryWorker } from "./external-memory.mts";
 import { createExternalMemoryRoutes } from "./routes/external-memory.mts";
 import { createAuthRoutes } from "./routes/auth.mts";
+import { createBrowserDeviceRoutes } from "./routes/browser-devices.mts";
 import { createAppSignIn } from "./app-sign-in.mts";
 import { createBotSkillsRoutes } from "./routes/bot-skills.mts";
 import { createBotRoutes } from "./routes/bots.mts";
@@ -124,6 +125,7 @@ import { startLogRotation } from "./log-rotate.mts";
 import { handleMcpHttp, parseMcpAllowedIps } from "./vault-mcp.mts";
 import { BROWSER_WS_PATH } from "../shared/browser-protocol.mts";
 import { createBrowserBridge, createSelfPolicy, browserToolsAllowed } from "./browser-bridge.mts";
+import { isDeviceAllowedPath } from "./browser-devices.mts";
 import { createBrowserTools } from "./browser-mcp.mts";
 import { createBrowserBridgeRoutes } from "./routes/browser-bridge.mts";
 
@@ -342,6 +344,7 @@ const auth = await createGatewayAuth({
   appDir, dataRoot, localPort: cfg.port, envPassword: cfg.password, appUrl, secondaryProfile,
   onSessionRotated: () => { void secretMasker?.refresh().catch(() => {}); },
   onSessionEnded: () => events.closeAll(),
+  browserLabOn: () => browserLabOn(),
 });
 
 const botMcpTokenPath = path.join(path.dirname(cfg.vaultKeyFile), ".bot-mcp-token");
@@ -354,6 +357,9 @@ if (!botMcpToken) {
 const mcpTokenBroker = createMcpTokenBroker();
 
 const events = createEventStream();
+// Revoking a paired browser (or disabling My Browser Labs) closes its SSE streams as well as its WebSockets.
+auth.onDeviceRevoked((deviceId) => events.closeForDevice(deviceId));
+auth.onAllDevicesClosed(() => events.closeAllDevices());
 const db = createDatabase(path.join(appDir, "threebot.db"));
 db.migrateFromJson(appDir);
 const recordAudit = (entry: AuditInput) => {
@@ -678,6 +684,8 @@ const previousStaticDir = process.env.PREVIOUS_STATIC_DIR ?? path.join(dataRoot,
 const serveStatic = createStaticServer(cfg.staticDir, {
   indexHtml: async (html) => iosStatusBarHtml(html, await iosStatusBarStyle()),
   serviceWorker: async (source) => iosStatusBarWorker(source, await iosStatusBarStyle()),
+  // Dynamic per-origin frame-ancestors CSP while My Browser Labs is on; null when off so headers stay untouched.
+  frameAncestors: async () => (await browserLabOn()) ? auth.browserDevices.list().map((d) => d.extensionOrigin) : null,
 }, previousStaticDir);
 const checkOrigin = (req: http.IncomingMessage) => sameOriginRequest(req, auth.originPolicy);
 const launchDefaults = async () => {
@@ -691,6 +699,10 @@ const authRoutes = createAuthRoutes({
   authed: auth.authed, canLogin: auth.canLogin, onTailnet: auth.isOnTailnet,
   hasAccess: auth.hasAccess, readBody, send, isHttps, revokeSession: auth.revokeAppSession,
   limiter: auth.loginLimiter, getLocale: settingsStore.resolveLocale,
+  deviceStatus: auth.deviceStatusFromRequest,
+});
+const browserDeviceRoutes = createBrowserDeviceRoutes({
+  devices: auth.browserDevices, labOn: browserLabOn, hasCookieSession: auth.hasCookieSession, send, readBody, requireJson,
 });
 const appSignIn = createAppSignIn({
   authed: auth.authed, canLogin: auth.canLogin, passwordRequired: auth.passwordRequired, cookies, verifyAccess: auth.verifyAccess,
@@ -713,10 +725,10 @@ const machineRoutes = createMachineRoutes({
   },
   t3McpCall: (tool, args) => cluster.t3Mcp.call(tool, args), resolveEnvironment, resolveThreadLink,
   handoff: cluster.handoffService, failoverBot: cluster.handleFailoverBot, snapshotBot: cluster.captureBotSnapshot,
-  nodeSync, selfNodeInfo: cluster.selfNodeInfo, recordAudit, events, send, readBody, requireJson,
+  nodeSync, selfNodeInfo: cluster.selfNodeInfo, recordAudit, events, send, readBody, requireJson, hasCookieSession: auth.hasCookieSession,
 });
 const tailscaleServiceRoutes = createTailscaleServiceRoutes({
-  access: auth.remoteAccess, status: auth.accessStatus, send, readBody,
+  access: auth.remoteAccess, status: auth.accessStatus, send, readBody, hasCookieSession: auth.hasCookieSession,
   blocked: () => (secondaryProfile ? "Remote access is only available for the Personal profile" : null),
 });
 const mcpServers = createMcpServers({
@@ -1043,7 +1055,9 @@ const settingsRoutes = createSettingsRoutes({
   executorConfigured: Boolean(executorConfig.profile),
   watchdogNotices: monitors.watchdogNotices, db, recordAudit, devServers, telemetry: monitors.telemetry,
   usagePass: monitors.usagePass, t3rpc, withTimeout, siteIcons, threadPreviews, threadMeta, secretMasker,
-  onProjectsDisabled: () => projectRoutes.closeStreams(), onMyBrowserDisabled: () => browserBridge.cutOff(), onSettleBotsEnabled: settleBots,
+  onProjectsDisabled: () => projectRoutes.closeStreams(),
+  onMyBrowserDisabled: () => { browserBridge.cutOff(); auth.closeAllDeviceConnections(); },
+  onSettleBotsEnabled: settleBots,
   onProfilesToggled: () => profileRoutes.syncProfileGateways(),
   onGithubFeedbackChanged: (mode) => {
     if (mode === "off") db.dismissAllPendingFeedback();
@@ -1107,7 +1121,7 @@ const browserBot = async (slug: string) => {
   return bot ? { slug, instance: botWorkspace.openTasksInstanceId(slug), name: bot.name } : null;
 };
 const browserBridgeRoutes = createBrowserBridgeRoutes({
-  bridge: browserBridge, labOn: browserLabOn, canLogin: auth.canLogin, send, requireJson, readBody,
+  bridge: browserBridge, labOn: browserLabOn, canLogin: auth.canLogin, hasCookieSession: auth.hasCookieSession, send, requireJson, readBody,
   botRef: browserBot, instanceOf: botWorkspace.openTasksInstanceId, toolsState: botWorkspace.browserToolsState, syncTools: botWorkspace.syncBrowserTools,
 });
 const browserTools = createBrowserTools({ bridge: browserBridge, botRef: browserBot });
@@ -1130,6 +1144,7 @@ const authenticatedHandlers = [
   routineAlertRoutes.handle, routineFallbackRoutes.handle, modelFailoverRoutes.handle, routineProgressRoutes.handle, routineGateTestRoutes.handle, routineHandoffRoutes.handle, openTasksRoutes.handle, projectRoutes.handle, gatewayRooms.handle,
   catalogRoutes.handle, themeRoutes.handle, docsRoutes.handle, oauthProxyRoutes.handle,
   memoryGuardRoutes.handle, fileSnapshotRoutes.handle, botSkillsRoutes.handle, botRoutes.handle, browserBridgeRoutes.handle,
+  browserDeviceRoutes.handle,
 ];
 
 const server = http.createServer(async (req, res) => {
@@ -1177,10 +1192,16 @@ const server = http.createServer(async (req, res) => {
       if (!(await executorLabOn())) return send(res, 404, { error: "Executor is a Labs feature. Turn it on in Settings → Labs." });
       if (await executorProxyRoutes.handle(req, res, url)) return;
     }
+    let deviceIdForRequest: string | undefined;
     if (p.startsWith("/api/") || p.startsWith("/t3/")) {
-      if (!(await auth.authed(req))) return send(res, 401, { error: "login required" });
+      const authResult = await auth.authenticateRequest(req);
+      if (authResult.kind === "none") return send(res, 401, { error: "login required" });
+      if (authResult.kind === "device") {
+        if (!isDeviceAllowedPath(req.method ?? "GET", p)) return send(res, 401, { error: "login required" });
+        deviceIdForRequest = authResult.deviceId;
+      }
     }
-    if (p === "/api/events" && req.method === "GET") { events.handle(req, res); return; }
+    if (p === "/api/events" && req.method === "GET") { events.handle(req, res, deviceIdForRequest); return; }
     if (p.startsWith("/t3/")) {
       const route = environmentPath(p);
       return await proxyT3(req, res, route.path + url.search, await resolveEnvironment(route.environmentId));
@@ -1202,6 +1223,11 @@ async function handleUpgrade(req: http.IncomingMessage, socket: Duplex, head: Bu
   socket.on("error", () => socket.destroy());
   auth.upgraded.add(socket as Socket);
   socket.once("close", () => auth.upgraded.delete(socket as Socket));
+  // Authenticate once atomically and tag device-authenticated upgrades before any async handoff,
+  // so revoking that browser (or turning Labs off) closes the socket even mid-upgrade.
+  const upgradeAuth = await auth.authenticateRequest(req);
+  if (upgradeAuth.kind === "device") (socket as Socket & { threebotDeviceId?: string }).threebotDeviceId = upgradeAuth.deviceId;
+  if (socket.destroyed) return;
   if (auth.publicPortClosed(req) || (secondaryProfile && !isLocalProfileRequest(req, profileId, cfg.port))) {
     socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
     return socket.destroy();

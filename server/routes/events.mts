@@ -6,8 +6,11 @@ export type GatewayEventName = "bots" | "rooms" | "machines" | "mcp" | "setup" |
 export function createEventStream({ heartbeatMs = 25_000 }: { heartbeatMs?: number } = {}) {
   const streams = new Set<ServerResponse>();
   const closers = new Map<ServerResponse, () => void>();
+  // Track which paired browser authenticated each SSE stream so revoking a device
+  // (or turning Labs off) closes only the affected streams.
+  const deviceOf = new Map<ServerResponse, string>();
 
-  function handle(req: IncomingMessage, res: ServerResponse) {
+  function handle(req: IncomingMessage, res: ServerResponse, deviceId?: string) {
     res.writeHead(200, {
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-store, no-transform",
@@ -17,6 +20,7 @@ export function createEventStream({ heartbeatMs = 25_000 }: { heartbeatMs?: numb
     });
     res.write("retry: 3000\n\n");
     streams.add(res);
+    if (deviceId) deviceOf.set(res, deviceId);
     const beat = setInterval(() => {
       try { res.write(": keep-alive\n\n"); } catch { /* stream closing */ }
     }, heartbeatMs);
@@ -25,6 +29,7 @@ export function createEventStream({ heartbeatMs = 25_000 }: { heartbeatMs?: numb
       clearInterval(beat);
       streams.delete(res);
       closers.delete(res);
+      deviceOf.delete(res);
     };
     req.on("close", close);
     res.on("error", close);
@@ -47,10 +52,27 @@ export function createEventStream({ heartbeatMs = 25_000 }: { heartbeatMs?: numb
     for (const close of [...closers.values()]) close();
   }
 
+  /** Close only the streams authenticated with this device credential. */
+  function closeForDevice(deviceId: string) {
+    for (const [res, id] of [...deviceOf.entries()]) {
+      if (id === deviceId) closers.get(res)?.();
+    }
+  }
+
+  /** Close every stream authenticated with any paired-browser device credential (e.g. Labs disabled). */
+  function closeAllDevices() {
+    for (const res of [...deviceOf.keys()]) {
+      closers.get(res)?.();
+    }
+  }
+
   return {
     handle,
     emit,
     closeAll,
+    closeForDevice,
+    closeAllDevices,
+    clientCount: () => streams.size,
   };
 }
 
